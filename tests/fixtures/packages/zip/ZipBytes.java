@@ -4,7 +4,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.zip.CRC32;
-import java.util.zip.Deflater;
 
 /** Writes zip archives byte by byte, with every header field open to a lie (APPNOTE.TXT 4.3). */
 public class ZipBytes {
@@ -58,16 +57,18 @@ public class ZipBytes {
         }
     }
 
+    /** Fixed raw stored blocks (RFC 1951), independent of the compressor under test. */
     public static byte[] deflate(byte[] data) {
-        Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
-        deflater.setInput(data);
-        deflater.finish();
         var out = new ByteArrayOutputStream();
-        byte[] chunk = new byte[4096];
-        while (!deflater.finished()) {
-            out.write(chunk, 0, deflater.deflate(chunk));
-        }
-        deflater.end();
+        int at = 0;
+        do {
+            int count = Math.min(65535, data.length - at);
+            out.write(at + count == data.length ? 1 : 0);
+            number(out, count, 2);
+            number(out, ~count, 2);
+            out.write(data, at, count);
+            at += count;
+        } while (at < data.length);
         return out.toByteArray();
     }
 

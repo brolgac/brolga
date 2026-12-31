@@ -116,7 +116,7 @@ class DowncallHandle extends MethodHandle {
     /** Refuses a call's first argument as the function when it is null or at address 0. */
     @Inline
     public static void requireSymbol(MemorySegment passed) {
-        if (passed.address() == 0) {
+        if (((Region) passed).isNull()) {
             throw NativeLinker.nullSymbol(passed);
         }
     }

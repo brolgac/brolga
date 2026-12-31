@@ -18,6 +18,7 @@ pub mod class_init;
 pub mod class_names;
 pub mod console;
 mod crc;
+pub mod deflate;
 mod fdlibm;
 mod float_parse;
 mod fp_control;
@@ -7012,19 +7013,31 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             MayThrow::No,
         )
         .never_allocates(),
-        rt4(
+        rt0(
+            "jrt_native_elements_offset",
+            native_memory::jrt_native_elements_offset,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt2(
+            "jrt_native_address",
+            native_memory::jrt_native_address,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt6(
             "jrt_native_copy",
             native_memory::jrt_native_copy,
             MayThrow::No,
         )
         .never_allocates(),
-        rt5(
+        rt6(
             "jrt_native_copy_from_array",
             native_memory::jrt_native_copy_from_array,
             MayThrow::No,
         )
         .never_allocates(),
-        rt5(
+        rt6(
             "jrt_native_copy_to_array",
             native_memory::jrt_native_copy_to_array,
             MayThrow::No,
@@ -7042,13 +7055,13 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             MayThrow::No,
         )
         .never_allocates(),
-        rt3(
+        rt4(
             "jrt_native_fill",
             native_memory::jrt_native_fill,
             MayThrow::No,
         )
         .never_allocates(),
-        rt3(
+        rt5(
             "jrt_native_mismatch",
             native_memory::jrt_native_mismatch,
             MayThrow::No,
@@ -7357,6 +7370,46 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         .never_allocates(),
         rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No).never_allocates(),
         rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No).never_allocates(),
+        rt1(
+            "jrt_deflater_config",
+            deflate::jrt_deflater_config,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt4(
+            "jrt_deflater_init",
+            deflate::jrt_deflater_init,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt5(
+            "jrt_deflater_compress",
+            deflate::jrt_deflater_compress,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt5(
+            "jrt_deflater_params",
+            deflate::jrt_deflater_params,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt5(
+            "jrt_deflater_dictionary",
+            deflate::jrt_deflater_dictionary,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt4(
+            "jrt_deflater_reset",
+            deflate::jrt_deflater_reset,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt1("jrt_deflater_end", deflate::jrt_deflater_end, MayThrow::No).never_allocates(),
+        rt0("jrt_deflater_turn", tasks::jrt_deflater_turn, MayThrow::No)
+            .switching()
+            .allocates_only_to_throw(),
         rt0(
             "jrt_homebrew_privileged",
             privilege::jrt_homebrew_privileged,

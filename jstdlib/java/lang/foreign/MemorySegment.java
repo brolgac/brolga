@@ -3,11 +3,40 @@ package java.lang.foreign;
 import brolga.internal.foreign.Lifetime;
 import brolga.internal.foreign.Region;
 import java.nio.charset.Charset;
+import java.util.Optional;
 import java.util.function.Consumer;
 
-/** A region of memory with bounds and a lifetime. Here it is always outside the heap. */
+/** A region of memory with bounds and a lifetime: outside the heap, or a primitive array. */
 public interface MemorySegment {
     MemorySegment NULL = new Region(0, 0, Lifetime.GLOBAL, false);
+
+    static MemorySegment ofArray(byte[] byteArray) {
+        return Region.over(byteArray, byteArray.length, Byte.BYTES);
+    }
+
+    static MemorySegment ofArray(char[] charArray) {
+        return Region.over(charArray, charArray.length, Character.BYTES);
+    }
+
+    static MemorySegment ofArray(short[] shortArray) {
+        return Region.over(shortArray, shortArray.length, Short.BYTES);
+    }
+
+    static MemorySegment ofArray(int[] intArray) {
+        return Region.over(intArray, intArray.length, Integer.BYTES);
+    }
+
+    static MemorySegment ofArray(float[] floatArray) {
+        return Region.over(floatArray, floatArray.length, Float.BYTES);
+    }
+
+    static MemorySegment ofArray(long[] longArray) {
+        return Region.over(longArray, longArray.length, Long.BYTES);
+    }
+
+    static MemorySegment ofArray(double[] doubleArray) {
+        return Region.over(doubleArray, doubleArray.length, Double.BYTES);
+    }
 
     static MemorySegment ofAddress(long address) {
         return new Region(address, 0, Lifetime.GLOBAL, false);
@@ -59,7 +88,23 @@ public interface MemorySegment {
 
     boolean isNative();
 
+    boolean isMapped();
+
     boolean isReadOnly();
+
+    Optional<Object> heapBase();
+
+    long maxByteAlignment();
+
+    Optional<MemorySegment> asOverlappingSlice(MemorySegment other);
+
+    boolean isLoaded();
+
+    void load();
+
+    void unload();
+
+    void force();
 
     boolean isAccessibleBy(Thread thread);
 

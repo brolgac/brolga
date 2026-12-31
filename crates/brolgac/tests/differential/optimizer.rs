@@ -2025,6 +2025,120 @@ fn array_store_checks_are_elided_only_where_proven() {
     assert!(store.contains("\"typechecked\""), "{store}");
 }
 
+/// A general method that is copied to where its argument has a more exact type calls that type's
+/// method: of final and open classes, enums, records, arrays, and with null.
+#[test]
+fn a_receiver_declared_with_a_subclass_runs_its_method_as_on_openjdk() {
+    assert_fixture_parity_all_modes("DeclaredReceivers", &[]);
+}
+
+/// A map's lookup goes into a loop that asks for boxed keys, with the key's own `hashCode` and
+/// `equals`. Outside of loops it stays a call.
+#[test]
+fn a_map_is_searched_in_the_loop_that_asks_it() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("MapLookups");
+    if !optimizer_runs() {
+        return;
+    }
+    let in_loop = extract_func_ir(opt.jrt_ir(), "_integers_");
+    let calls = [
+        "HashMap__get___28",
+        "HashMap__find___28",
+        "Integer__hashCode",
+        "Integer__equals",
+    ];
+    for call in calls {
+        assert!(!in_loop.contains(call), "{call} is called:\n{in_loop}");
+    }
+    assert!(!in_loop.contains("vtable_call"), "{in_loop}");
+    let once = extract_func_ir(opt.jrt_ir(), "_once_");
+    assert!(once.contains("HashMap__get___28"), "{once}");
+}
+
+/// A local variable or field declared as `Map` that only ever holds a `HashMap` gets the lookup
+/// too, also in a program with another kind of map.
+#[test]
+fn a_map_declared_by_its_interface_is_searched_in_the_loop() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("DeclaredMaps");
+    if !optimizer_runs() {
+        return;
+    }
+    for method in ["_local_", "_constant_", "_field_", "_replaced_"] {
+        let ir = extract_func_ir(opt.jrt_ir(), &format!("jm_DeclaredMaps_{method}"));
+        for call in ["HashMap__get___28", "HashMap__find___28", "Integer__equals"] {
+            assert!(!ir.contains(call), "{method} calls {call}:\n{ir}");
+        }
+    }
+}
+
+/// Where a call can receive several kinds of map, a `HashMap` gets the lookup in the loop, and
+/// every other kind and null take the call.
+#[test]
+fn a_map_of_unknown_kind_is_tested_for_hash_map_before_the_call() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("GuessedMaps");
+    if !optimizer_runs() {
+        return;
+    }
+    for method in [
+        "_parameter_",
+        "_throughAbstractMap_",
+        "_throughHashMap_",
+        "_component_",
+    ] {
+        let ir = extract_func_ir(opt.jrt_ir(), &format!("jm_GuessedMaps_{method}"));
+        assert!(
+            ir.contains("jrt.instanceof_class"),
+            "{method} tests nothing:\n{ir}"
+        );
+        for call in ["HashMap__get___28", "HashMap__find___28"] {
+            assert!(!ir.contains(call), "{method} calls {call}:\n{ir}");
+        }
+    }
+    // Every test has a copied lookup behind it.
+    let many = extract_func_ir(opt.java_ir(), "jm_GuessedMaps__twenty_");
+    assert_eq!(many.matches("java.has_class").count(), 16, "{many}");
+    assert!(!many.contains("HashMap__get___28"), "{many}");
+}
+
+/// A program with maps that look up in their own way keeps the choice at each call.
+#[test]
+fn a_map_with_a_lookup_of_its_own_is_asked_as_on_openjdk() {
+    assert_fixture_parity_all_modes("MapLookupsOverridden", &[]);
+}
+
+/// An object that a loop doesn't change is checked for its interface in the first round only.
+#[test]
+fn a_receiver_from_outside_a_loop_is_checked_once() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("ReceiverInLoops");
+    if !optimizer_runs() {
+        return;
+    }
+    let same = extract_func_ir(opt.jrt_ir(), "jm_ReceiverInLoops__same_");
+    // The call counts itself in a field, once in the first round and once in the loop.
+    let count = |op: &str| same.matches(op).count();
+    assert_eq!(count("jrt.store_field"), 2, "{same}");
+    assert_eq!(count("jrt.check_receiver"), 1, "{same}");
+    // The first round may skip the call, so it would prove nothing for the others.
+    let sometimes = extract_func_ir(opt.jrt_ir(), "jm_ReceiverInLoops__sometimes_");
+    assert_eq!(
+        sometimes.matches("jrt.store_field").count(),
+        1,
+        "{sometimes}"
+    );
+    assert_eq!(
+        sometimes.matches("jrt.check_receiver").count(),
+        1,
+        "{sometimes}"
+    );
+}
+
+/// A branch that a type test decides, over every kind of type, with null, and with the answer used
+/// a second time or far from the test.
+#[test]
+fn type_tests_decide_branches_as_on_openjdk() {
+    assert_fixture_parity_all_modes("InstanceOfBranches", &[]);
+}
+
 /// Runs of class tests load the class id once, and the first matching case still wins.
 #[test]
 fn class_switches_with_nested_guards_match_openjdk() {

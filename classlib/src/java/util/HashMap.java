@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import brolga.internal.InlineOften;
 import java.util.Arrays;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -479,6 +480,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     // Folds the high half of the hash code into the low half, which picks the bucket.
+    @InlineOften
     static int hashOf(Object key) {
         int hash = Objects.hashCode(key);
         return hash ^ (hash >>> 16);
@@ -525,6 +527,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     @Override
+    @InlineOften
     public V get(Object key) {
         HashEntry<K, V> m = entryByKey(key);
         if (m != null) {
@@ -541,10 +544,12 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
 
     // Here and in every other lookup, hashCode() is called before the map's state is read, since it
     // may change the map (MapHashChanges).
+    @InlineOften
     final HashEntry<K, V> entryByKey(Object key) {
         return find(key, hashOf(key));
     }
 
+    @InlineOften
     final HashEntry<K, V> findNonNullKeyEntry(Object key, int index, int keyHash) {
         HashEntry<K, V> m = elementData[index];
         while (m != null && (m.origKeyHash != keyHash || !areEqualKeys(key, m.key))) {
@@ -820,6 +825,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         return added;
     }
 
+    @InlineOften
     final HashEntry<K, V> find(Object key, int hash) {
         if (indexes != null) {
             return indexedEntry(key, hash);
@@ -1387,6 +1393,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         }
     }
 
+    @InlineOften
     static boolean areEqualKeys(Object key1, Object key2) {
         return (key1 == key2) || key1.equals(key2);
     }

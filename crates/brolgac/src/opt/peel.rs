@@ -6,10 +6,12 @@
 //! loop: a class it initialized is ready in every later one, an object it dereferenced is not
 //! null, and the checks and loads that follow from those move out or go.
 //!
-//! A loop is peeled when it holds a class initialization guard or a call to C. A guard is what an
-//! iteration that dominates the loop takes away, and with it the writes that running an
-//! initializer may make, which otherwise keep every load in the loop. A call to C comes with
-//! checks of its handle and segments, whose loads that iteration leaves to the loop.
+//! A loop is peeled when it holds a class initialization guard or a call to C, or when it is small
+//! and checks in every iteration that an object from outside the loop implements an interface. A
+//! guard is what an iteration that dominates the loop takes away, and with it the writes that
+//! running an initializer may make, which otherwise keep every load in the loop. A call to C comes
+//! with checks of its handle and segments, whose loads that iteration leaves to the loop. An
+//! object that passed the check in that iteration needs none in the later ones.
 //!
 //! A way out of the loop that only throws may read values of the iteration that took it, such as
 //! the index a bounds failure reports. Its blocks are copied with the loop. The loop is left
@@ -25,7 +27,8 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use brolga_frontend::java_dialect::{
-    JavaBrOp, JavaCCallOp, JavaCheckExceptionOp, JavaInitClassOp, JavaReturnOp,
+    JavaBrOp, JavaCCallOp, JavaCheckCastOp, JavaCheckExceptionOp, JavaCheckReceiverOp,
+    JavaInitClassOp, JavaInvokeInterfaceOp, JavaNewOp, JavaReturnOp,
 };
 use pliron::{
     basic_block::BasicBlock,
@@ -46,11 +49,18 @@ use pliron::{
     value::{DefiningEntity, Value},
 };
 
-use crate::opt::{OpProvenance, decisions::DecisionLog, domtree::DomTree, inline::counts_as_work};
+use crate::opt::{
+    OpProvenance, decisions::DecisionLog, domtree::DomTree, inline::counts_as_work,
+    often::may_loop, unwrap_upcast,
+};
 
 /// The most operations that peeling one loop may copy, counted as the inliner counts them, so
 /// that proof checks do not change which loops are peeled.
 pub const MAX_PEELED_OPS: usize = 600;
+
+/// The most operations of a loop that is peeled only for the check of an object. In a larger one
+/// the check is a small part of the work.
+const MAX_CHECKED_LOOP_OPS: usize = 40;
 
 /// Peels every loop of `module` that qualifies (see the module documentation), and notes the
 /// copies in `log`. Returns how many.
@@ -68,8 +78,8 @@ pub fn run_peel(
         .collect();
     let mut peeled = 0;
     for func in funcs {
-        // Most functions hold neither, so none of their loops can be peeled.
-        if !holds_guard_or_c_call(ctx, func) {
+        // Most functions hold none of these, so none of their loops can be peeled.
+        if !holds_reason_to_peel(ctx, func) {
             continue;
         }
         let dom = DomTree::build(ctx, func);
@@ -98,7 +108,7 @@ pub fn run_peel(
                 blocks: &blocks,
                 body,
             };
-            if shape.has_something_to_gain(ctx)
+            if shape.has_something_to_gain(ctx, &dom)
                 && let Some(copied) = shape.blocks_to_copy(ctx, &dom, &headers, &position)
             {
                 shape.peel(ctx, func, &copied, provenance, log);
@@ -109,16 +119,35 @@ pub fn run_peel(
     peeled
 }
 
-fn holds_guard_or_c_call(ctx: &Context, func: FuncOp) -> bool {
-    func.get_region(ctx)
-        .deref(ctx)
+fn holds_reason_to_peel(ctx: &Context, func: FuncOp) -> bool {
+    func.get_region(ctx).deref(ctx).iter(ctx).any(|bb| {
+        block_holds_guard_or_c_call(ctx, bb)
+            || bb
+                .deref(ctx)
+                .iter(ctx)
+                .any(|op| Operation::is_op::<JavaCheckReceiverOp>(op, ctx))
+    }) && may_loop(ctx, func)
+}
+
+/// The objects that `bb` checks for an interface.
+fn receivers_checked(ctx: &Context, bb: Ptr<BasicBlock>) -> Vec<Value> {
+    bb.deref(ctx)
         .iter(ctx)
-        .any(|bb| block_holds_guard_or_c_call(ctx, bb))
+        .filter(|&op| Operation::is_op::<JavaCheckReceiverOp>(op, ctx))
+        .map(|op| unwrap_upcast(ctx, op.deref(ctx).get_operand(0)))
+        .collect()
 }
 
 fn block_holds_guard_or_c_call(ctx: &Context, bb: Ptr<BasicBlock>) -> bool {
     bb.deref(ctx).iter(ctx).any(|op| {
         Operation::is_op::<JavaInitClassOp>(op, ctx) || Operation::is_op::<JavaCCallOp>(op, ctx)
+    })
+}
+
+/// Whether the op that makes `value` tells its class.
+fn has_known_class(ctx: &Context, value: Value) -> bool {
+    value.defining_op().is_some_and(|op| {
+        Operation::is_op::<JavaNewOp>(op, ctx) || Operation::is_op::<JavaCheckCastOp>(op, ctx)
     })
 }
 
@@ -247,10 +276,61 @@ impl Loop<'_> {
     }
 
     /// Whether the loop holds a class initialization guard or a call to C.
-    fn has_something_to_gain(&self, ctx: &Context) -> bool {
+    fn has_something_to_gain(&self, ctx: &Context, dom: &DomTree) -> bool {
         self.blocks
             .iter()
             .any(|&bb| block_holds_guard_or_c_call(ctx, bb))
+            || self.blocks.iter().map(|&bb| work(ctx, bb)).sum::<usize>() <= MAX_CHECKED_LOOP_OPS
+                && self.repeats_a_receiver_check(ctx, dom)
+    }
+
+    /// Whether every iteration checks an object from outside the loop for an interface, and the
+    /// check costs something. One before a dispatched call does not, because the lookup of the
+    /// method makes it. The class of a new or cast object is known.
+    fn repeats_a_receiver_check(&self, ctx: &Context, dom: &DomTree) -> bool {
+        let checked: Vec<Value> = self
+            .blocks
+            .iter()
+            .filter(|&&bb| self.every_iteration_passes(ctx, dom, bb))
+            .flat_map(|&bb| receivers_checked(ctx, bb))
+            .filter(|&receiver| !self.defines(ctx, receiver) && !has_known_class(ctx, receiver))
+            .collect();
+        if checked.is_empty() {
+            return false;
+        }
+        let mut dispatched = FxHashSet::default();
+        for &bb in self.blocks {
+            for op in bb.deref(ctx).iter(ctx) {
+                if Operation::is_op::<JavaInvokeInterfaceOp>(op, ctx) {
+                    dispatched.insert(unwrap_upcast(ctx, op.deref(ctx).get_operand(0)));
+                }
+            }
+        }
+        checked
+            .iter()
+            .any(|receiver| !dispatched.contains(receiver))
+    }
+
+    /// Whether every iteration that ends in another one ran `bb` to its end without an exception.
+    /// Only then does a check in `bb` hold for the iterations after the first.
+    fn every_iteration_passes(&self, ctx: &Context, dom: &DomTree, bb: Ptr<BasicBlock>) -> bool {
+        let term = bb
+            .deref(ctx)
+            .get_terminator(ctx)
+            .expect("a block ends in a terminator");
+        let passed = if Operation::is_op::<JavaCheckExceptionOp>(term, ctx) {
+            let normal = term.deref(ctx).get_successor(0);
+            if dom.preds(normal).len() != 1 {
+                return false;
+            }
+            normal
+        } else {
+            bb
+        };
+        dom.preds(self.header)
+            .iter()
+            .filter(|latch| self.body.contains(latch))
+            .all(|&latch| dom.dominates(passed, latch))
     }
 
     /// Copies `copied`, which holds the loop, and enters the copy in the loop's place.

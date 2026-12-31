@@ -17,6 +17,7 @@ FileTimesSet548                  Windows keeps a file time in units of 100 ns, a
 ?FilesWalkGone                   the order of a folder's entries, and the fixture reads /proc itself
 ?FilesWalkTree                   walks links and devices; the same on a Windows runner and from WSL 2 so far
 FlaggedMethods                   casts a folder's stream to SecureDirectoryStream, which a build for Windows does not hand out
+ForeignArrays                    calls inet_ntoa, which on Windows is in ws2_32.dll and not in the C library, so it stops there
 ForeignCallLoading               a library's name is abc.dll, a path without a drive is not absolute, and Windows has no libz.so.1
 ForeignPaths                     prints a fact of the host
 ForeignVariableNumbers           calls snprintf, which the C library that Windows ships does not have; ForeignCRuntime passes variable arguments there

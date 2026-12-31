@@ -1,6 +1,6 @@
 # 0245: The compressor is translated from zlib
 
-- Status: adopted
+- Status: superseded by [0272](0272-compressing-uses-zlib-rs.md)
 - Date: 2026-12-27
 - Issue: #934
 

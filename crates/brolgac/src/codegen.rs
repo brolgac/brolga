@@ -4256,6 +4256,85 @@ mod tests {
         );
     }
 
+    /// Both edges go to one block, so only their arguments tell a match from a miss.
+    #[test]
+    fn a_type_test_that_branches_keeps_the_values_of_each_edge() {
+        use crate::jrt_dialect::{
+            JrtCondBrOp, JrtConstI32Op, JrtICmpOp, JrtInstanceOfClassOp, JrtInstanceOfInterfaceOp,
+            JrtReturnOp,
+        };
+        use pliron::{builtin::types::Signedness, identifier::Identifier, op::Op};
+
+        let ctx = &mut Context::new();
+        let ptr_ty: TypeHandle = JrtPtrType::get(ctx).into();
+        let i32_ty: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let (mut module, mut state) = make_test_object_module();
+        state.interface_test_slots.insert(9, 0);
+
+        for (name, interface, pred) in [
+            ("class_ne", false, JavaCmpPred::Ne),
+            ("class_eq", false, JavaCmpPred::Eq),
+            ("interface_ne", true, JavaCmpPred::Ne),
+            ("interface_eq", true, JavaCmpPred::Eq),
+        ] {
+            let fn_ty = FunctionType::get(ctx, vec![ptr_ty, i32_ty, i32_ty], vec![i32_ty]);
+            let func = FuncOp::new(ctx, Identifier::try_from(name).unwrap(), fn_ty);
+            let entry = func.get_entry_block(ctx);
+            let [object, taken, other] = [0, 1, 2].map(|i| entry.deref(ctx).get_argument(i));
+            let end = BasicBlock::new(ctx, None, vec![i32_ty]);
+            end.insert_at_back(func.get_region(ctx), ctx);
+
+            let answer = if interface {
+                let test = JrtInstanceOfInterfaceOp::new(ctx, object, 9);
+                test.get_operation().insert_at_back(entry, ctx);
+                test.get_result(ctx)
+            } else {
+                let test = JrtInstanceOfClassOp::new(ctx, object, 3, 7);
+                test.get_operation().insert_at_back(entry, ctx);
+                test.get_result(ctx)
+            };
+            let zero = JrtConstI32Op::new(ctx, 0);
+            zero.get_operation().insert_at_back(entry, ctx);
+            let compare = JrtICmpOp::new(ctx, pred, answer, zero.get_result(ctx));
+            compare.get_operation().insert_at_back(entry, ctx);
+            JrtCondBrOp::new(
+                ctx,
+                compare.get_result(ctx),
+                end,
+                vec![taken],
+                end,
+                vec![other],
+            )
+            .get_operation()
+            .insert_at_back(entry, ctx);
+            let result = end.deref(ctx).get_argument(0);
+            JrtReturnOp::new(ctx, Some(result))
+                .get_operation()
+                .insert_at_back(end, ctx);
+
+            let ir = compile_jrt_func(ctx, func, &mut module, &mut state).0;
+            let (matched, failed) = match pred {
+                JavaCmpPred::Ne => ("block1(v1)", "block1(v2)"),
+                _ => ("block1(v2)", "block1(v1)"),
+            };
+            let null_check = ir
+                .lines()
+                .find(|line| line.contains("brif v0, "))
+                .unwrap_or_else(|| panic!("{name} has no null check:\n{ir}"));
+            assert!(null_check.contains(failed), "{name}, null:\n{ir}");
+            assert!(!null_check.contains(matched), "{name}, null:\n{ir}");
+            if interface {
+                assert_eq!(ir.matches(&format!("jump {matched}")).count(), 1, "{ir}");
+                assert_eq!(ir.matches(&format!("jump {failed}")).count(), 1, "{ir}");
+            } else {
+                assert!(
+                    ir.contains(&format!(", {matched}, {failed}")),
+                    "{name}, class:\n{ir}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn primitive_array_type_tests_call_the_runtime_only_to_throw() {
         use crate::jrt_dialect::{JrtCheckCastArrayOp, JrtInstanceOfArrayOp, JrtReturnOp};

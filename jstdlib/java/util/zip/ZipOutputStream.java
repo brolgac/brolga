@@ -224,6 +224,7 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
     }
 
     public void setComment(String comment) {
+        streamBarrier();
         byte[] bytes = comment == null ? ZipEntry.EMPTY : encode(comment);
         if (bytes.length > 0xffff) {
             throw new IllegalArgumentException("ZIP file comment too long");
@@ -232,6 +233,7 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
     }
 
     public void setMethod(int method) {
+        streamBarrier();
         if (method != STORED && method != DEFLATED) {
             throw new IllegalArgumentException("invalid compression method");
         }
@@ -319,7 +321,8 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
     }
 
     @Override
-    public void write(byte[] b, int off, int len) throws IOException {
+    public synchronized void write(byte[] b, int off, int len) throws IOException {
+        streamBarrier();
         ensureOpen();
         Objects.checkFromIndexSize(off, len, b.length);
         if (len == 0) {
@@ -332,6 +335,7 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
     }
 
     public void closeEntry() throws IOException {
+        streamBarrier();
         ensureOpen();
         if (current != null) {
             Data data = data();
@@ -366,6 +370,7 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
      */
     @Override
     public void finish() throws IOException {
+        streamBarrier();
         ensureOpen();
         if (finished) {
             return;

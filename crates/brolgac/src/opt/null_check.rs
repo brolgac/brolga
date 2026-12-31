@@ -154,6 +154,9 @@ fn one_dispatch_body(
 /// facts) and dominator-tree branch refinement, and marks the functions it proves
 /// non-null-returning. While `facts` gathers, the run also gathers the premises of the next
 /// facts. Returns the number of null checks eliminated or folded.
+///
+/// With `only`, it looks at the functions of these names and leaves the others as they are. The
+/// facts have to be known by then.
 #[allow(
     clippy::too_many_arguments,
     reason = "The module, the analyses the pass reads and the facts and logs it writes."
@@ -167,9 +170,14 @@ pub fn run_null_check_elim<'m>(
     facts: &mut FieldFacts<'m>,
     provenance: &mut OpProvenance<'_>,
     log: &mut DecisionLog,
+    only: Option<&FxHashSet<String>>,
 ) -> usize {
+    assert!(
+        only.is_none() || !facts.gathering(),
+        "a run over some functions cannot gather facts about the program"
+    );
     facts.begin_run();
-    let funcs: Vec<FuncOp> = module
+    let mut funcs: Vec<FuncOp> = module
         .get_body(ctx, 0)
         .deref(ctx)
         .iter(ctx)
@@ -186,6 +194,10 @@ pub fn run_null_check_elim<'m>(
             .map(|f| f.get_symbol_name(ctx).to_string())
             .collect(),
     };
+
+    if let Some(only) = only {
+        funcs.retain(|f| only.contains(&f.get_symbol_name(ctx).to_string()));
+    }
 
     let mut eliminated = 0;
     for idx in callees_first(&call_graph(ctx, &funcs, &mut returns)) {

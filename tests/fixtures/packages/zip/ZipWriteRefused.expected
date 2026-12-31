@@ -156,10 +156,8 @@ finished: finish again -> ok 118
   size -> 118
 finished: close -> ok 118
   size -> 118
-switched: closeEntry -> ok 82463
-  size -> 82463
-switched: close -> ok 82633
-  size -> 82633
+switched: closeEntry -> ok
+switched: close -> ok
 switched: next entry -> hello
 left over: closeEntry -> java.io.IOException: write beyond end of stream
   size -> 31

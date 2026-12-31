@@ -35,6 +35,7 @@ use pliron::{
     builtin::op_interfaces::{BranchOpInterface, OneResultInterface},
     context::{Context, Ptr},
     derive::{op_interface, op_interface_impl},
+    linked_list::LinkedList,
     op::Op,
     operation::Operation,
     r#type::Typed,
@@ -83,7 +84,7 @@ use crate::{
     },
     layout::{ProgramLayout, offset_i32},
     lowering::JrtFrames,
-    opt::ProofChecks,
+    opt::{ProofChecks, class_switch::asked},
 };
 
 /// Object-safe subset of `cranelift_module::Module` required during function-body emission.
@@ -2892,6 +2893,9 @@ impl EmitCranelift for JrtCallRuntimeOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtInstanceOfClassOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        if left_to_branch(cx.ctx, self.get_operation()) {
+            return Ok(());
+        }
         let obj = cx.operand(self, 0);
         let target_in = self.euler_in(cx.ctx);
         let target_out = self.euler_out(cx.ctx);
@@ -3173,6 +3177,9 @@ fn emit_interface_test(
 #[op_interface_impl]
 impl EmitCranelift for JrtInstanceOfInterfaceOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        if left_to_branch(cx.ctx, self.get_operation()) {
+            return Ok(());
+        }
         let obj = cx.operand(self, 0);
         let test = cx.builder.create_block();
         let yes = cx.builder.create_block();
@@ -3336,7 +3343,17 @@ impl EmitCranelift for JrtBinOp {
     }
 }
 
-/// Flags for a load or store outside the heap. The address need not be aligned. The checks
+/// The address of a native access, from the address or from a base and a number. The sum is made
+/// at the access, so the base is in use there and in the stack maps of the safepoints before it.
+fn native_address(cx: &mut CodegenCx<'_, '_>, operands: &[ClifValue]) -> ClifValue {
+    match *operands {
+        [address] => address,
+        [base, number] => cx.builder.ins().iadd(base, number),
+        _ => panic!("a native access has an address, or a base and a number"),
+    }
+}
+
+/// Flags for a native access, outside the heap or in an array. The address need not be aligned. The checks
 /// before it branch around it, so it must stay where it is: these flags do not let it move.
 fn native_flags() -> MemFlagsData {
     MemFlagsData::new()
@@ -3406,7 +3423,8 @@ impl EmitCranelift for JrtViewStoreOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtNativeLoadOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let address = cx.operand(self, 0);
+        let operands = cx.operands(self);
+        let address = native_address(cx, &operands);
         let flags = native_flags();
         let ins = cx.builder.ins();
         let v = match self.kind(cx.ctx) {
@@ -3425,8 +3443,9 @@ impl EmitCranelift for JrtNativeLoadOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtNativeStoreOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let address = cx.operand(self, 0);
-        let value = cx.operand(self, 1);
+        let mut operands = cx.operands(self);
+        let value = operands.pop().expect("a store has a value");
+        let address = native_address(cx, &operands);
         let flags = native_flags();
         let ins = cx.builder.ins();
         match self.kind(cx.ctx) {
@@ -3600,6 +3619,9 @@ impl EmitCranelift for JrtUnaryOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtICmpOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        if left_to_branch(cx.ctx, self.get_operation()) {
+            return Ok(());
+        }
         let pred = self.pred(cx.ctx);
         let flag = match three_way_source(cx.ctx, self) {
             Some(source) => emit_fused_compare(cx, source, pred),
@@ -3721,7 +3743,7 @@ impl EmitCranelift for JrtBrOp {
 impl EmitCranelift for JrtCondBrOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         let src_op = self.get_operation();
-        let cond = cx.operand(self, 0);
+        let tested = type_test_of(cx.ctx, src_op);
         let true_bb = cx.block_map[&src_op.deref(cx.ctx).get_successor(0)];
         let false_bb = cx.block_map[&src_op.deref(cx.ctx).get_successor(1)];
         let true_args: Vec<BlockArg> = self
@@ -3734,11 +3756,122 @@ impl EmitCranelift for JrtCondBrOp {
             .into_iter()
             .map(|v| BlockArg::Value(cx.value_map[&v]))
             .collect();
+        let edges = [(true_bb, true_args), (false_bb, false_args)];
+        if let Some((test, negated)) = tested {
+            let [taken, other] = edges;
+            let [matched, failed] = if negated {
+                [other, taken]
+            } else {
+                [taken, other]
+            };
+            return emit_type_test_branch(cx, test, &matched, &failed);
+        }
+        let cond = cx.operand(self, 0);
+        let [(true_bb, true_args), (false_bb, false_args)] = &edges;
         cx.builder
             .ins()
-            .brif(cond, true_bb, &true_args, false_bb, &false_args);
+            .brif(cond, *true_bb, true_args, *false_bb, false_args);
         Ok(())
     }
+}
+
+/// The only op that uses what `op` makes.
+fn sole_user(ctx: &Context, op: Ptr<Operation>) -> Option<Ptr<Operation>> {
+    match op.deref(ctx).get_result(0).uses(ctx).as_slice() {
+        [only] => Some(only.user_op()),
+        _ => None,
+    }
+}
+
+/// The `instanceof` whose answer only decides `branch`, and whether the branch is taken when it
+/// fails. Nothing but constants and the compare with zero may stand between the two, so asking at
+/// the branch asks the same.
+fn type_test_of(ctx: &Context, branch: Ptr<Operation>) -> Option<(Ptr<Operation>, bool)> {
+    let condition = branch.deref(ctx).get_operand(0).defining_op()?;
+    let (test, negated) = asked(ctx, condition)?;
+    let is_test = Operation::is_op::<JrtInstanceOfClassOp>(test, ctx)
+        || Operation::is_op::<JrtInstanceOfInterfaceOp>(test, ctx);
+    if !is_test
+        || sole_user(ctx, condition) != Some(branch)
+        || test != condition && sole_user(ctx, test) != Some(condition)
+        || test.deref(ctx).get_parent_block() != branch.deref(ctx).get_parent_block()
+    {
+        return None;
+    }
+    let mut next = test.deref(ctx).get_next()?;
+    while next != branch {
+        if next != condition && !Operation::is_op::<JrtConstI32Op>(next, ctx) {
+            return None;
+        }
+        next = next.deref(ctx).get_next()?;
+    }
+    Some((test, negated))
+}
+
+/// Whether `op` is an `instanceof`, or its compare with zero, that the branch behind it asks.
+fn left_to_branch(ctx: &Context, op: Ptr<Operation>) -> bool {
+    let Some(user) = sole_user(ctx, op) else {
+        return false;
+    };
+    let branch = if Operation::is_op::<JrtICmpOp>(user, ctx) {
+        sole_user(ctx, user)
+    } else {
+        Some(user)
+    };
+    branch.is_some_and(|branch| {
+        Operation::is_op::<JrtCondBrOp>(branch, ctx)
+            && type_test_of(ctx, branch).is_some_and(|(test, _)| {
+                test == op || branch.deref(ctx).get_operand(0).defining_op() == Some(op)
+            })
+    })
+}
+
+/// Branches on `test`, an `instanceof`, without making a number of its answer.
+fn emit_type_test_branch(
+    cx: &mut CodegenCx<'_, '_>,
+    test: Ptr<Operation>,
+    (matched, matched_args): &(ClifBlock, Vec<BlockArg>),
+    (failed, failed_args): &(ClifBlock, Vec<BlockArg>),
+) -> Result<(), CompilerError> {
+    let obj = cx.value_map[&test.deref(cx.ctx).get_operand(0)];
+    if let Some(class) = Operation::get_op::<JrtInstanceOfClassOp>(test, cx.ctx) {
+        let (first, last) = (class.euler_in(cx.ctx), class.euler_out(cx.ctx));
+        assert!(
+            first <= last,
+            "invalid Euler interval [{first}, {last}] in jrt.instanceof_class"
+        );
+        if first == 0 && last == u32::MAX {
+            cx.builder
+                .ins()
+                .brif(obj, *matched, matched_args, *failed, failed_args);
+            return Ok(());
+        }
+        let non_null = cx.builder.create_block();
+        cx.builder
+            .ins()
+            .brif(obj, non_null, &[], *failed, failed_args);
+        cx.builder.switch_to_block(non_null);
+        let matches = emit_class_test(cx, obj, first, last)?;
+        cx.builder
+            .ins()
+            .brif(matches, *matched, matched_args, *failed, failed_args);
+        return Ok(());
+    }
+    let interface = Operation::get_op::<JrtInstanceOfInterfaceOp>(test, cx.ctx)
+        .expect("type_test_of gives a class or an interface test")
+        .interface_id(cx.ctx);
+    let non_null = cx.builder.create_block();
+    let [yes, no] = [(); 2].map(|()| cx.builder.create_block());
+    cx.builder
+        .ins()
+        .brif(obj, non_null, &[], *failed, failed_args);
+    cx.builder.switch_to_block(non_null);
+    emit_interface_test(cx, obj, interface, yes, no);
+    for (block, target, args) in [(yes, *matched, matched_args), (no, *failed, failed_args)] {
+        cx.builder.switch_to_block(block);
+        cx.builder.ins().jump(target, args);
+    }
+    Ok(())
 }
 
 #[op_interface_impl]

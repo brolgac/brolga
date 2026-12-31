@@ -58,18 +58,19 @@ use crate::{
     },
     is_jdk_class, is_library_class,
     java_dialect::{
-        ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBinOpKind,
-        JavaBrOp, JavaCatchExceptionOp, JavaCheckCastOp, JavaCheckExceptionOp, JavaCheckReceiverOp,
-        JavaClassDeclOp, JavaClearExceptionOp, JavaCmpPred, JavaCondBrOp, JavaConstClassOp,
-        JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp,
-        JavaConstPrimitiveClassOp, JavaConstStringOp, JavaEnumLabelOp, JavaGetFieldOp,
-        JavaGetStaticOp, JavaICmpOp, JavaInitClassOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
-        JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp,
-        JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp,
-        JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaPutFieldOp,
-        JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaStaticFieldOp, JavaSwitchOp,
-        JavaThrowOp, JavaUnaryOp, JavaUnaryOpKind, JavaUnwindReturnOp, JavaUpcastOp, NativeAccess,
-        ReceiverRule, jvm_type_to_pliron, request_inline,
+        ElemKind, InlineRequest, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp,
+        JavaBinOpKind, JavaBrOp, JavaCatchExceptionOp, JavaCheckCastOp, JavaCheckExceptionOp,
+        JavaCheckReceiverOp, JavaClassDeclOp, JavaClearExceptionOp, JavaCmpPred, JavaCondBrOp,
+        JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
+        JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp, JavaEnumLabelOp,
+        JavaGetFieldOp, JavaGetStaticOp, JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp,
+        JavaInitClassOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
+        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp,
+        JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNativeLoadOp,
+        JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaPutFieldOp, JavaPutStaticOp,
+        JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaStaticFieldOp, JavaSwitchOp, JavaThrowOp,
+        JavaUnaryOp, JavaUnaryOpKind, JavaUnwindReturnOp, JavaUpcastOp, NativeAccess, ReceiverRule,
+        jvm_type_to_pliron, request_inline,
     },
     launch::Launch,
     linkage::{EmptySlot, Invoke, Mismatch, emit_empty_slot_stub},
@@ -1816,17 +1817,27 @@ struct ReceiverNeed {
 /// The annotation by which a library method asks its callers to take it in.
 pub(crate) const INLINE_ANNOTATION: &str = "Lbrolga/internal/Inline;";
 
-fn asks_to_be_inlined(cp: &ConstantPool, method: &Method) -> Result<bool, FrontendError> {
+/// The same, for the calls that run often.
+const INLINE_OFTEN_ANNOTATION: &str = "Lbrolga/internal/InlineOften;";
+
+fn inline_request_of(
+    cp: &ConstantPool,
+    method: &Method,
+) -> Result<Option<InlineRequest>, FrontendError> {
     for attribute in &method.attributes {
         if let Attribute::RuntimeInvisibleAnnotations { annotations, .. } = attribute {
             for annotation in annotations {
-                if cp.try_get_utf8(annotation.type_index)? == INLINE_ANNOTATION {
-                    return Ok(true);
+                let name = cp.try_get_utf8(annotation.type_index)?;
+                if name == INLINE_ANNOTATION {
+                    return Ok(Some(InlineRequest::Everywhere));
+                }
+                if name == INLINE_OFTEN_ANNOTATION {
+                    return Ok(Some(InlineRequest::WhereOften));
                 }
             }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// Moves the lines of a regex variant to those of the method it stands in for, so a trace
@@ -1951,8 +1962,10 @@ fn lift_method(
 
     let func_ty = FunctionType::get(ctx, param_tys, ret_tys);
     let func = FuncOp::new(ctx, make_ident(mangled_sym), func_ty);
-    if is_library_class(class_name) && asks_to_be_inlined(cp, method)? {
-        request_inline(ctx, func);
+    if is_library_class(class_name)
+        && let Some(request) = inline_request_of(cp, method)?
+    {
+        request_inline(ctx, func, request);
     }
     let func_region = func.get_region(ctx);
     let prologue_bb = func.get_entry_block(ctx);
@@ -3488,15 +3501,38 @@ impl<'a> MethodLifter<'a> {
                     NativeAccess::for_call(&site.owner, &site.name, &site.descriptor)
                 {
                     match access {
+                        NativeAccess::HeapBase => {
+                            let ty = site.ret_ty.expect("a base is an object");
+                            let op = JavaHeapBaseOp::new(self.ctx, site.args[0], ty);
+                            op.get_operation().insert_at_back(*bb, self.ctx);
+                            stack.push(op.get_result(self.ctx));
+                        }
+                        NativeAccess::HeapOnly => {
+                            let ty = site.ret_ty.expect("the argument is given back");
+                            let op = JavaHeapOnlyOp::new(self.ctx, site.args[0], ty);
+                            op.get_operation().insert_at_back(*bb, self.ctx);
+                            stack.push(op.get_result(self.ctx));
+                        }
                         NativeAccess::Load(kind) => {
                             let ty = site.ret_ty.expect("a native load returns its value");
-                            let op = JavaNativeLoadOp::new(self.ctx, kind, site.args[0], ty);
+                            let op = JavaNativeLoadOp::new(
+                                self.ctx,
+                                kind,
+                                site.args[0],
+                                site.args[1],
+                                ty,
+                            );
                             op.get_operation().insert_at_back(*bb, self.ctx);
                             stack.push(op.get_result(self.ctx));
                         }
                         NativeAccess::Store(kind) => {
-                            let op =
-                                JavaNativeStoreOp::new(self.ctx, kind, site.args[0], site.args[1]);
+                            let op = JavaNativeStoreOp::new(
+                                self.ctx,
+                                kind,
+                                site.args[0],
+                                site.args[1],
+                                site.args[2],
+                            );
                             op.get_operation().insert_at_back(*bb, self.ctx);
                         }
                     }

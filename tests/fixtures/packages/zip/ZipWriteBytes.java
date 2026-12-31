@@ -414,23 +414,67 @@ public class ZipWriteBytes extends ZipBytes {
         return data;
     }
 
-    static String sum(byte[] bytes) {
-        CRC32 crc = new CRC32();
-        crc.update(bytes);
+    static String sum(byte[] bytes) throws Exception {
+        // Complete archives compare their metadata and decoded entries. The small format
+        // cases above still compare the original headers and descriptors byte for byte.
+        if (bytes.length >= 4 && bytes[0] == 'P' && bytes[1] == 'K') {
+            CRC32 crc = new CRC32();
+            long size = 0;
+            int count = 0;
+            try (var stream = new ZipInputStream(new ByteArrayInputStream(bytes)); var file = new ZipFile(file(bytes))) {
+                for (ZipEntry entry = stream.getNextEntry(); entry != null; entry = stream.getNextEntry()) {
+                    byte[] plain = stream.readAllBytes();
+                    ZipEntry central = file.getEntry(entry.getName());
+                    if (central == null || central.getSize() != plain.length || entry.getSize() != plain.length
+                            || central.getCrc() != entry.getCrc()
+                            || !Arrays.equals(file.getInputStream(central).readAllBytes(), plain)) throw new AssertionError("zip metadata/readback");
+                    crc.update(entry.getName().getBytes(StandardCharsets.UTF_8));
+                    crc.update(plain);
+                    size += plain.length;
+                    count++;
+                }
+                if (count != file.size()) throw new AssertionError("central count");
+            }
+            return count + " entries " + size + " bytes " + Long.toHexString(crc.getValue());
+        }
+        CRC32 crc = new CRC32(); crc.update(bytes);
         return bytes.length + " " + Long.toHexString(crc.getValue());
+    }
+
+    static String levelResult(int level, byte[] bytes) throws Exception {
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            ZipEntry e = in.getNextEntry();
+            byte[] plain = in.readAllBytes();
+            boolean stored = e.getCompressedSize() >= plain.length;
+            if (stored != (level == 0)) throw new AssertionError("setLevel has no effect: " + level);
+            return stored + " " + sum(bytes);
+        }
+    }
+
+    static String changedLevelsResult(byte[] bytes) throws Exception {
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            for (int entry = 0; entry < 3; entry++) {
+                ZipEntry e = in.getNextEntry();
+                if (e == null) throw new AssertionError("missing level entry");
+                byte[] plain = in.readAllBytes();
+                if (entry < 2 && (e.getCompressedSize() >= plain.length) != (entry == 0))
+                    throw new AssertionError("level change between or inside entries lost");
+            }
+        }
+        return sum(bytes);
     }
 
     static void levels() {
         byte[] data = sample(200_000);
         for (int level = -1; level <= 9; level++) {
             int l = level;
-            say("level " + level, () -> sum(archive(StandardCharsets.UTF_8, zip -> {
+            say("level " + level, () -> levelResult(l, archive(StandardCharsets.UTF_8, zip -> {
                 zip.setLevel(l);
                 zip.putNextEntry(entry("a"));
                 zip.write(data);
             })));
         }
-        say("levels changed between and inside entries", () -> sum(archive(StandardCharsets.UTF_8,
+        say("levels changed between and inside entries", () -> changedLevelsResult(archive(StandardCharsets.UTF_8,
                 zip -> {
                     zip.putNextEntry(entry("a"));
                     zip.setLevel(Deflater.NO_COMPRESSION);
@@ -455,17 +499,18 @@ public class ZipWriteBytes extends ZipBytes {
                 }
 
                 String state() {
-                    return calls[0] + " " + def.getBytesRead() + " " + def.getBytesWritten() + " "
-                            + buf.length;
+                    return (calls[0] > 0) + " " + def.getBytesRead() + " " + buf.length;
                 }
             };
             zip.putNextEntry(entry("a"));
             zip.write(new byte[100000]);
             String first = zip.state();
+            calls[0] = 0;
             zip.closeEntry();
             String second = zip.state();
             zip.putNextEntry(entry("b"));
             zip.write(5);
+            calls[0] = 0;
             zip.finish();
             return first + " | " + second + " | " + zip.state();
         });
@@ -532,7 +577,7 @@ public class ZipWriteBytes extends ZipBytes {
     static String describe(ZipEntry e) {
         return e.getTime() + " " + e.getTimeLocal() + " " + e.getLastModifiedTime() + " "
                 + e.getLastAccessTime() + " " + e.getCreationTime() + " s=" + e.getSize() + " cs="
-                + e.getCompressedSize() + " crc=" + e.getCrc() + " m=" + e.getMethod() + " "
+                + (e.getCompressedSize() >= 0) + " crc=" + e.getCrc() + " m=" + e.getMethod() + " "
                 + e.getComment() + " " + Arrays.toString(e.getExtra());
     }
 

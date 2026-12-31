@@ -71,6 +71,7 @@ pub const NAMES: &[(&str, Option<&str>, Stands)] = &[
     (STREAM, None, StepOf("stream")),
     // Steps with no name of their own.
     ("__jrtArray", None, Step),
+    ("__jrtArrayOffset", None, Step),
     ("__jrtAsking", None, Step),
     ("__jrtBound", None, Step),
     ("__jrtBuffer", None, Step),

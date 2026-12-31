@@ -14,15 +14,15 @@ use brolga_frontend::{
         JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
         JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp, JavaDispatchCheckOp,
         JavaEnumLabelOp, JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp,
-        JavaGetStaticOp, JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp,
-        JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
-        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLoadCheckOp, JavaLocalLoadOp,
-        JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp,
-        JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
-        JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
-        JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
-        JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
-        JavaViewLoadOp, JavaViewStoreOp, JavaWalkClaimOp,
+        JavaGetStaticOp, JavaHasClassOp, JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp,
+        JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp,
+        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp,
+        JavaLoadCheckOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp,
+        JavaMultiNewArrayOp, JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp,
+        JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp,
+        JavaPollSignalOp, JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp,
+        JavaRefType, JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp,
+        JavaUpcastOp, JavaViewLoadOp, JavaViewStoreOp, JavaWalkClaimOp,
     },
     mangle_method_symbol,
 };
@@ -112,6 +112,8 @@ pub(super) struct LowerCx<'a> {
     /// What a receiver check tests inline, by interface id.
     pub implementers: &'a InterfaceClasses,
     pub java_threads: JavaThreads,
+    /// Whether the module can make segments over arrays.
+    pub heap_segments: bool,
     /// The system the program is built for, when it has no sockets and a check starts from an
     /// entry point.
     pub no_sockets: Option<&'static str>,
@@ -555,10 +557,40 @@ impl LowerToJrt for JavaViewStoreOp {
     }
 }
 
+/// The operands that say where a native access reaches. Without a segment over an array in the
+/// program the base is always null, so it is dropped and the number is the address.
+fn native_address<O: Op>(cx: &mut LowerCx<'_>, access: &O) -> Vec<Value> {
+    if cx.heap_segments {
+        vec![cx.operand(access, 0), cx.operand(access, 1)]
+    } else {
+        vec![cx.operand(access, 1)]
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaHeapBaseOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let array = cx.operand(self, 0);
+        let result = self.get_result(cx.ctx);
+        cx.value_map.insert(result, array);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaHeapOnlyOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let value = cx.operand(self, 0);
+        let result = self.get_result(cx.ctx);
+        cx.value_map.insert(result, value);
+        Ok(())
+    }
+}
+
 #[op_interface_impl]
 impl LowerToJrt for JavaNativeLoadOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
-        let address = cx.operand(self, 0);
+        let address = native_address(cx, self);
         let src_res = self.get_result(cx.ctx);
         let ty = lower_type(cx.ctx, src_res.get_type(cx.ctx));
         let kind = self.kind(cx.ctx);
@@ -571,8 +603,8 @@ impl LowerToJrt for JavaNativeLoadOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaNativeStoreOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
-        let address = cx.operand(self, 0);
-        let value = cx.operand(self, 1);
+        let address = native_address(cx, self);
+        let value = cx.operand(self, 2);
         let kind = self.kind(cx.ctx);
         let lowered = JrtNativeStoreOp::new(cx.ctx, kind, address, value);
         cx.emit(lowered);
@@ -798,6 +830,21 @@ impl LowerToJrt for JavaInstanceOfOp {
             let placeholder = JrtConstI32Op::new(cx.ctx, 0);
             cx.emit_and_bind(src_res, placeholder);
         }
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaHasClassOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let obj = cx.operand(self, 0);
+        let (id, _) = cx
+            .layout
+            .class(&self.class(cx.ctx))
+            .expect("a class that objects are made of has a layout")
+            .subtype_interval();
+        let check = JrtInstanceOfClassOp::new(cx.ctx, obj, id, id);
+        cx.emit_and_bind(self.get_result(cx.ctx), check);
         Ok(())
     }
 }
@@ -1819,6 +1866,8 @@ mod tests {
         assert!(op_impls_static::<JavaUnaryOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaNativeLoadOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaNativeStoreOp, dyn LowerToJrt>());
+        assert!(op_impls_static::<JavaHeapBaseOp, dyn LowerToJrt>());
+        assert!(op_impls_static::<JavaHeapOnlyOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaViewLoadOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaViewStoreOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaCCallOp, dyn LowerToJrt>());

@@ -17,7 +17,7 @@ use brolga_frontend::{
         JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaClassDeclOp, JavaGetFieldOp,
         JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeVirtualOp, JavaPollSignalOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaRefType, JavaStaticFieldOp, JavaThrowOp,
-        NATIVE_MEMORY,
+        NATIVE_MEMORY, heap_segments,
     },
     mangle_class_meta_symbol, mangle_method_symbol,
 };
@@ -297,6 +297,7 @@ fn lower_java_to_jrt_impl(
         defined_globals.clone()
     };
     let mut call_targets = CallTargets::default();
+    let heap_segments = heap_segments(ctx, java_module);
     // Check mode emits no code, so it needs no class to test inline.
     let implementers = match mode {
         LowerMode::Compile(reach, ..) => {
@@ -360,6 +361,7 @@ fn lower_java_to_jrt_impl(
                 &defined_globals,
                 fail_fast,
                 java_threads,
+                heap_segments,
                 no_sockets,
                 &mut findings,
                 &mut continuations,
@@ -666,6 +668,7 @@ fn lower_function(
     defined_globals: &FxHashSet<String>,
     fail_fast: bool,
     java_threads: JavaThreads,
+    heap_segments: bool,
     no_sockets: Option<&'static str>,
     findings: &mut Vec<Finding>,
     continuations: &mut FxHashSet<Ptr<Operation>>,
@@ -790,6 +793,7 @@ fn lower_function(
         call_targets,
         implementers,
         java_threads,
+        heap_segments,
         no_sockets,
         class_words,
     };
@@ -1564,22 +1568,87 @@ const fn virtual_rt(
 }
 
 const INTRINSICS: &[IntrinsicEntry] = &[
+    static_rt(
+        "brolga/internal/ZipCompressor",
+        "turn",
+        "()V",
+        "jrt_deflater_turn",
+    ),
+    static_rt(
+        "brolga/internal/ZipCompressor",
+        "configure",
+        "([I)V",
+        "jrt_deflater_config",
+    ),
+    static_rt(
+        "brolga/internal/ZipCompressor",
+        "initialize",
+        "([BIIZ)I",
+        "jrt_deflater_init",
+    ),
+    static_rt(
+        "brolga/internal/ZipCompressor",
+        "compress",
+        "([B[B[B[II)I",
+        "jrt_deflater_compress",
+    ),
+    static_rt(
+        "brolga/internal/ZipCompressor",
+        "parameters",
+        "([B[B[III)I",
+        "jrt_deflater_params",
+    ),
+    static_rt(
+        "brolga/internal/ZipCompressor",
+        "dictionary",
+        "([B[B[IIZ)I",
+        "jrt_deflater_dictionary",
+    ),
+    static_rt(
+        "brolga/internal/ZipCompressor",
+        "resetEngine",
+        "([B[III)I",
+        "jrt_deflater_reset",
+    ),
+    static_rt(
+        "brolga/internal/ZipCompressor",
+        "endEngine",
+        "([B)I",
+        "jrt_deflater_end",
+    ),
     // Static runtime intrinsics
     static_rt(CLS_SYSTEM, "exit", "(I)V", "jrt_exit"),
     static_rt(CLS_SYSTEM, "gc", "()V", "jrt_gc_collect"),
     static_rt(NATIVE_MEMORY, "allocate", "(JZ)J", "jrt_native_allocate"),
     static_rt(NATIVE_MEMORY, "free", "(J)V", "jrt_native_free"),
-    static_rt(NATIVE_MEMORY, "copy", "(JJJI)V", "jrt_native_copy"),
+    static_rt(
+        NATIVE_MEMORY,
+        "elementsOffset",
+        "()J",
+        "jrt_native_elements_offset",
+    ),
+    static_rt(
+        NATIVE_MEMORY,
+        "address",
+        "(Ljava/lang/Object;J)J",
+        "jrt_native_address",
+    ),
+    static_rt(
+        NATIVE_MEMORY,
+        "copy",
+        "(Ljava/lang/Object;JLjava/lang/Object;JJI)V",
+        "jrt_native_copy",
+    ),
     static_rt(
         NATIVE_MEMORY,
         "copyFromArray",
-        "(Ljava/lang/Object;IJIZ)V",
+        "(Ljava/lang/Object;ILjava/lang/Object;JIZ)V",
         "jrt_native_copy_from_array",
     ),
     static_rt(
         NATIVE_MEMORY,
         "copyToArray",
-        "(JLjava/lang/Object;IIZ)V",
+        "(Ljava/lang/Object;JLjava/lang/Object;IIZ)V",
         "jrt_native_copy_to_array",
     ),
     static_rt(
@@ -1594,8 +1663,18 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "(Ljava/lang/Object;)I",
         "jrt_native_array_length",
     ),
-    static_rt(NATIVE_MEMORY, "fill", "(JJB)V", "jrt_native_fill"),
-    static_rt(NATIVE_MEMORY, "mismatch", "(JJJ)J", "jrt_native_mismatch"),
+    static_rt(
+        NATIVE_MEMORY,
+        "fill",
+        "(Ljava/lang/Object;JJB)V",
+        "jrt_native_fill",
+    ),
+    static_rt(
+        NATIVE_MEMORY,
+        "mismatch",
+        "(Ljava/lang/Object;JLjava/lang/Object;JJ)J",
+        "jrt_native_mismatch",
+    ),
     static_rt(NATIVE_CALLS, "plan", "([I)J", "jrt_c_plan"),
     static_rt(NATIVE_CALLS, "planSlots", "(J)J", "jrt_c_plan_slots"),
     static_rt(

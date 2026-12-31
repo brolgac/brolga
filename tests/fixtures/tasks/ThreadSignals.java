@@ -10,7 +10,7 @@
  * The hook allocates, so a stress build collects with every other stack suspended.
  */
 public class ThreadSignals {
-    static final long DEADLINE = System.nanoTime() + 20_000_000_000L;
+    static final long PATIENCE = 20_000_000_000L;
     static int[][] held;
     static long overflows;
 
@@ -30,6 +30,8 @@ public class ThreadSignals {
 
     static void work(String mode) {
         System.out.println("ready");
+        // Counted from here, because main's frames take most of the time in a slow build.
+        long start = System.nanoTime();
         long n = 0;
         switch (mode) {
             case "idle" -> {
@@ -40,7 +42,7 @@ public class ThreadSignals {
                 }
             }
             case "overflow" -> {
-                while (System.nanoTime() < DEADLINE) {
+                while (System.nanoTime() - start < PATIENCE) {
                     try {
                         recurse(0);
                     } catch (StackOverflowError e) {
@@ -49,7 +51,7 @@ public class ThreadSignals {
                 }
             }
             default -> {
-                while (System.nanoTime() < DEADLINE) {
+                while (System.nanoTime() - start < PATIENCE) {
                     n++;
                 }
             }

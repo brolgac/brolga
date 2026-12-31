@@ -38,44 +38,69 @@ public class GZIPOutputStream extends DeflaterOutputStream {
     }
 
     @Override
-    public void write(byte[] buf, int off, int len) throws IOException {
+    public synchronized void write(byte[] buf, int off, int len) throws IOException {
         super.write(buf, off, len);
         // only what was written without a failure
         crc.update(buf, off, len);
     }
 
     /**
-     * The last compressed bytes and the trailer go out in one write when the buffer has room for
-     * both, else the trailer follows by itself. So this loop calls the compressor itself, and a
-     * subclass's deflate() has no part in finishing (fixture DeflaterStreams).
+     * Writes the rest of the compressed data and the trailer, and leaves the other stream open and
+     * unflushed. Nothing is written when the compressor is already finished: after an earlier
+     * call, or by the program (fixture GzipOtherFinish).
      */
     @Override
     public void finish() throws IOException {
-        def.streamFinishes();
+        streamBarrier();
         if (def.finished()) {
             return;
         }
+        def.streamFinishes();
         def.finish();
         try {
-            while (!def.finished()) {
-                refuseDeadInput();
-                int count = def.deflate(buf, 0, buf.length);
-                if (def.finished() && count <= buf.length - TRAILER) {
-                    putTrailer(buf, count);
-                    out.write(buf, 0, count + TRAILER);
-                    return;
+            int last = writeAllButLast();
+            // One write when both fit into buf, else two (fixture DeflaterStreams).
+            if (last <= buf.length - TRAILER) {
+                putTrailer(buf, last);
+                out.write(buf, 0, last + TRAILER);
+            } else {
+                if (last > 0) {
+                    out.write(buf, 0, last);
                 }
-                if (count > 0) {
-                    out.write(buf, 0, count);
-                }
+                byte[] trailer = new byte[TRAILER];
+                putTrailer(trailer, 0);
+                out.write(trailer);
             }
-            var trailer = new byte[TRAILER];
-            putTrailer(trailer, 0);
-            out.write(trailer);
         } catch (IOException e) {
             endOwnDeflater();
             throw e;
         }
+    }
+
+    /**
+     * Runs the compressor until it is finished and writes what each step made, except the last
+     * step's bytes: those stay in buf, and their number is returned.
+     */
+    private int writeAllButLast() throws IOException {
+        while (true) {
+            refuseDeadInput();
+            int count = compress();
+            if (def.finished()) {
+                return count;
+            }
+            if (count > 0) {
+                out.write(buf, 0, count);
+            }
+        }
+    }
+
+    /** One step of the compressor into buf. */
+    private int compress() {
+        Deflater compressor = def;
+        if (compressor.getClass() == Deflater.class) {
+            synchronized (streamLock) { return compressor.deflate(buf, 0, buf.length); }
+        }
+        return compressor.deflate(buf, 0, buf.length);
     }
 
     private void putTrailer(byte[] to, int at) {

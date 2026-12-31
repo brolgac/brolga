@@ -7170,6 +7170,52 @@ fn a_confined_arena_keeps_a_shutdown_hook_out() {
     assert_fixture_parity_all_modes("ForeignHooks", &[]);
 }
 
+/// Every accessor on every kind of array, at the edges and unaligned, in both byte orders, and
+/// every method whose answer depends on the kind of the segment.
+#[test]
+fn segments_over_arrays_match_openjdk() {
+    assert_fixture_parity_all_modes("ForeignArrays", &[]);
+}
+
+/// The documentation settles what two slices share, for every pair of slices of a small segment.
+#[test]
+fn the_overlap_of_two_segments_is_what_both_cover() {
+    assert_native_output_all_modes("ForeignOverlap", "array 0\nnative 0\n");
+}
+
+/// A store through a segment over an array changes its elements, also when C makes it through a
+/// critical call, so no element the optimizer read before is used after.
+#[test]
+fn an_array_element_is_read_again_after_a_store_through_a_segment() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("ForeignArraysOptimizer");
+    // The properties above are about accesses that stand in the method, so make sure they do.
+    if optimizer_runs() {
+        for (method, descriptor) in [
+            ("turns", "([ILjava/lang/foreign/MemorySegment;)J"),
+            ("loopWrites", "([ILjava/lang/foreign/MemorySegment;I)J"),
+            (
+                "views",
+                "([ILjava/lang/foreign/MemorySegment;Ljava/lang/foreign/MemorySegment;)J",
+            ),
+        ] {
+            let symbol =
+                brolga_frontend::mangle_method_symbol("ForeignArraysOptimizer", method, descriptor);
+            let body = extract_func_ir(opt.jrt_ir(), &symbol);
+            assert!(body.contains("jrt.native_store"), "{method}:\n{body}");
+            assert!(
+                !body.contains("foreign_Region__set"),
+                "{method} calls an accessor:\n{body}"
+            );
+        }
+    }
+}
+
+/// An array that only a segment over it reaches lives as long as an address into it is used.
+#[test]
+fn an_array_that_only_a_segment_reaches_is_not_collected() {
+    assert_fixture_parity_all_modes("ForeignArraysCollect", &[]);
+}
+
 /// `ofAddress`, `fill`, `copy`, `copyFrom`, `mismatch` and `toArray`: what they leave behind, with
 /// overlapping ranges and either byte order, and that the optimizer reads again what they write.
 #[test]
@@ -10365,4 +10411,88 @@ fn common_pool_properties_are_read_as_openjdk_reads_them() {
     ] {
         assert_fixture_parity_all_modes("ForkJoinProperties", &[("JAVA_TOOL_OPTIONS", &options)]);
     }
+}
+
+#[test]
+fn deflater_shutdown_finishes_and_closes_while_the_sink_is_waiting() {
+    let fixture = ModalFixture::new("DeflaterShutdown");
+    for mode in ["gzipFinish", "gzipClose", "zipFinish", "zipClose"] {
+        let steps = when_ready(mode, libc::SIGTERM).steps;
+        let control = signalled_process(
+            fixture.command(None, mode, &[]),
+            &steps,
+            "DeflaterShutdown JVM control",
+        );
+        assert!(String::from_utf8_lossy(&control.stdout).contains("hook whole"));
+        for how in fixture.compiled(true) {
+            let what = fixture.what(how, mode);
+            let cmd = fixture.command(Some(how), mode, &[]);
+            let (stdout, mut actual) =
+                test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                    follow_steps(output, input, signal, stop, &steps)
+                });
+            actual.stdout = stdout;
+            assert_same_output(&what, &actual, &control);
+        }
+    }
+}
+
+#[test]
+fn deflater_shutdown_callbacks_do_not_keep_a_private_lock() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    for mode in [
+        "sinkFinish",
+        "sinkFlush",
+        "sinkClose",
+        "sinkWrite",
+        "sourceClose",
+        "overrideFinish",
+        "overrideClose",
+    ] {
+        deflater_callback_shutdown_matches(&fixture, mode);
+    }
+}
+
+fn deflater_callback_shutdown_matches(fixture: &ModalFixture, mode: &'static str) {
+    let steps = when_ready(mode, libc::SIGTERM).steps;
+    let control = signalled_process(
+        fixture.command(None, mode, &[]),
+        &steps,
+        "DeflaterCallbackShutdown JVM",
+    );
+    assert!(String::from_utf8_lossy(&control.stdout).contains("hook done"));
+    for how in fixture.compiled(true) {
+        let what = fixture.what(how, mode);
+        let cmd = fixture.command(Some(how), mode, &[]);
+        let (stdout, mut actual) =
+            test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                follow_steps(output, input, signal, stop, &steps)
+            });
+        actual.stdout = stdout;
+        assert_same_output(&what, &actual, &control);
+    }
+}
+
+#[test]
+fn gzip_shutdown_idle_finish_does_not_wait_for_the_stream_monitor() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    deflater_callback_shutdown_matches(&fixture, "gzipIdleHookFinish");
+}
+
+#[test]
+fn gzip_shutdown_idle_close_does_not_wait_for_the_stream_monitor() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    deflater_callback_shutdown_matches(&fixture, "gzipIdleHookClose");
+}
+
+#[test]
+fn gzip_shutdown_write_finish_does_not_wait_for_the_stream_monitor() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    deflater_callback_shutdown_matches(&fixture, "gzipHookFinish");
+}
+
+#[test]
+fn gzip_shutdown_write_close_does_not_wait_for_the_stream_monitor() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    deflater_callback_shutdown_matches(&fixture, "gzipHookClose");
 }

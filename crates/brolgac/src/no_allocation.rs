@@ -120,6 +120,7 @@ silent_ops!(
     JavaRefCmpOp,
     JavaUpcastOp,
     JavaInstanceOfOp,
+    JavaHasClassOp,
     // The guard before one is an op of its own.
     JavaGetStaticOp,
     JavaPutStaticOp,
@@ -127,6 +128,8 @@ silent_ops!(
     JavaMonitorExitOp,
     JavaNativeLoadOp,
     JavaNativeStoreOp,
+    JavaHeapBaseOp,
+    JavaHeapOnlyOp,
     JavaViewLoadOp,
     JavaViewStoreOp,
     JavaCatchExceptionOp,

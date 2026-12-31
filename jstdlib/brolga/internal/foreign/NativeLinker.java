@@ -33,7 +33,7 @@ public final class NativeLinker implements Linker {
         Objects.requireNonNull(address);
         Signature signature = (Signature) Objects.requireNonNull(function);
         Region region = (Region) address;
-        if (region.address() == 0) {
+        if (region.isNull()) {
             throw nullSymbol(region);
         }
         return handle(region, signature, options);

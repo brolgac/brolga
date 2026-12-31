@@ -369,6 +369,10 @@ fn prepare(workspace: &Path, out: &Path, jvm_flags: &[&str]) -> Result<Command, 
     }
     let generated = out.join(GENERATED_DIR);
     files.push(write_generated(&generated, &version, &runtime_version)?);
+    let compression = generated.join("brolga/internal/CompressionArgs.java");
+    fs::create_dir_all(compression.parent().expect("generated class has a package"))?;
+    fs::write(&compression, brolga_rt::deflate::java_constants())?;
+    files.push(compression);
     compile_foreign_bindings(workspace, out, jvm_flags, &mut files)?;
     let patch = std::iter::once(out.to_owned())
         .chain(SOURCE_ROOTS.iter().map(|r| workspace.join(r)))

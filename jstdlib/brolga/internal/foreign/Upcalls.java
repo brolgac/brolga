@@ -77,9 +77,12 @@ public final class Upcalls {
         return Region.returned((AddressLayout) ((Signature) signature).argument(index), word);
     }
 
-    /** The word C gets for a returned segment. A JVM checks no more than that there is one. */
+    /**
+     * The word C gets for a returned segment. A JVM checks no more than that there is one and that
+     * it is native.
+     */
     public static long address(MemorySegment segment) {
-        return segment.address();
+        return ((Region) segment).nativeAddress();
     }
 
     /** The {@code boolean} that C passed, true when the low byte is not zero, as on a JVM. */

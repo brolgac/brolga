@@ -96,14 +96,29 @@ public class ZipWriteRefused extends ZipBytes {
         first.setSize(0);
         first.setCompressedSize(0);
         first.setCrc(crc.getValue());
-        step("switched: closeEntry", sink, zip::closeEntry);
+        say("switched: closeEntry", () -> { zip.closeEntry(); return "ok"; });
+        int secondOffset = sink.taken.size();
         zip.putNextEntry(entry("b"));
         zip.write("hello".getBytes());
-        step("switched: close", sink, zip::close);
+        say("switched: close", () -> { zip.close(); return "ok"; });
+        byte[] archive = sink.taken.toByteArray();
+        int directory = (int) little(archive, archive.length - 6);
+        int secondCentral = directory + 47;
+        if (little(archive, secondOffset) != 0x04034b50L
+                || little(archive, secondCentral) != 0x02014b50L
+                || little(archive, secondCentral + 42) != secondOffset) {
+            throw new AssertionError("directory does not locate the next entry");
+        }
         try (var read = new ZipFile(file(sink.taken.toByteArray()))) {
             say("switched: next entry", () -> new String(
                     read.getInputStream(read.getEntry("b")).readAllBytes()));
         }
+    }
+
+    static long little(byte[] bytes, int at) {
+        long value = 0;
+        for (int i = 0; i < 4; i++) value |= (bytes[at + i] & 255L) << (8 * i);
+        return value;
     }
 
     /** Data that does not compress, so that a write of it reaches the output. */
