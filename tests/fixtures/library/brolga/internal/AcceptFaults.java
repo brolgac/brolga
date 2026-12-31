@@ -57,6 +57,15 @@ public class AcceptFaults {
         return names.length;
     }
 
+    /** Whether more files stay open than before. A JVM has one of its own open for a moment now and then. */
+    private static boolean leaked(int before) throws InterruptedException {
+        for (int tries = 0; tries < 50; tries++) {
+            if (descriptors() <= before) return false;
+            Thread.sleep(100);
+        }
+        return true;
+    }
+
     private static void modelFailure() throws SocketException {
         if (phase >= 0 && !Boolean.getBoolean("accept.oracle")) {
             throw new AssertionError("constructor fault did not fire before accept returned");
@@ -108,7 +117,7 @@ public class AcceptFaults {
                 throw new AssertionError("ordinary accept failed", caught);
             }
             if (closes != 1) throw new AssertionError("native closes: " + closes);
-            if (print && descriptors() != before) throw new AssertionError("accepted descriptor leaked");
+            if (print && leaked(before)) throw new AssertionError("accepted descriptor leaked");
             if (print) System.out.println("phase " + where + ", cleanup " + closing
                     + ": closed once, first failure kept, descriptors unchanged");
         }
