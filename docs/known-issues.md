@@ -16,7 +16,6 @@ What to watch for in brolgac 0.3.0, and what to do instead. [Differences from th
 - `Math.random()` and `StrictMath.random()` share a generator. Constructing an unseeded `Random` advances it to obtain a seed. Use separate explicitly seeded instances for repeatable sequences (#232).
 - Choosing a logging format conditionally can include unnecessary time-zone data or leave required data out. If it is missing, the logger warns on standard error and uses the default format. Set the format key directly and avoid zone conversions if you need predictable output (#265).
 - A callback from C needs x86-64 Linux. While C runs it, no other Java thread can, and a wait that only another thread could end stops the program with a report. Don't call back from a signal handler that interrupted `malloc` or `free` (#379).
-- On macOS, a move that fails because an ExFAT volume is full can leave a partial copy at the target. The source stays whole. Remove the copy yourself (#840).
 - If you override `LogRecord.getSourceClassName()`, return a stable value. A getter that changes on each call can put a different source in the log than on OpenJDK.
 - `StringWriter`, `PriorityQueue`, `DecimalFormat`, `ChoiceFormat` and a few other library classes differ in small ways, mostly in what they throw or accept (#647).
 
