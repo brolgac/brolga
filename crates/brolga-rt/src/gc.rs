@@ -474,10 +474,21 @@ struct SlabRegion {
 
 const _: () = assert!(std::mem::size_of::<SlabRegion>() <= 64 - GC_ALIGN);
 
+/// A huge page of the hardware, which holds two regions.
+#[cfg(all(target_os = "linux", not(miri)))]
+const HUGE_PAGE: usize = 2 * SLAB_REGION_SIZE;
+
+/// The regions a heap holds before it asks for huge pages. A huge page is resident as a whole
+/// after one access, so a small heap would pay for memory that it never uses.
+#[cfg(all(target_os = "linux", not(miri)))]
+const REGIONS_BEFORE_HUGE: usize = 4;
+
 struct SlabRegions {
     head: *mut SlabRegion,
     spare: *mut SlabRegion,
     count: usize,
+    /// The second half of the last huge page, or null once it is a region.
+    half: *mut u8,
 }
 
 impl SlabRegions {
@@ -486,7 +497,29 @@ impl SlabRegions {
             head: ptr::null_mut(),
             spare: ptr::null_mut(),
             count: 0,
+            half: ptr::null_mut(),
         }
+    }
+
+    /// Memory for one more region, from a huge page once the heap has grown. Null when the
+    /// system refuses.
+    #[cfg(not(miri))]
+    fn map_region(&mut self) -> *mut u8 {
+        #[cfg(target_os = "linux")]
+        {
+            if !self.half.is_null() {
+                return std::mem::replace(&mut self.half, ptr::null_mut());
+            }
+            if self.count >= REGIONS_BEFORE_HUGE {
+                let page = map_huge_page();
+                if !page.is_null() {
+                    // SAFETY: The page holds two regions.
+                    self.half = unsafe { page.add(SLAB_REGION_SIZE) };
+                    return page;
+                }
+            }
+        }
+        system_map(SLAB_REGION_SIZE)
     }
 
     // SAFETY: Callers pass a linked region owned exclusively by this allocator.
@@ -511,7 +544,7 @@ fn allocate_slab(regions: &mut SlabRegions, index: usize) -> *mut u8 {
         // SAFETY: This nonzero layout substitutes for anonymous mappings under Miri.
         let mapping = unsafe { system_alloc(region_layout(), false) };
         #[cfg(not(miri))]
-        let mapping = system_map(SLAB_REGION_SIZE);
+        let mapping = regions.map_region();
         if mapping.is_null() {
             return mapping;
         }
@@ -649,6 +682,10 @@ impl Drop for SlabRegions {
                 release_region(region);
                 region = next;
             }
+        }
+        if !self.half.is_null() {
+            // SAFETY: The half was mapped as part of a huge page and never became a region.
+            unsafe { release_region(self.half.cast()) };
         }
     }
 }
@@ -789,6 +826,44 @@ fn system_map(len: usize) -> *mut u8 {
     region.cast()
 }
 
+/// Maps one aligned huge page and asks the system to back it as such. Without huge pages it is
+/// ordinary memory. Null when the system refuses the mapping.
+#[cfg(all(target_os = "linux", not(miri)))]
+fn map_huge_page() -> *mut u8 {
+    let len = 2 * HUGE_PAGE;
+    let mapping = system_map(len);
+    if mapping.is_null() {
+        return mapping;
+    }
+    let before = mapping.align_offset(HUGE_PAGE);
+    let after = len - before - HUGE_PAGE;
+    // SAFETY: An aligned huge page lies within twice its size, and nothing uses the rest.
+    unsafe {
+        let page = mapping.add(before);
+        for (start, len) in [(mapping, before), (page.add(HUGE_PAGE), after)] {
+            if len != 0 && libc::munmap(start.cast(), len) == 0 {
+                #[cfg(test)]
+                test_grant_release(len);
+            }
+        }
+        ask_for_huge_pages(page, HUGE_PAGE);
+        page
+    }
+}
+
+/// Asks the system to back the aligned huge pages in a block as such. A system without them
+/// refuses, and the memory works all the same.
+#[cfg(all(target_os = "linux", not(miri)))]
+fn ask_for_huge_pages(block: *mut u8, len: usize) {
+    let before = block.align_offset(HUGE_PAGE);
+    let whole = len.saturating_sub(before) / HUGE_PAGE * HUGE_PAGE;
+    if whole != 0 {
+        // SAFETY: The range lies in the block, and the advice changes how the system backs it,
+        // never what it holds.
+        unsafe { libc::madvise(block.add(before).cast(), whole, libc::MADV_HUGEPAGE) };
+    }
+}
+
 #[cfg(test)]
 fn test_grant_release(len: usize) {
     TEST_SYSTEM_GRANT.set({
@@ -835,6 +910,10 @@ unsafe fn system_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
             alloc(layout)
         }
     };
+    #[cfg(all(target_os = "linux", not(miri)))]
+    if !block.is_null() && layout.size() >= HUGE_PAGE {
+        ask_for_huge_pages(block, layout.size());
+    }
     #[cfg(test)]
     if !block.is_null() {
         TEST_SYSTEM_GRANT.set({
@@ -4995,6 +5074,59 @@ mod tests {
             assert_eq!(system_bytes_held(), SLAB_REGION_SIZE);
             drop(regions);
             assert_eq!(system_bytes_held(), 0);
+            reset_runtime();
+        }
+
+        #[test]
+        #[cfg(all(target_os = "linux", not(miri)))]
+        fn a_grown_heap_takes_two_regions_at_a_time_and_gives_all_back() {
+            let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            reset_runtime();
+            let held = system_bytes_held();
+            let mut regions = SlabRegions::new();
+            let mut slabs = Vec::new();
+            let mut fill = |regions: &mut SlabRegions, count: usize| {
+                while regions.count < count || !regions.spare.is_null() {
+                    let slab = allocate_slab(regions, slabs.len());
+                    assert!(!slab.is_null());
+                    // SAFETY: The slab is this test's own, and all of it is writable.
+                    unsafe {
+                        slab.write(0xAB);
+                        slab.add(SLAB_SIZE - 1).write(0xCD);
+                    }
+                    slabs.push(slab);
+                }
+            };
+            fill(&mut regions, REGIONS_BEFORE_HUGE);
+            assert!(regions.half.is_null());
+            assert_eq!(system_bytes_held() - held, regions.count * SLAB_REGION_SIZE);
+
+            fill(&mut regions, REGIONS_BEFORE_HUGE + 1);
+            assert!(regions.head.addr().is_multiple_of(HUGE_PAGE));
+            assert_eq!(regions.half.addr(), regions.head.addr() + SLAB_REGION_SIZE);
+            let grown = (regions.count + 1) * SLAB_REGION_SIZE;
+            assert_eq!(system_bytes_held() - held, grown);
+
+            fill(&mut regions, REGIONS_BEFORE_HUGE + 2);
+            assert!(regions.half.is_null());
+            assert_eq!(system_bytes_held() - held, grown);
+
+            // Room for one region is too little for a huge page and its alignment.
+            TEST_SYSTEM_GRANT.set((system_bytes_held() + SLAB_REGION_SIZE, system_bytes_held()));
+            fill(&mut regions, REGIONS_BEFORE_HUGE + 3);
+            assert!(regions.half.is_null());
+            TEST_SYSTEM_GRANT.set((usize::MAX, system_bytes_held()));
+
+            fill(&mut regions, REGIONS_BEFORE_HUGE + 4);
+            assert!(!regions.half.is_null());
+            for slab in slabs.drain(..) {
+                // SAFETY: Nothing reads the slab after this.
+                unsafe { assert!(release_slab(&mut regions, slab)) };
+            }
+            assert_eq!(regions.count, 0);
+            assert_eq!(system_bytes_held() - held, SLAB_REGION_SIZE);
+            drop(regions);
+            assert_eq!(system_bytes_held(), held);
             reset_runtime();
         }
 
