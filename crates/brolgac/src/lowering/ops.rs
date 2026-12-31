@@ -14,10 +14,10 @@ use brolga_frontend::{
         JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
         JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp, JavaDispatchCheckOp,
         JavaEnumLabelOp, JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp,
-        JavaGetStaticOp, JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp, JavaInitClassCheckOp,
-        JavaInitClassOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
-        JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLoadCheckOp,
-        JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp,
+        JavaGetStaticOp, JavaHasClassOp, JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp,
+        JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp,
+        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp,
+        JavaLoadCheckOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp,
         JavaMultiNewArrayOp, JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp,
         JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp,
         JavaPollSignalOp, JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp,
@@ -830,6 +830,21 @@ impl LowerToJrt for JavaInstanceOfOp {
             let placeholder = JrtConstI32Op::new(cx.ctx, 0);
             cx.emit_and_bind(src_res, placeholder);
         }
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaHasClassOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let obj = cx.operand(self, 0);
+        let (id, _) = cx
+            .layout
+            .class(&self.class(cx.ctx))
+            .expect("a class that objects are made of has a layout")
+            .subtype_interval();
+        let check = JrtInstanceOfClassOp::new(cx.ctx, obj, id, id);
+        cx.emit_and_bind(self.get_result(cx.ctx), check);
         Ok(())
     }
 }

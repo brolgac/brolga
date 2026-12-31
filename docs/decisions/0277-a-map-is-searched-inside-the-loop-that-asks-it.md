@@ -8,11 +8,12 @@
 
 `HashMap.get` and the methods it uses are copied into callers where the call runs often (decision 0213). There the compiler knows the class of the key, so it can use that class's `hashCode` and `equals` directly. Before, one shared copy of `get` served the whole program and had to look both methods up for every key.
 
-Four things changed for this:
+Five things changed for this:
 
 - **A second annotation for library methods.** `@brolga.internal.InlineOften` asks for what `@Inline` does (decision 0176), but only at calls that run often.
 - **A call uses the class its object is declared with.** A copied body calls `Object.hashCode` on something the caller holds as an `Integer`. Only class types count. The JVM's verifier enforces those and doesn't enforce interface types (decision 0104).
 - **One more round of inlining.** After the copies are made, small methods that they call are copied too, such as `Integer.equals`. The round looks only at the copied code.
+- **A test for `HashMap` where the compiler can't tell the kind of map.** A call of `Map.get` that runs often gets a check in front: if the object is exactly a `HashMap`, the copied lookup runs, otherwise the call does. The compiler doesn't name `HashMap` for this. It tests for the class whose method has `@InlineOften`. A call inside a `try` gets no test, because nothing is copied there. A method gets at most 16 tests, for its innermost calls, because the inliner copies no more lookups than about that.
 - **Later passes look only at changed methods.** After the last two rounds, the cleanup passes skip every method that these rounds left alone.
 
 ## Measured
@@ -36,6 +37,8 @@ Compile time was measured with the change switched off and on in one compiler, b
 | nbody | +0.1% |
 | snakeyaml | +1.3% |
 
+The test for `HashMap` adds to that: 1.1% for exp4j, 0.8% for snakeyaml, and nothing measurable for hello world and nbody. The snakeyaml program grows by 8 KB (0.2%), and the others stay the same size.
+
 How the map is declared matters less than what the compiler knows about the object. These are instructions for one lookup with an `Integer` key.
 
 | The map is | Before | After | Change |
@@ -44,9 +47,11 @@ How the map is declared matters less than what the compiler knows about the obje
 | a field declared as `Map` that only ever gets a `HashMap` | 147 | 91 | −38% |
 | the same as a `static final` field | 150 | 100 | −33% |
 | a parameter declared as `HashMap`, in a program without `LinkedHashMap` | 147 | 91 | −38% |
+| the same, in a program with `LinkedHashMap` | 150 | 97 | −35% |
 | a parameter declared as `Map`, in a program where `HashMap` is the only kind of map | 156 | 99 | −37% |
-| a parameter declared as `Map`, in a program with another kind of map | 162 | 162 | 0% |
-| a record's component or a method's result declared as `Map`, in such a program | 165 | 165 | 0% |
+| a parameter declared as `Map`, in a program with another kind of map | 162 | 106 | −34% |
+| a method's result declared as `Map`, in such a program | 165 | 106 | −35% |
+| a record's component declared as `Map`, in such a program | 165 | 109 | −34% |
 
 ## What was tried and not taken
 
@@ -55,10 +60,10 @@ How the map is declared matters less than what the compiler knows about the obje
 
 ## What is given up
 
-- **A map that arrives as a `Map` parameter, from a record or as a method's result gains nothing when the program has more than one kind of map.** That is common. The call can reach several `get` methods there, so it has to choose one each time.
-- The same holds for a parameter declared as `HashMap` when the program also creates a `LinkedHashMap`, or a subclass of its own with another `get`.
+- **Lookups in every other kind of map get slower where the compiler can't tell the kind.** The test costs 14 instructions for each. That is 8% for a `LinkedHashMap` (168 to 182) and for a `ConcurrentHashMap` (182 to 196), and 2% for a `TreeMap` (887 to 901). A subclass of `HashMap` takes the call too.
 - `put`, `merge` and `HashSet.contains` stay as they are.
 
 ## What would reopen it
 
-A program that compiles much slower or grows much because of the copies.
+- A program that compiles much slower or grows much because of the copies.
+- A program that mostly looks up in other kinds of map and gets slower from the test. A profile could then choose the class (#702).

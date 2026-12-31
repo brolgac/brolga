@@ -364,8 +364,8 @@ pub(super) fn target_for_class(
 }
 
 /// Makes the dispatched call `op` direct, given that a receiver that is not null has exactly
-/// the class `class`. Returns the direct call, or `None` when `op` is no dispatched call or
-/// `class` does not say which compiled method runs. `nonnull` says the receiver cannot be null.
+/// the class `class`. Returns the direct call, or `None` when [`declarer_for_class`] does.
+/// `nonnull` says the receiver cannot be null.
 pub(super) fn devirtualize_for_class(
     ctx: &mut Context,
     op: Ptr<Operation>,
@@ -375,34 +375,8 @@ pub(super) fn devirtualize_for_class(
     defined_funcs: &FxHashSet<String>,
     provenance: &mut OpProvenance<'_>,
 ) -> Option<Ptr<Operation>> {
-    let (kind, owner, name, descriptor, was_nonnull) =
-        if let Some(v) = Operation::get_op::<JavaInvokeVirtualOp>(op, ctx) {
-            let kind = DispatchKind::Virtual;
-            (
-                kind,
-                v.owner(ctx),
-                v.name(ctx),
-                v.descriptor(ctx),
-                v.is_nonnull(ctx),
-            )
-        } else {
-            let i = Operation::get_op::<JavaInvokeInterfaceOp>(op, ctx)?;
-            let kind = DispatchKind::Interface;
-            (
-                kind,
-                i.owner(ctx),
-                i.name(ctx),
-                i.descriptor(ctx),
-                i.is_nonnull(ctx),
-            )
-        };
-    let resolved = metadata
-        .resolve_method(&owner, &name, &descriptor)
-        .filter(|r| !r.method.is_static && r.method.visibility != Visibility::Private)?;
-    if !metadata.is_subtype(class, &owner) {
-        return None;
-    }
-    let target = selected_owner(metadata, class, kind, resolved, defined_funcs)?;
+    let target = declarer_for_class(ctx, op, class, metadata, defined_funcs)?;
+    let (kind, owner, name, descriptor, was_nonnull) = dispatched(ctx, op)?;
     let direct = Direct {
         kind,
         owner,
@@ -414,6 +388,50 @@ pub(super) fn devirtualize_for_class(
         was_nonnull,
     };
     Some(rewrite_to_direct(ctx, op, direct, provenance))
+}
+
+/// The class that declares the compiled method the dispatched call `op` runs on a receiver of
+/// exactly `class`. `None` when `op` is no dispatched call or `class` does not say.
+pub(super) fn declarer_for_class(
+    ctx: &Context,
+    op: Ptr<Operation>,
+    class: &str,
+    metadata: &ProgramMetadata,
+    defined_funcs: &FxHashSet<String>,
+) -> Option<String> {
+    let (kind, owner, name, descriptor, _) = dispatched(ctx, op)?;
+    let resolved = metadata
+        .resolve_method(&owner, &name, &descriptor)
+        .filter(|r| !r.method.is_static && r.method.visibility != Visibility::Private)?;
+    if !metadata.is_subtype(class, &owner) {
+        return None;
+    }
+    selected_owner(metadata, class, kind, resolved, defined_funcs)
+}
+
+/// The kind, owner, name and descriptor of the dispatched call `op`, and whether its receiver is
+/// known not to be null.
+fn dispatched(
+    ctx: &Context,
+    op: Ptr<Operation>,
+) -> Option<(DispatchKind, String, String, String, bool)> {
+    if let Some(v) = Operation::get_op::<JavaInvokeVirtualOp>(op, ctx) {
+        return Some((
+            DispatchKind::Virtual,
+            v.owner(ctx),
+            v.name(ctx),
+            v.descriptor(ctx),
+            v.is_nonnull(ctx),
+        ));
+    }
+    let i = Operation::get_op::<JavaInvokeInterfaceOp>(op, ctx)?;
+    Some((
+        DispatchKind::Interface,
+        i.owner(ctx),
+        i.name(ctx),
+        i.descriptor(ctx),
+        i.is_nonnull(ctx),
+    ))
 }
 
 /// Whether the receiver of `call` cannot be null: an object `java.new` creates, or a call that

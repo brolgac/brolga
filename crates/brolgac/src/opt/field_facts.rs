@@ -1465,6 +1465,7 @@ mod tests {
         "JavaWalkClaimOp",
         "JavaInstanceOfFoldCheckOp",
         "JavaInstanceOfOp",
+        "JavaHasClassOp",
         "JavaLoadCheckOp",
         "JavaLocalLoadOp",
         "JavaLocalStoreOp",

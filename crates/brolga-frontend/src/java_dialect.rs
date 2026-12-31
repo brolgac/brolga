@@ -3896,6 +3896,42 @@ impl JavaInstanceOfOp {
     }
 }
 
+/// Tests whether an object reference is not null and its class is `class` itself, not a subclass.
+/// Only the optimizer makes one, in front of a call it guesses the receiver of. The result 0
+/// says nothing about the types of the object.
+#[pliron_op(
+    name = "java.has_class",
+    format = "$0 `is` $java_has_class_class",
+    interfaces = [NOpdsInterface<1>, OneResultInterface],
+    attributes = (java_has_class_class: StringAttr),
+    verifier = "succ",
+)]
+pub struct JavaHasClassOp;
+
+impl JavaHasClassOp {
+    pub fn new(ctx: &mut Context, object: Value, class: impl Into<String>) -> Self {
+        let i32_ty = IntegerType::get(ctx, 32, Signedness::Signed);
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![i32_ty.into()],
+            vec![object],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_java_has_class_class(ctx, StringAttr::new(class.into()));
+        op
+    }
+
+    pub fn class(&self, ctx: &Context) -> String {
+        self.get_attr_java_has_class_class(ctx)
+            .expect("java.has_class must carry java_has_class_class")
+            .as_str()
+            .to_owned()
+    }
+}
+
 /// Checks that an object reference is null or an instance of `target`, throwing `ClassCastException`
 /// otherwise (`checkcast`).
 #[pliron_op(
@@ -4475,6 +4511,7 @@ mod tests {
         "JavaPutStaticOp",
         "JavaUpcastOp",
         "JavaInstanceOfOp",
+        "JavaHasClassOp",
         "JavaBrOp",
         "JavaCondBrOp",
         "JavaSwitchOp",
