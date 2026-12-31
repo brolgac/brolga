@@ -317,6 +317,8 @@ made (two `createSocket` forms, layered with either `autoClose` where nothing ha
 
 `connect-limit` does not rest on chance on Linux, which drops a SYN for a full queue. The peer
 first proves it with a connection of its own, and fails the plan on a machine that lets it in.
+The differential test omits just this family on macOS, where a zero backlog can admit the next
+connection and a full queue can reset it instead of timing out.
 
 ### What is compared, and what is allowed
 

@@ -7,7 +7,7 @@ A program that calls `SSLSocketFactory.getDefault()`, opens an `https` URL or us
 - **Not offered**: the client never asks a server for it.
 - **Does not build**: `brolgac` reports the call.
 
-The tests are in `crates/brolgac/tests/`. TLS has run on Linux only.
+The tests are in `crates/brolgac/tests/`.
 
 ## Protocol versions
 
@@ -83,6 +83,10 @@ The tests are in `crates/brolgac/tests/`. TLS has run on Linux only.
 | A TLS server | Does not build ([#1103](https://github.com/brolgac/brolga/issues/1103)) | `making_a_tls_server_is_a_finding` |
 
 ## The library
+
+On Apple silicon macOS, run `brew install openssl@4` on the machine that runs the program. The first use of TLS loads `libcrypto.4.dylib` and `libssl.4.dylib` from `/opt/homebrew/opt/openssl@4/lib`. Only if the `openssl@4` entry is absent does it try the corresponding pair under `openssl@3`. A broken link or installation is an error. Anyone who can replace those files or their parent directories can run code in the program. The client refuses Homebrew as root or when `issetugid()` reports raised privileges.
+
+**OpenSSL reads its own roots, not live Keychain policy.** Homebrew can include system certificates when it builds its bundle. A root added later can be missing, and a certificate marked “Never Trust” in Keychain can still be accepted. Use `SSL_CERT_FILE` and `SSL_CERT_DIR` to select the roots OpenSSL uses.
 
 | On the machine | | Test |
 | --- | --- | --- |

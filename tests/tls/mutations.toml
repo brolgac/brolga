@@ -46,7 +46,7 @@ noticed-by = "stand-in"
 [[mutation]]
 name = "OpenSsl.load removed 1"
 file = "jstdlib/brolga/internal/tls/OpenSsl.java"
-old = "                loaded = open();"
+old = "                loaded = open(LibraryChoice.choose());"
 new = "                ;"
 reason = "javac refuses it, so there is no such program"
 
@@ -81,14 +81,14 @@ noticed-by = "TlsLoader no-text"
 [[mutation]]
 name = "OpenSsl.open removed 1"
 file = "jstdlib/brolga/internal/tls/OpenSsl.java"
-old = "            checkVersion(crypto, major, \"libcrypto\");"
+old = "            checkVersion(crypto, choice.major, choice.crypto);"
 new = "            ;"
 noticed-by = "TlsAnswers TLS_FAKE_TEXT=LibreSSL 4.0.0"
 
 [[mutation]]
 name = "OpenSsl.open removed 2"
 file = "jstdlib/brolga/internal/tls/OpenSsl.java"
-old = "            checkVersion(ssl, major, \"libssl\");"
+old = "            checkVersion(ssl, choice.major, choice.ssl);"
 new = "            ;"
 noticed-by = "TlsAnswers"
 
@@ -130,9 +130,9 @@ noticed-by = "stand-in"
 [[mutation]]
 name = "OpenSsl.open no-throw 1"
 file = "jstdlib/brolga/internal/tls/OpenSsl.java"
-old = "            throw new SSLException(\"Cannot use system libssl/libcrypto (OpenSSL 3 or 4)\", missing);"
+old = "            throw new SSLException(\"Cannot use system libssl/libcrypto: \" + choice.ssl + \" and \" + choice.crypto, missing);"
 new = "            return null;"
-noticed-by = "TlsLoader major-4-4"
+noticed-by = "Homebrew"
 
 [[mutation]]
 name = "OpenSsl.open always 1"
@@ -539,6 +539,148 @@ file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
 old = "            throw new AssertionError(\"a C loader call cannot throw a checked Java exception\", impossible);"
 new = "            return 0;"
 reason = "The catch is unreachable: a downcall to a C function throws no checked exception, so no program can make this line run."
+
+[[mutation]]
+name = "LibraryChoice.LibraryChoice removed 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        this.major = major;"
+new = "        this.major = 0;"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.LibraryChoice removed 2"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        this.crypto = crypto;"
+new = "        this.crypto = null;"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.LibraryChoice removed 3"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        this.ssl = ssl;"
+new = "        this.ssl = null;"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.choose always 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        if (System.mapLibraryName(\"ssl\").equals(\"libssl.dylib\")) {"
+new = "        if ((System.mapLibraryName(\"ssl\").equals(\"libssl.dylib\")) | true) {"
+noticed-by = "LibraryChoice.choose().ssl (Linux, manual JVM probe)"
+
+[[mutation]]
+name = "LibraryChoice.choose never 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        if (System.mapLibraryName(\"ssl\").equals(\"libssl.dylib\")) {"
+new = "        if ((System.mapLibraryName(\"ssl\").equals(\"libssl.dylib\")) & false) {"
+noticed-by = "LibraryChoice.choose().ssl (macOS, manual JVM probe)"
+
+[[mutation]]
+name = "LibraryChoice.choose no-return 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "            return homebrew(\"/opt/homebrew/opt\", call(system, \"geteuid\"), call(system, \"issetugid\"));"
+new = "            ;"
+noticed-by = "LibraryChoice.choose().ssl (macOS, manual JVM probe)"
+
+[[mutation]]
+name = "LibraryChoice.choose no-return 2"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        return new LibraryChoice(major, \"libcrypto.so.\" + major, \"libssl.so.\" + major);"
+new = "        return null;"
+noticed-by = "LibraryChoice.choose().ssl (Linux, manual JVM probe)"
+
+[[mutation]]
+name = "LibraryChoice.call no-return 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "            return (int) function.invokeExact();"
+new = "            return 0;"
+noticed-by = "LibraryChoice.choose().ssl (macOS, manual JVM probe)"
+
+[[mutation]]
+name = "LibraryChoice.call no-throw 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "            throw error;"
+new = "            return 0;"
+reason = "These no-argument downcalls have fixed, matching types. Only a VM failure can reach this catch (principle 14)."
+
+[[mutation]]
+name = "LibraryChoice.call no-throw 2"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "            throw new AssertionError(impossible);"
+new = "            return 0;"
+reason = "A C call cannot throw a checked Java exception."
+
+[[mutation]]
+name = "LibraryChoice.homebrew always 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        if (euid == 0 || tainted != 0) {"
+new = "        if ((euid == 0 || tainted != 0) | true) {"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew never 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        if (euid == 0 || tainted != 0) {"
+new = "        if ((euid == 0 || tainted != 0) & false) {"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew always 2"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        if (euid == 0 || tainted != 0) {"
+new = "        if ((euid == 0) | true || tainted != 0) {"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew never 2"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        if (euid == 0 || tainted != 0) {"
+new = "        if ((euid == 0) & false || tainted != 0) {"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew always 3"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        if (euid == 0 || tainted != 0) {"
+new = "        if (euid == 0 || (tainted != 0) | true) {"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew never 3"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        if (euid == 0 || tainted != 0) {"
+new = "        if (euid == 0 || (tainted != 0) & false) {"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew no-throw 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "            throw new SSLException(\"Refusing Homebrew OpenSSL with raised privileges\");"
+new = "            ;"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew always 4"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        int major = Files.notExists(Path.of(opt + \"/openssl@4\"), LinkOption.NOFOLLOW_LINKS) ? 3 : 4;"
+new = "        int major = (Files.notExists(Path.of(opt + \"/openssl@4\"), LinkOption.NOFOLLOW_LINKS)) | true ? 3 : 4;"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew never 4"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = "        int major = Files.notExists(Path.of(opt + \"/openssl@4\"), LinkOption.NOFOLLOW_LINKS) ? 3 : 4;"
+new = "        int major = (Files.notExists(Path.of(opt + \"/openssl@4\"), LinkOption.NOFOLLOW_LINKS)) & false ? 3 : 4;"
+noticed-by = "Homebrew"
+
+[[mutation]]
+name = "LibraryChoice.homebrew no-return 1"
+file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
+old = '''
+        return new LibraryChoice(major, lib + "libcrypto." + major + ".dylib",
+                lib + "libssl." + major + ".dylib");'''
+new = "        return null;"
+noticed-by = "Homebrew"
 
 [[mutation]]
 name = "option load lazily"

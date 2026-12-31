@@ -26,7 +26,7 @@ final class OpenSsl {
         }
         if (loaded == null) {
             try {
-                loaded = open();
+                loaded = open(LibraryChoice.choose());
             } catch (SSLException failed) {
                 unavailable = failed;
                 throw failed;
@@ -37,21 +37,20 @@ final class OpenSsl {
 
     private OpenSsl() {}
 
-    private static OpenSsl open() throws SSLException {
+    static OpenSsl open(LibraryChoice choice) throws SSLException {
         Arena libraries = Arena.ofShared();
         boolean kept = false;
         try {
-            int major = LibraryChoice.major();
-            SymbolLookup crypto = SymbolLookup.libraryLookup("libcrypto.so." + major, libraries);
-            SymbolLookup ssl = SymbolLookup.libraryLookup("libssl.so." + major, libraries);
-            checkVersion(crypto, major, "libcrypto");
-            checkVersion(ssl, major, "libssl");
+            SymbolLookup crypto = SymbolLookup.libraryLookup(choice.crypto, libraries);
+            SymbolLookup ssl = SymbolLookup.libraryLookup(choice.ssl, libraries);
+            checkVersion(crypto, choice.major, choice.crypto);
+            checkVersion(ssl, choice.major, choice.ssl);
             symbols = ssl.or(crypto);
             Calls.bindAll();
             kept = true;
             return new OpenSsl();
         } catch (IllegalArgumentException | NoSuchElementException | ExceptionInInitializerError missing) {
-            throw new SSLException("Cannot use system libssl/libcrypto (OpenSSL 3 or 4)", missing);
+            throw new SSLException("Cannot use system libssl/libcrypto: " + choice.ssl + " and " + choice.crypto, missing);
         } finally {
             if (!kept) {
                 libraries.close();
