@@ -1,6 +1,7 @@
 import java.util.Date;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.CountDownLatch;
 
 /** The refusals, what `cancel` and `purge` return, and the state of a task. */
 public class TimerErrors {
@@ -58,33 +59,46 @@ public class TimerErrors {
         TimerTask unused = new Quiet();
         System.out.println("unused " + unused.cancel() + " " + unused.scheduledExecutionTime());
         attempt("unused after cancel", () -> timer.schedule(unused, 1));
-        System.out.println("purge " + timer.purge() + " " + timer.purge());
+        // The timer's thread drops the cancelled task by itself when it wakes up first. What purge
+        // counts is asked below on that thread, where nothing can come between.
+        System.out.println("purge " + (timer.purge() <= 1) + " " + timer.purge());
 
-        TimerTask once = new Quiet();
+        CountDownLatch ran = new CountDownLatch(1);
+        TimerTask once = new TimerTask() {
+            @Override
+            public void run() {
+                ran.countDown();
+            }
+        };
         timer.schedule(once, 0);
-        Thread.sleep(30);
+        ran.await();
         System.out.println("after its run " + once.cancel());
         attempt("run again", () -> timer.schedule(once, 0));
 
+        CountDownLatch oneTime = new CountDownLatch(1);
+        CountDownLatch repeating = new CountDownLatch(1);
         TimerTask[] inside = new TimerTask[2];
         inside[0] = new TimerTask() {
             @Override
             public void run() {
                 System.out.println("one-time inside: " + cancel() + " " + timer.purge());
                 attempt("itself again", () -> timer.schedule(inside[0], 1));
+                oneTime.countDown();
             }
         };
         timer.schedule(inside[0], 0);
-        Thread.sleep(30);
+        oneTime.await();
         inside[1] = new TimerTask() {
             @Override
             public void run() {
                 System.out.println("repeating inside: " + cancel() + " " + timer.purge());
+                repeating.countDown();
             }
         };
         timer.schedule(inside[1], 0, 5);
-        Thread.sleep(30);
+        repeating.await();
 
+        CountDownLatch purged = new CountDownLatch(1);
         TimerTask[] far = new TimerTask[5];
         for (int i = 0; i < far.length; i++) {
             far[i] = new Quiet();
@@ -97,9 +111,10 @@ public class TimerErrors {
                 far[3].cancel();
                 far[4].cancel();
                 System.out.println("purged " + timer.purge() + " " + timer.purge());
+                purged.countDown();
             }
         }, 0);
-        Thread.sleep(30);
+        purged.await();
 
         timer.cancel();
         timer.cancel();
@@ -110,6 +125,7 @@ public class TimerErrors {
         attempt("cancelled timer, negative", () -> timer.schedule(new Quiet(), -1));
         attempt("cancelled timer, date", () -> timer.schedule(new Quiet(), new Date(-1)));
 
+        CountDownLatch last = new CountDownLatch(1);
         Timer inRun = new Timer();
         inRun.schedule(new TimerTask() {
             @Override
@@ -118,8 +134,9 @@ public class TimerErrors {
                 inRun.cancel();
                 attempt("inside cancelled", () -> inRun.schedule(new Quiet(), 0));
                 System.out.println("purge " + inRun.purge());
+                last.countDown();
             }
         }, 0, 1);
-        Thread.sleep(30);
+        last.await();
     }
 }

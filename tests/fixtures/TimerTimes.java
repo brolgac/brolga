@@ -117,22 +117,28 @@ public class TimerTimes {
         timer.scheduleAtFixedRate(rate, new Date(base), 300);
         caughtUp.await();
         int[] runs = new int[1];
+        CountDownLatch delayed = new CountDownLatch(1);
         TimerTask delay = new TimerTask() {
             @Override
             public void run() {
                 runs[0]++;
                 System.out.println("delay from now " + (scheduledExecutionTime() >= base + 1000));
+                delayed.countDown();
             }
         };
         timer.schedule(delay, new Date(base), 100_000);
+        delayed.await();
+        // time for a second run, which must not come
         Thread.sleep(50);
         System.out.println("delay runs " + runs[0] + ", cancel " + delay.cancel());
 
         int[] once = new int[1];
+        CountDownLatch started = new CountDownLatch(1);
         TimerTask forever = new TimerTask() {
             @Override
             public void run() {
                 once[0]++;
+                started.countDown();
             }
         };
         TimerTask never = new TimerTask() {
@@ -143,6 +149,7 @@ public class TimerTimes {
         };
         timer.schedule(forever, 0, Long.MAX_VALUE);
         timer.schedule(never, new Date(Long.MAX_VALUE));
+        started.await();
         Thread.sleep(50);
         System.out.println("huge period runs " + once[0] + ", cancel " + forever.cancel() + " "
                 + never.cancel());
@@ -153,15 +160,18 @@ public class TimerTimes {
     static void hog() throws InterruptedException {
         Timer timer = new Timer();
         int[] runs = new int[1];
+        CountDownLatch started = new CountDownLatch(1);
         timer.schedule(new TimerTask() {
             @Override
             public void run() {
+                started.countDown();
                 long end = System.currentTimeMillis() + 3;
                 while (System.currentTimeMillis() < end) {
                     runs[0]++;
                 }
             }
         }, 0, 1);
+        started.await();
         Thread.sleep(50);
         timer.cancel();
         System.out.println("main got its turn " + (runs[0] > 0));
