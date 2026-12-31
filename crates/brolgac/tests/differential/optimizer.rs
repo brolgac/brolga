@@ -2025,6 +2025,32 @@ fn array_store_checks_are_elided_only_where_proven() {
     assert!(store.contains("\"typechecked\""), "{store}");
 }
 
+/// An object that a loop doesn't change is checked for its interface in the first round only.
+#[test]
+fn a_receiver_from_outside_a_loop_is_checked_once() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("ReceiverInLoops");
+    if !optimizer_runs() {
+        return;
+    }
+    let same = extract_func_ir(opt.jrt_ir(), "jm_ReceiverInLoops__same_");
+    // The call counts itself in a field, once in the first round and once in the loop.
+    let count = |op: &str| same.matches(op).count();
+    assert_eq!(count("jrt.store_field"), 2, "{same}");
+    assert_eq!(count("jrt.check_receiver"), 1, "{same}");
+    // The first round may skip the call, so it would prove nothing for the others.
+    let sometimes = extract_func_ir(opt.jrt_ir(), "jm_ReceiverInLoops__sometimes_");
+    assert_eq!(
+        sometimes.matches("jrt.store_field").count(),
+        1,
+        "{sometimes}"
+    );
+    assert_eq!(
+        sometimes.matches("jrt.check_receiver").count(),
+        1,
+        "{sometimes}"
+    );
+}
+
 /// A branch that a type test decides, over every kind of type, with null, and with the answer used
 /// a second time or far from the test.
 #[test]

@@ -130,7 +130,7 @@ fn calls_in_loop_possible(ctx: &Context, func: FuncOp, metadata: &ProgramMetadat
 }
 
 /// Whether some branch goes to the same or an earlier block, as every cycle needs one to.
-fn may_loop(ctx: &Context, func: FuncOp) -> bool {
+pub(super) fn may_loop(ctx: &Context, func: FuncOp) -> bool {
     let mut seen: FxHashSet<Ptr<BasicBlock>> = FxHashSet::default();
     func.get_region(ctx).deref(ctx).iter(ctx).any(|bb| {
         seen.insert(bb);
