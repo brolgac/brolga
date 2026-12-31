@@ -3343,7 +3343,17 @@ impl EmitCranelift for JrtBinOp {
     }
 }
 
-/// Flags for a load or store outside the heap. The address need not be aligned. The checks
+/// The address of a native access, from the address or from a base and a number. The sum is made
+/// at the access, so the base is in use there and in the stack maps of the safepoints before it.
+fn native_address(cx: &mut CodegenCx<'_, '_>, operands: &[ClifValue]) -> ClifValue {
+    match *operands {
+        [address] => address,
+        [base, number] => cx.builder.ins().iadd(base, number),
+        _ => panic!("a native access has an address, or a base and a number"),
+    }
+}
+
+/// Flags for a native access, outside the heap or in an array. The address need not be aligned. The checks
 /// before it branch around it, so it must stay where it is: these flags do not let it move.
 fn native_flags() -> MemFlagsData {
     MemFlagsData::new()
@@ -3413,7 +3423,8 @@ impl EmitCranelift for JrtViewStoreOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtNativeLoadOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let address = cx.operand(self, 0);
+        let operands = cx.operands(self);
+        let address = native_address(cx, &operands);
         let flags = native_flags();
         let ins = cx.builder.ins();
         let v = match self.kind(cx.ctx) {
@@ -3432,8 +3443,9 @@ impl EmitCranelift for JrtNativeLoadOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtNativeStoreOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let address = cx.operand(self, 0);
-        let value = cx.operand(self, 1);
+        let mut operands = cx.operands(self);
+        let value = operands.pop().expect("a store has a value");
+        let address = native_address(cx, &operands);
         let flags = native_flags();
         let ins = cx.builder.ins();
         match self.kind(cx.ctx) {

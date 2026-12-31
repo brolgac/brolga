@@ -7012,19 +7012,31 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             MayThrow::No,
         )
         .never_allocates(),
-        rt4(
+        rt0(
+            "jrt_native_elements_offset",
+            native_memory::jrt_native_elements_offset,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt2(
+            "jrt_native_address",
+            native_memory::jrt_native_address,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt6(
             "jrt_native_copy",
             native_memory::jrt_native_copy,
             MayThrow::No,
         )
         .never_allocates(),
-        rt5(
+        rt6(
             "jrt_native_copy_from_array",
             native_memory::jrt_native_copy_from_array,
             MayThrow::No,
         )
         .never_allocates(),
-        rt5(
+        rt6(
             "jrt_native_copy_to_array",
             native_memory::jrt_native_copy_to_array,
             MayThrow::No,
@@ -7042,13 +7054,13 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             MayThrow::No,
         )
         .never_allocates(),
-        rt3(
+        rt4(
             "jrt_native_fill",
             native_memory::jrt_native_fill,
             MayThrow::No,
         )
         .never_allocates(),
-        rt3(
+        rt5(
             "jrt_native_mismatch",
             native_memory::jrt_native_mismatch,
             MayThrow::No,

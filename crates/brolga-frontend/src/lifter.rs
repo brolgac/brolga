@@ -63,13 +63,14 @@ use crate::{
         JavaClassDeclOp, JavaClearExceptionOp, JavaCmpPred, JavaCondBrOp, JavaConstClassOp,
         JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp,
         JavaConstPrimitiveClassOp, JavaConstStringOp, JavaEnumLabelOp, JavaGetFieldOp,
-        JavaGetStaticOp, JavaICmpOp, JavaInitClassOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
-        JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp,
-        JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp,
-        JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaPutFieldOp,
-        JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaStaticFieldOp, JavaSwitchOp,
-        JavaThrowOp, JavaUnaryOp, JavaUnaryOpKind, JavaUnwindReturnOp, JavaUpcastOp, NativeAccess,
-        ReceiverRule, jvm_type_to_pliron, request_inline,
+        JavaGetStaticOp, JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp, JavaInitClassOp,
+        JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp,
+        JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp,
+        JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNativeLoadOp, JavaNativeStoreOp,
+        JavaNewArrayOp, JavaNewOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
+        JavaReturnOp, JavaStaticFieldOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnaryOpKind,
+        JavaUnwindReturnOp, JavaUpcastOp, NativeAccess, ReceiverRule, jvm_type_to_pliron,
+        request_inline,
     },
     launch::Launch,
     linkage::{EmptySlot, Invoke, Mismatch, emit_empty_slot_stub},
@@ -3488,15 +3489,38 @@ impl<'a> MethodLifter<'a> {
                     NativeAccess::for_call(&site.owner, &site.name, &site.descriptor)
                 {
                     match access {
+                        NativeAccess::HeapBase => {
+                            let ty = site.ret_ty.expect("a base is an object");
+                            let op = JavaHeapBaseOp::new(self.ctx, site.args[0], ty);
+                            op.get_operation().insert_at_back(*bb, self.ctx);
+                            stack.push(op.get_result(self.ctx));
+                        }
+                        NativeAccess::HeapOnly => {
+                            let ty = site.ret_ty.expect("the argument is given back");
+                            let op = JavaHeapOnlyOp::new(self.ctx, site.args[0], ty);
+                            op.get_operation().insert_at_back(*bb, self.ctx);
+                            stack.push(op.get_result(self.ctx));
+                        }
                         NativeAccess::Load(kind) => {
                             let ty = site.ret_ty.expect("a native load returns its value");
-                            let op = JavaNativeLoadOp::new(self.ctx, kind, site.args[0], ty);
+                            let op = JavaNativeLoadOp::new(
+                                self.ctx,
+                                kind,
+                                site.args[0],
+                                site.args[1],
+                                ty,
+                            );
                             op.get_operation().insert_at_back(*bb, self.ctx);
                             stack.push(op.get_result(self.ctx));
                         }
                         NativeAccess::Store(kind) => {
-                            let op =
-                                JavaNativeStoreOp::new(self.ctx, kind, site.args[0], site.args[1]);
+                            let op = JavaNativeStoreOp::new(
+                                self.ctx,
+                                kind,
+                                site.args[0],
+                                site.args[1],
+                                site.args[2],
+                            );
                             op.get_operation().insert_at_back(*bb, self.ctx);
                         }
                     }

@@ -544,23 +544,29 @@ impl JrtViewStoreOp {
     }
 }
 
-/// Loads from an address outside the heap, which need not be aligned.
+/// Loads from an address, which need not be aligned. The operands are the address, or in a program
+/// with segments over arrays a base and a number (see `java.native_load`).
 #[pliron_op(
     name = "jrt.native_load",
-    format = "$jrt_native_load_kind $0 `:` type($0)",
-    interfaces = [NOpdsInterface<1>, OneResultInterface],
+    format = "$jrt_native_load_kind `(` operands(CharSpace(`,`)) `)` `:` type($0)",
+    interfaces = [OneResultInterface],
     attributes = (jrt_native_load_kind: StringAttr),
     verifier = "succ",
 )]
 pub struct JrtNativeLoadOp;
 
 impl JrtNativeLoadOp {
-    pub fn new(ctx: &mut Context, kind: NativeKind, address: Value, result_ty: TypeHandle) -> Self {
+    pub fn new(
+        ctx: &mut Context,
+        kind: NativeKind,
+        address: Vec<Value>,
+        result_ty: TypeHandle,
+    ) -> Self {
         let op = Operation::new(
             ctx,
             Self::get_concrete_op_info(),
             vec![result_ty],
-            vec![address],
+            address,
             vec![],
             0,
         );
@@ -577,23 +583,26 @@ impl JrtNativeLoadOp {
     }
 }
 
-/// Stores to an address outside the heap, which need not be aligned.
+/// Stores to an address, which need not be aligned. The operands before the value are those of
+/// `jrt.native_load`.
 #[pliron_op(
     name = "jrt.native_store",
-    format = "$jrt_native_store_kind $0 `,` $1",
-    interfaces = [NOpdsInterface<2>, NResultsInterface<0>],
+    format = "$jrt_native_store_kind `(` operands(CharSpace(`,`)) `)`",
+    interfaces = [NResultsInterface<0>],
     attributes = (jrt_native_store_kind: StringAttr),
     verifier = "succ",
 )]
 pub struct JrtNativeStoreOp;
 
 impl JrtNativeStoreOp {
-    pub fn new(ctx: &mut Context, kind: NativeKind, address: Value, value: Value) -> Self {
+    pub fn new(ctx: &mut Context, kind: NativeKind, address: Vec<Value>, value: Value) -> Self {
+        let mut operands = address;
+        operands.push(value);
         let op = Operation::new(
             ctx,
             Self::get_concrete_op_info(),
             vec![],
-            vec![address, value],
+            operands,
             vec![],
             0,
         );
@@ -611,8 +620,8 @@ impl JrtNativeStoreOp {
 }
 
 /// Calls the C function at the address in operand 0 with the other operands, under the
-/// platform's C calling convention. It may read and write any memory outside the heap and has
-/// effects. It can call Java back and is a safepoint of the collector's: see `java.c_call`.
+/// platform's C calling convention. It may read and write any memory outside the heap, and the
+/// arrays whose addresses a `critical(true)` call gives it, and has effects. It can call Java back and is a safepoint of the collector's: see `java.c_call`.
 #[pliron_op(
     name = "jrt.c_call",
     format = "$jrt_c_call_signature `(` operands(CharSpace(`,`)) `)`",

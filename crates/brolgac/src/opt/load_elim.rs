@@ -17,6 +17,10 @@
 //! superclass reference can name one field. Arrays alias by element kind; `byte` and `boolean`
 //! share one kind, because `baload` and `bastore` serve both.
 //!
+//! In a program that can make segments over arrays (`java.heap_base`), a native store and a call to
+//! C write every element of every primitive array: a segment may stand over any of them, and C
+//! gets the address of one through a `critical` call. Elsewhere they write no element.
+//!
 //! A call writes every field and array element except stable fields (see [`StableFields`]).
 //! Any operation this pass does not know counts as a call. A call to C writes nothing in a
 //! program that cannot make a callback: C then runs no Java code and has no address in the heap.
@@ -59,14 +63,14 @@ use brolga_frontend::{
         JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
         JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp, JavaDispatchCheckOp,
         JavaEnumLabelOp, JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp,
-        JavaGetStaticOp, JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp,
-        JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaLoadCheckOp, JavaLocalLoadOp,
-        JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp,
-        JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
-        JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
-        JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
-        JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
-        JavaViewLoadOp, JavaViewStoreOp, JavaWalkClaimOp,
+        JavaGetStaticOp, JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp, JavaInitClassCheckOp,
+        JavaInitClassOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaLoadCheckOp,
+        JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp,
+        JavaMultiNewArrayOp, JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp,
+        JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp,
+        JavaPollSignalOp, JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp,
+        JavaRefType, JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp,
+        JavaUpcastOp, JavaViewLoadOp, JavaViewStoreOp, JavaWalkClaimOp,
     },
     shown,
 };
@@ -229,10 +233,18 @@ enum Class {
     Local(u16),
 }
 
+impl Class {
+    fn primitive_element(self) -> bool {
+        matches!(self, Self::Elem(class) if class != ArrayClass::Ref)
+    }
+}
+
 /// What an operation writes.
 enum Effect {
     None,
     Writes(Class),
+    /// Every element of every primitive array.
+    WritesPrimitiveElements,
     Call,
 }
 
@@ -405,6 +417,8 @@ impl State {
 struct LoopWrites {
     classes: FxHashMap<Class, Ptr<Operation>>,
     call: Option<Ptr<Operation>>,
+    /// The first write of an element of any primitive array.
+    primitive_elements: Option<Ptr<Operation>>,
 }
 
 /// Counts of what the pass changed.
@@ -432,6 +446,8 @@ pub struct LoadElimConfig<'a> {
     pub checks_trap: bool,
     /// The program can make callbacks, so a call to C can run any Java code.
     pub c_calls_run_java: bool,
+    /// The program can make segments over arrays.
+    pub heap_segments: bool,
     /// A planted wrong fact: a poll counts as an op that runs nothing.
     pub poll_effect_free: bool,
     /// A planted wrong fact: in these functions a loop writes nothing in the heap.
@@ -466,6 +482,7 @@ pub fn run_load_elim(
         pass.poll_effect_free = config.poll_effect_free;
         pass.checks_trap = config.checks_trap;
         pass.c_calls_run_java = config.c_calls_run_java;
+        pass.heap_segments = config.heap_segments;
         let symbol = func.get_symbol_name(ctx).to_string();
         pass.loop_writes_ignored = config.loop_writes_ignored.contains(&symbol.as_str());
         for (load, check) in pass.run(ctx, log, &mut stats) {
@@ -488,6 +505,7 @@ struct FuncPass<'a> {
     poll_effect_free: bool,
     checks_trap: bool,
     c_calls_run_java: bool,
+    heap_segments: bool,
     /// Whether the function holds a call to C.
     calls_c: bool,
     /// A planted wrong fact: a loop writes nothing in the heap.
@@ -608,6 +626,7 @@ impl<'a> FuncPass<'a> {
             poll_effect_free: false,
             checks_trap: false,
             c_calls_run_java: true,
+            heap_segments: true,
             calls_c: func_has_op(ctx, func, |op| Operation::is_op::<JavaCCallOp>(op, ctx)),
             loop_writes_ignored: false,
             checks: Vec::new(),
@@ -733,6 +752,7 @@ impl<'a> FuncPass<'a> {
                     .classes
                     .retain(|class, _| matches!(class, Class::Local(_)));
                 writes.call = None;
+                writes.primitive_elements = None;
             }
             self.kill_loop_writes(&mut state, &writes, log);
             if let Some(&pre) = forward.first()
@@ -768,6 +788,9 @@ impl<'a> FuncPass<'a> {
                     Effect::Writes(class) => {
                         writes.classes.entry(class).or_insert(op);
                     }
+                    Effect::WritesPrimitiveElements => {
+                        writes.primitive_elements.get_or_insert(op);
+                    }
                     Effect::Call => {
                         writes.call.get_or_insert(op);
                     }
@@ -782,7 +805,8 @@ impl<'a> FuncPass<'a> {
         for key in keys {
             let class = self.class_of(key);
             let killer = class.and_then(|c| {
-                writes.classes.get(&c).copied().or_else(|| {
+                let element = writes.primitive_elements.filter(|_| c.primitive_element());
+                writes.classes.get(&c).copied().or(element).or_else(|| {
                     writes.call.filter(|_| {
                         !matches!(c, Class::Local(_)) && !self.stability.stable(&self.names, c)
                     })
@@ -1024,6 +1048,11 @@ impl<'a> FuncPass<'a> {
             Effect::Writes(Class::Elem(ArrayClass::of(ElemKind::Byte)))
         } else if let Some(store) = Operation::get_op::<JavaLocalStoreOp>(op, ctx) {
             Effect::Writes(Class::Local(store.slot(ctx)))
+        } else if self.heap_segments
+            && (Operation::is_op::<JavaNativeStoreOp>(op, ctx)
+                || (!self.c_calls_run_java && Operation::is_op::<JavaCCallOp>(op, ctx)))
+        {
+            Effect::WritesPrimitiveElements
         } else if is_effect_free(ctx, op, self.stability.fields.java_threads)
             || (self.poll_effect_free && Operation::is_op::<JavaPollSignalOp>(op, ctx))
             || (!self.c_calls_run_java && Operation::is_op::<JavaCCallOp>(op, ctx))
@@ -1042,6 +1071,12 @@ impl<'a> FuncPass<'a> {
                 .keys()
                 .copied()
                 .filter(|&k| self.class_of(k) == Some(*class))
+                .collect(),
+            Effect::WritesPrimitiveElements => state
+                .facts
+                .keys()
+                .copied()
+                .filter(|&k| self.class_of(k).is_some_and(Class::primitive_element))
                 .collect(),
             Effect::Call => state
                 .facts
@@ -1287,9 +1322,12 @@ effect_free_ops!(
     JavaConstPrimitiveClassOp,
     JavaBinOp,
     JavaUnaryOp,
-    // A native location is never one this pass tracks, and a native store writes no tracked one.
+    // A native location is never one this pass tracks. A native store writes a tracked one only
+    // through a segment over an array, which `effect` asks about first.
     JavaNativeLoadOp,
     JavaNativeStoreOp,
+    JavaHeapBaseOp,
+    JavaHeapOnlyOp,
     JavaICmpOp,
     JavaRefCmpOp,
     JavaUpcastOp,

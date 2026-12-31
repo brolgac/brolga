@@ -1,6 +1,9 @@
 //! Blocks of memory outside the heap, for `java.lang.foreign`, and the calls that move many bytes
-//! of one at once. The collector neither counts nor scans the blocks. Java code checks every
-//! access before it gets here.
+//! of one, or of a primitive array, at once. The collector neither counts nor scans the blocks.
+//! Java code checks every access before it gets here.
+//!
+//! A place is a base and a number, as `brolga.internal.NativeMemory` says: a null base and an
+//! address, or an array and an offset from the start of its object.
 //!
 //! None of these calls allocates from the collected heap or runs Java code. So no collection, no
 //! other task and no signal hook runs until one returns, and what Java checked still holds at the
@@ -83,6 +86,18 @@ pub unsafe extern "C" fn jrt_native_free(address: i64) {
     unsafe { free_block(std::ptr::with_exposed_provenance_mut(address as usize)) }
 }
 
+/// How far from the start of an array object its first element is.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_native_elements_offset() -> i64 {
+    ARRAY_PAYLOAD_OFFSET as i64
+}
+
+/// The address of a place, for C.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_native_address(base: *const JrtObjectHeader, number: i64) -> i64 {
+    place(base, number).expose_provenance() as i64
+}
+
 /// Copies `bytes` bytes from `from` to `to`, as if through a temporary. A `unit` of 2, 4 or 8
 /// reverses the bytes of each element of that size on the way, and `bytes` is a multiple of it;
 /// a `unit` of 1 leaves them alone.
@@ -91,12 +106,19 @@ pub unsafe extern "C" fn jrt_native_free(address: i64) {
 ///
 /// Unless `bytes` is 0, `from` must be valid for reads and `to` for writes of `bytes` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jrt_native_copy(from: i64, to: i64, bytes: i64, unit: i32) {
+pub unsafe extern "C" fn jrt_native_copy(
+    from_base: *const JrtObjectHeader,
+    from: i64,
+    to_base: *const JrtObjectHeader,
+    to: i64,
+    bytes: i64,
+    unit: i32,
+) {
     // SAFETY: the caller passes ranges that are valid for `bytes` bytes.
     unsafe {
         copy(
-            at(from),
-            at(to),
+            place(from_base, from),
+            place(to_base, to),
             length(bytes),
             usize::try_from(unit).expect("an element's size"),
         )
@@ -104,7 +126,7 @@ pub unsafe extern "C" fn jrt_native_copy(from: i64, to: i64, bytes: i64, unit: i
 }
 
 /// Copies `count` elements of the primitive array `array`, from element `index` on, to the
-/// address `to`, reversing the bytes of each when `reversed` is set.
+/// place `to`, reversing the bytes of each when `reversed` is set.
 ///
 /// # Safety
 ///
@@ -114,6 +136,7 @@ pub unsafe extern "C" fn jrt_native_copy(from: i64, to: i64, bytes: i64, unit: i
 pub unsafe extern "C" fn jrt_native_copy_from_array(
     array: *const JrtObjectHeader,
     index: i32,
+    to_base: *const JrtObjectHeader,
     to: i64,
     count: i32,
     reversed: i32,
@@ -122,11 +145,11 @@ pub unsafe extern "C" fn jrt_native_copy_from_array(
     let (from, bytes, size) = unsafe { elements(array, index, count) };
     let unit = if reversed != 0 { size } else { 1 };
     // SAFETY: the elements are inside the array and the caller vouches for `to`.
-    unsafe { copy(from, at(to), bytes, unit) }
+    unsafe { copy(from, place(to_base, to), bytes, unit) }
 }
 
 /// Copies to `count` elements of the primitive array `array`, from element `index` on, from the
-/// address `from`, reversing the bytes of each when `reversed` is set.
+/// place `from`, reversing the bytes of each when `reversed` is set.
 ///
 /// # Safety
 ///
@@ -134,6 +157,7 @@ pub unsafe extern "C" fn jrt_native_copy_from_array(
 /// and `from` valid for reads of their bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_native_copy_to_array(
+    from_base: *const JrtObjectHeader,
     from: i64,
     array: *mut JrtObjectHeader,
     index: i32,
@@ -144,7 +168,7 @@ pub unsafe extern "C" fn jrt_native_copy_to_array(
     let (to, bytes, size) = unsafe { elements(array, index, count) };
     let unit = if reversed != 0 { size } else { 1 };
     // SAFETY: the elements are inside the array and the caller vouches for `from`.
-    unsafe { copy(at(from), to.cast_mut(), bytes, unit) }
+    unsafe { copy(place(from_base, from), to.cast_mut(), bytes, unit) }
 }
 
 /// The type descriptor of the elements of `object`, such as `b'I'`, when it is an array of a
@@ -176,18 +200,23 @@ pub unsafe extern "C" fn jrt_native_array_length(array: *const JrtObjectHeader) 
     unsafe { (*array.cast::<JrtArrayHeader>()).length }
 }
 
-/// Sets `bytes` bytes at `address` to `value`.
+/// Sets `bytes` bytes at a place to `value`.
 ///
 /// # Safety
 ///
-/// Unless `bytes` is 0, `address` must be valid for writes of `bytes` bytes.
+/// Unless `bytes` is 0, the place must be valid for writes of `bytes` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jrt_native_fill(address: i64, bytes: i64, value: i32) {
+pub unsafe extern "C" fn jrt_native_fill(
+    base: *const JrtObjectHeader,
+    number: i64,
+    bytes: i64,
+    value: i32,
+) {
     let bytes = length(bytes);
     if bytes != 0 {
         // Java passes a `byte`, sign-extended.
         // SAFETY: the caller passes a range that is valid for `bytes` bytes.
-        unsafe { ptr::write_bytes(at(address), value as u8, bytes) }
+        unsafe { ptr::write_bytes(place(base, number), value as u8, bytes) }
     }
 }
 
@@ -196,19 +225,31 @@ pub unsafe extern "C" fn jrt_native_fill(address: i64, bytes: i64, value: i32) {
 ///
 /// # Safety
 ///
-/// Both addresses must be valid for reads of `bytes` bytes.
+/// Both places must be valid for reads of `bytes` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jrt_native_mismatch(first: i64, second: i64, bytes: i64) -> i64 {
+pub unsafe extern "C" fn jrt_native_mismatch(
+    first_base: *const JrtObjectHeader,
+    first: i64,
+    second_base: *const JrtObjectHeader,
+    second: i64,
+    bytes: i64,
+) -> i64 {
     // SAFETY: the caller passes ranges that are valid for `bytes` bytes.
-    let offset = unsafe { mismatch(at(first), at(second), length(bytes)) };
+    let offset = unsafe {
+        mismatch(
+            place(first_base, first),
+            place(second_base, second),
+            length(bytes),
+        )
+    };
     offset.map_or(-1, |offset| {
         i64::try_from(offset).expect("an offset below a `long` length")
     })
 }
 
-/// The pointer for an address that Java holds as a `long`.
-fn at(address: i64) -> *mut u8 {
-    ptr::with_exposed_provenance_mut(address as usize)
+/// The pointer to a place.
+fn place(base: *const JrtObjectHeader, number: i64) -> *mut u8 {
+    ptr::with_exposed_provenance_mut(base.expose_provenance().wrapping_add(number as usize))
 }
 
 /// A length that Java checked before the call.
