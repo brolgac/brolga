@@ -1566,27 +1566,9 @@ public final class DateTimeFormatterBuilder {
                         appendZoneText(TextStyle.SHORT);
                     }
                 } else if (cur == 'B') {
-                    switch (count) {
-                        case 1:
-                            appendDayPeriodText(TextStyle.SHORT);
-                            break;
-                        case 4:
-                            appendDayPeriodText(TextStyle.FULL);
-                            break;
-                        case 5:
-                            appendDayPeriodText(TextStyle.NARROW);
-                            break;
-                        default:
-                            throw new IllegalArgumentException("Wrong number of pattern letters: " + cur);
-                    }
+                    appendDayPeriodText(nameStyle(cur, count));
                 } else if (cur == 'v') {
-                    if (count == 1) {
-                        appendGenericZoneText(TextStyle.SHORT);
-                    } else if (count == 4) {
-                        appendGenericZoneText(TextStyle.FULL);
-                    } else {
-                        throw new IllegalArgumentException("Wrong number of pattern letters: " + cur);
-                    }
+                    appendGenericZoneText(nameStyle(cur, count));
                 } else if (cur == 'V') {
                     if (count != 2) {
                         throw new IllegalArgumentException("Pattern letter count must be 2: " + cur);
@@ -1675,6 +1657,20 @@ public final class DateTimeFormatterBuilder {
                 appendLiteral(cur);
             }
         }
+    }
+
+    // The style a count of 'B' or 'v' names: one is short, four is full, and only 'B' takes five, for narrow.
+    private static TextStyle nameStyle(char letter, int count) {
+        if (count == 1) {
+            return TextStyle.SHORT;
+        }
+        if (count == 4) {
+            return TextStyle.FULL;
+        }
+        if (count == 5 && letter == 'B') {
+            return TextStyle.NARROW;
+        }
+        throw new IllegalArgumentException("Wrong number of pattern letters: " + letter);
     }
 
     private void parseField(char cur, int count, TemporalField field) {
@@ -3636,6 +3632,11 @@ public final class DateTimeFormatterBuilder {
                 return -1;
             }
             return twoDigits(text.charAt(pos + 1), text.charAt(pos + 2));
+        }
+
+        @Override
+        public String toString() {
+            return "LocalizedOffset(" + style + ")";
         }
     }
 
