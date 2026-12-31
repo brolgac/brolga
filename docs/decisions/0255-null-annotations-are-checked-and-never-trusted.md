@@ -101,3 +101,15 @@ The first condition under "What would reopen it" was met (#1171). Seven publishe
 - **Given up:** a program that the check accepts can throw a `NullPointerException` where an `assert` is wrong, in generated code, or where a class of Guava's name isn't Guava's.
 - **Cost:** `--check` of Guava 33.8.0 without a `main` takes 0.34% more instructions.
 - **What would reopen it:** reports from users of a null that an `assert` or generated code let through.
+
+## Amendment (2026-12-30): a getter counts like the field it returns
+
+A program often tests a getter and then calls it again. The check used to report the second call (#1172).
+
+- **What counts as a getter:** an instance method without parameters that only returns a field of its object. The field may change later, but it isn't `volatile`. Every method that the call can reach must be such a getter. A `synchronized` method, one that computes something, and one called through a bridge method don't count.
+- **When the test ends:** at the same places as a test of the field itself. If the call can reach getters of different fields, a store that may set any of them to null ends it. In a chain such as `a.b().c()`, a new value for `b` ends the test of `c`, even if the new value isn't null.
+- **In a constructor,** an assignment ends the test of a `final` field too.
+- **A limit of 16 fields.** A call that can reach getters of more fields than that gives a new value each time, so the check stays fast.
+- **Without a `main`,** the check sees only the overriding methods in the given classes.
+
+On the seven applications, 688 reports became 629. The 59 that went away were read one by one, and each was safe code.

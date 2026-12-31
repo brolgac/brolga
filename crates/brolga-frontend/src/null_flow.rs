@@ -178,6 +178,8 @@ pub struct StoredValues {
 /// Whatever it has no entry for writes every field.
 #[derive(Default)]
 pub struct CallWrites {
+    /// The possible receivers from main. Without an entry point every supplied class counts.
+    pub instantiated: Option<FxHashSet<String>>,
     /// The fields that have a number.
     pub fields: FxHashMap<FieldKey, u32>,
     /// By the calling method's symbol and the bytecode offset of the instruction, the place in
@@ -219,12 +221,10 @@ impl CallWrites {
 struct Mutable {
     /// The first of its two local slots.
     slot: usize,
-    /// Its number in [`CallWrites::fields`].
-    number: Option<u32>,
+    /// The ordinary fields this read can return, by number in [`CallWrites::fields`].
+    numbers: Vec<Option<u32>>,
     /// Its place in [`Fields::ordinary`], which histories use.
     place: usize,
-    /// Whether no code can set it to null.
-    never_nulled: bool,
     /// What its declaration says of the levels of an array.
     levels: Vec<Nullness>,
 }
@@ -326,8 +326,10 @@ struct Fields<'a> {
     proven: BTreeSet<usize>,
     writes: Option<&'a CallWrites>,
     method: String,
-    /// The calls that only read a `final` field, by instruction.
+    /// The calls that only read a field, by instruction.
     accessors: BTreeMap<usize, FieldKey>,
+    /// All fields read by a dispatch, including final fields assigned in constructors.
+    alternatives: BTreeMap<FieldKey, BTreeSet<FieldKey>>,
     captures: BTreeMap<FieldKey, usize>,
     receiver: Option<usize>,
     cache: BTreeMap<FieldKey, Vec<usize>>,
@@ -475,7 +477,10 @@ impl Fields<'_> {
         // By place in `ordinary`, whether the field may be set to null.
         let mut nulled = vec![true; self.ordinary.len()];
         for field in &self.mutable {
-            nulled[field.place] = !field.never_nulled && change.nulled.may_write(field.number);
+            nulled[field.place] = field.numbers.iter().any(|&n| {
+                !n.is_some_and(|id| self.writes.is_some_and(|w| w.never_nulled.contains(&id)))
+                    && change.nulled.may_write(n)
+            });
         }
         for (&(_, place), history) in &mut frame.histories {
             if nulled[place] {
@@ -484,7 +489,7 @@ impl Fields<'_> {
         }
         for field in &self.mutable {
             // A `volatile` field that another task stores to is found out where it is read.
-            let stored = change.stored.may_write(field.number);
+            let stored = field.numbers.iter().any(|&n| change.stored.may_write(n));
             let value = &frame.locals[field.slot + 1];
             if !nulled[field.place] && !stored {
                 continue;
@@ -500,6 +505,23 @@ impl Fields<'_> {
     /// A write ends what is known about the field for every receiver. Where it can't store null,
     /// the field of another receiver that wasn't null still isn't.
     fn store(&self, frame: &mut Frame, key: &FieldKey, receiver: usize, value: Value) {
+        let nonnull = value.state == State::NonNull;
+        self.store_into(frame, key, nonnull, Some((receiver, value)));
+        // A store to one alternative can end a test of the dispatch but cannot
+        // establish its result. The receiver may read a different field.
+        for (call, fields) in &self.alternatives {
+            if fields.contains(key) {
+                self.store_into(frame, call, nonnull, None);
+            }
+        }
+    }
+    fn store_into(
+        &self,
+        frame: &mut Frame,
+        key: &FieldKey,
+        nonnull: bool,
+        known: Option<(usize, Value)>,
+    ) {
         let Some(slots) = self.cache.get(key) else {
             return;
         };
@@ -507,41 +529,42 @@ impl Fields<'_> {
             .first()
             .and_then(|first| self.ordinary.iter().position(|s| s.first() == Some(first)));
         self.record(frame);
-        let nonnull = value.state == State::NonNull;
         if let Some(field) = field {
             for ((_, of), history) in &mut frame.histories {
                 if *of == field && !nonnull {
                     history.ended.get_or_insert(Cause::Write);
                 }
             }
-            if let Some(proof) = value.proof {
-                frame
-                    .histories
-                    .insert((receiver, field), History { ended: None, proof });
-            } else {
-                frame.histories.remove(&(receiver, field));
+            if let Some((receiver, value)) = &known {
+                if let Some(proof) = value.proof {
+                    frame
+                        .histories
+                        .insert((*receiver, field), History { ended: None, proof });
+                } else {
+                    frame.histories.remove(&(*receiver, field));
+                }
             }
         }
         let holds = |frame: &Frame, slot: usize| {
             let value = &frame.locals[slot + 1];
             value.alias != 0 && value.state == State::NonNull
         };
-        let Some(written) = slots
-            .iter()
-            .copied()
-            .find(|&slot| holds(frame, slot) && frame.locals[slot].alias == receiver)
-            .or_else(|| slots.iter().copied().find(|&slot| !holds(frame, slot)))
-            .or_else(|| slots.first().copied())
-        else {
-            return;
-        };
-        // The new identities below are numbered after this value's.
-        frame.locals[written] = Value {
-            alias: receiver,
-            ..Value::unknown()
-        };
-        frame.locals[written + 1] = value;
-        for &slot in slots.iter().filter(|&&slot| slot != written) {
+        let written = known.and_then(|(receiver, value)| {
+            let written = slots
+                .iter()
+                .copied()
+                .find(|&slot| holds(frame, slot) && frame.locals[slot].alias == receiver)
+                .or_else(|| slots.iter().copied().find(|&slot| !holds(frame, slot)))
+                .or_else(|| slots.first().copied())?;
+            // The new identities below are numbered after this value's.
+            frame.locals[written] = Value {
+                alias: receiver,
+                ..Value::unknown()
+            };
+            frame.locals[written + 1] = value;
+            Some(written)
+        });
+        for &slot in slots.iter().filter(|&&slot| Some(slot) != written) {
             let levels = self
                 .mutable
                 .iter()
@@ -574,7 +597,22 @@ impl Fields<'_> {
             frame.locals[slot + 1].alias != 0
                 && receiver.is_none_or(|r| r != 0 && frame.locals[slot].alias == r)
         }) {
-            return frame.locals[slot + 1].clone();
+            // The same field may be read through declarations with different marks.
+            // An unmarked read proves nothing about a later nullable one.
+            let mut cached = frame.locals[slot + 1].clone();
+            if cached.state == State::Unknown && !cached.library && fresh.state.bad() {
+                cached.state = fresh.state;
+                cached.origin = fresh.origin;
+            }
+            for (depth, level) in fresh.levels.iter().enumerate().skip(1) {
+                if *level == Nullness::Nullable {
+                    if cached.levels.len() <= depth {
+                        cached.levels.resize(depth + 1, Nullness::Unspecified);
+                    }
+                    cached.levels[depth] = *level;
+                }
+            }
+            return cached;
         }
         // Nothing is said of a receiver without an identity.
         if receiver != Some(0)
@@ -1170,21 +1208,21 @@ pub(crate) fn initialized_classes(
         .collect()
 }
 
-/// A method that only returns a field of the object it is called on.
-pub(crate) struct Accessor {
-    /// The field it reads, where that is `final`.
-    field: FieldKey,
-    /// Whether it is `private` or `final`, or its class is, so that no call reaches another.
-    only_target: bool,
+/// Shared for all methods and capture passes of one analysis. Cache failures too,
+/// so a large receiver hierarchy is walked at most once per method reference.
+#[derive(Default)]
+pub(crate) struct Accessors {
+    plain: FxHashMap<FieldKey, FieldKey>,
+    dispatch: FxHashMap<FieldKey, Option<BTreeSet<FieldKey>>>,
 }
 
-/// The [`Accessor`]s of the program's classes, by class, name and descriptor, found in one pass.
+/// The accessors of the program's classes, by class, name and descriptor, found in one pass.
 /// A record's accessor is one.
 pub(crate) fn accessors(
     metadata: &ProgramMetadata,
     files: &BTreeMap<String, &ClassFile>,
-) -> FxHashMap<(String, String, String), Accessor> {
-    let mut found = FxHashMap::default();
+) -> Accessors {
+    let mut found = Accessors::default();
     for (owner, cf) in files {
         let cp = &cf.constant_pool;
         let text = |index| {
@@ -1223,20 +1261,12 @@ pub(crate) fn accessors(
             let Some(field) = metadata.resolve_field(&c, &n, &d) else {
                 continue;
             };
-            if !field.field.is_final {
-                continue;
+            if !field.field.is_volatile {
+                found.plain.insert(
+                    (owner.clone(), text(method.name_index), desc),
+                    (field.declarer.name.clone(), n, d),
+                );
             }
-            let only_target = method
-                .access_flags
-                .intersects(MethodAccessFlags::PRIVATE | MethodAccessFlags::FINAL)
-                || metadata.get(owner).is_some_and(|c| c.is_final);
-            found.insert(
-                (owner.clone(), text(method.name_index), desc),
-                Accessor {
-                    field: (field.declarer.name.clone(), n, d),
-                    only_target,
-                },
-            );
         }
     }
     found
@@ -1421,20 +1451,76 @@ fn code_of(method: &Method) -> impl Iterator<Item = &Instruction> {
         .flatten()
 }
 
-/// The field that a call of this method reads and returns, where the call can reach no method
-/// but an [`Accessor`].
+/// A call reads the field itself if every implementation reads that field. Otherwise
+/// cache by the method reference (a method descriptor cannot be a field descriptor),
+/// and expire the result on a write to any field that an implementation reads.
 fn accessed_field(
     metadata: &ProgramMetadata,
-    accessors: &FxHashMap<(String, String, String), Accessor>,
-    (class, name, desc): (String, String, String),
+    accessors: &mut Accessors,
+    writes: &CallWrites,
+    alternatives: &mut BTreeMap<FieldKey, BTreeSet<FieldKey>>,
+    key: FieldKey,
+    special: bool,
 ) -> Option<FieldKey> {
+    let (class, name, desc) = &key;
     if !desc.starts_with("()") {
         return None;
     }
-    let owner = declaring_owner(metadata, &class, &name, &desc, false)?;
-    let accessor = accessors.get(&(owner, name, desc))?;
-    (accessor.only_target || metadata.get(&class).is_some_and(|c| c.is_final))
-        .then(|| accessor.field.clone())
+    let field = |owner: &str| {
+        accessors
+            .plain
+            .get(&(owner.to_owned(), name.clone(), desc.clone()))
+            .cloned()
+    };
+    // A super call selects a single method even when a virtual call would not.
+    if special {
+        return field(
+            &metadata
+                .special_call_target(class, name, desc)?
+                .declarer
+                .name,
+        );
+    }
+    let fields = accessors
+        .dispatch
+        .entry(key.clone())
+        .or_insert_with(|| {
+            let resolved = metadata.resolve_method(class, name, desc)?;
+            let owner = &resolved.declarer.name;
+            if resolved.method.is_final
+                || !resolved.method.is_virtual()
+                || metadata.get(class)?.is_final
+            {
+                return Some(BTreeSet::from([field(owner)?]));
+            }
+            // Bound the work at each subsequent call or store. Beyond this many
+            // distinct fields the result is fresh, like any other method's.
+            const MAX_FIELDS: usize = 16;
+            let mut fields = BTreeSet::new();
+            for receiver in metadata.concrete_subtypes(class) {
+                if writes
+                    .instantiated
+                    .as_ref()
+                    .is_some_and(|set| !set.contains(&receiver.name))
+                {
+                    continue;
+                }
+                let target = metadata.select_override(&receiver.name, owner, name, desc)?;
+                fields.insert(field(&target.declarer.name)?);
+                if fields.len() > MAX_FIELDS {
+                    return None;
+                }
+            }
+            Some(fields)
+        })
+        .as_ref()?;
+    if fields.len() <= 1 {
+        return fields.first().cloned();
+    }
+    alternatives
+        .entry(key.clone())
+        .or_insert_with(|| fields.clone());
+    Some(key)
 }
 
 fn state(d: Option<&Declared>) -> State {
@@ -1656,7 +1742,7 @@ pub(crate) fn check(
     helpers: &Helpers,
     writes: &CallWrites,
     collections: &crate::collection_facts::Collections,
-    accessors: &FxHashMap<(String, String, String), Accessor>,
+    accessors: &mut Accessors,
     mut nonnull_stores: Option<&mut FxHashSet<u32>>,
 ) -> Vec<Finding> {
     let cp = &cf.constant_pool;
@@ -1738,6 +1824,7 @@ pub(crate) fn check(
         frame.locals[slot] = v;
         slot += width(ty);
     }
+    let mut alternatives = BTreeMap::new();
     let mut field_slots = Fields {
         writes: Some(writes),
         method: crate::mangle_method_symbol(&class, &name, &desc),
@@ -1745,12 +1832,26 @@ pub(crate) fn check(
             .iter()
             .enumerate()
             .filter_map(|(pc, i)| {
-                let Instruction::Invokevirtual(index) = i else {
-                    return None;
+                let index = match i {
+                    Instruction::Invokevirtual(index)
+                    | Instruction::Invokeinterface(index, _)
+                    | Instruction::Invokespecial(index) => *index,
+                    _ => return None,
                 };
-                Some((pc, accessed_field(metadata, accessors, member(cp, *index))?))
+                Some((
+                    pc,
+                    accessed_field(
+                        metadata,
+                        accessors,
+                        writes,
+                        &mut alternatives,
+                        member(cp, index),
+                        matches!(i, Instruction::Invokespecial(_)),
+                    )?,
+                ))
             })
             .collect(),
+        alternatives,
         known: initialized_classes(&class, metadata, files),
         asserts: asserts(cf, code, &offsets, files, slot),
         ..Fields::default()
@@ -1845,7 +1946,23 @@ pub(crate) fn check(
         if is_volatile {
             field_slots.volatile.insert(key.clone());
         }
-        let number = writes.fields.get(&key).copied();
+        let numbers = match field_slots.alternatives.get(&key) {
+            // A constructor's direct store can change a final field, but a
+            // later call cannot. Only ordinary fields need write numbers.
+            Some(fields) => fields
+                .iter()
+                .filter(|(c, n, d)| {
+                    !metadata
+                        .resolve_field(c, n, d)
+                        .expect("resolved accessor field")
+                        .field
+                        .is_final
+                })
+                .map(|k| writes.fields.get(k).copied())
+                .collect::<Vec<_>>(),
+            None if is_final => Vec::new(),
+            None => vec![writes.fields.get(&key).copied()],
+        };
         let levels = tables
             .classes
             .get(&key.0)
@@ -1857,12 +1974,11 @@ pub(crate) fn check(
             let slot = frame.locals.len();
             frame.locals.extend([Value::unknown(), Value::unknown()]);
             slots.push(slot);
-            if !is_final {
+            if !numbers.is_empty() {
                 mutable.push(Mutable {
                     slot,
-                    number,
+                    numbers: numbers.clone(),
                     place: 0,
-                    never_nulled: number.is_some_and(|n| writes.never_nulled.contains(&n)),
                     levels: levels.clone(),
                 });
             }
@@ -1903,8 +2019,10 @@ pub(crate) fn check(
                 .collect();
             let places = (0..field_slots.mutable.len())
                 .filter(|&place| {
-                    let number = field_slots.mutable[place].number;
-                    stored.iter().any(|writes| writes.may_write(number))
+                    field_slots.mutable[place]
+                        .numbers
+                        .iter()
+                        .any(|&number| stored.iter().any(|writes| writes.may_write(number)))
                 })
                 .collect();
             (start, places)

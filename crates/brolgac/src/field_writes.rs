@@ -418,6 +418,7 @@ pub(crate) fn analyze(
 ) -> CallWrites {
     let metadata = &program.metadata;
     let mut found = CallWrites {
+        instantiated: (!unseen).then(|| reach.instantiated.clone()),
         shared: reach
             .instantiated
             .iter()
