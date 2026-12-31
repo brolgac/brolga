@@ -11307,10 +11307,10 @@ reason = "The captured receiver and exact-class monitor scope are specific to lo
 [[verdict]]
 file = "jstdlib/java/util/zip/GZIPOutputStream.java"
 method = "GZIPOutputStream.finish()"
-sha256 = "f726d3cd90c9e54f185acd4c7e0c6029e462540a8d6d5a992b17261a5e74667e"
+sha256 = "04b6a6ba903dde8c596c07304eab2cfd004b65822652826c57d4a2e7f5306958"
 verdict = "forced"
-judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
-reason = "Probes expose the finished guard, trailer grouping, write overloads and failure cleanup. The separate drain and local stream bookkeeping explain the remaining structure."
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Writes the end of a gzip file: the last compressed bytes, then the checksum and the length. Test programs on a JVM show when these go out in one write or in two, and what a failed write leaves behind."
 
 [[verdict]]
 file = "jstdlib/java/util/zip/ZipOutputStream.java"
