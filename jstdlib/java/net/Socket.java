@@ -37,6 +37,19 @@ public class Socket implements java.io.Closeable {
         socket = new SocketHandle();
     }
 
+    Socket(SocketHandle shared) {
+        socket = shared;
+    }
+
+    public static java.nio.channels.SocketChannel __jrtOpenChannel(
+            java.nio.channels.spi.SelectorProvider provider) throws IOException {
+        return TcpChannels.connecting(provider);
+    }
+
+    public java.nio.channels.SocketChannel getChannel() {
+        return null;
+    }
+
     public Socket(Proxy proxy) {
         this();
         route = SocketRoute.of(proxy);
@@ -183,6 +196,7 @@ public class Socket implements java.io.Closeable {
      */
     private void open(InetSocketAddress to, int timeout) throws IOException {
         InetSocketAddress peer;
+        socket.noteOptions();
         try {
             socket.ensureUnconnected();
             SocketRoute way = route != null ? route
@@ -279,11 +293,13 @@ public class Socket implements java.io.Closeable {
         if (timeout < 0) {
             throw new IllegalArgumentException("timeout can't be negative");
         }
+        socket.noteOptions();
         this.timeout = timeout;
     }
 
     public int getSoTimeout() throws SocketException {
         socket.ensureOpen();
+        socket.noteOptions();
         return timeout;
     }
 
@@ -384,11 +400,12 @@ public class Socket implements java.io.Closeable {
     }
 
     public Set<SocketOption<?>> supportedOptions() {
-        return SocketHandle.ConnectionOptions.ALL;
+        return socket.supportedOptions(SocketHandle.ConnectionOptions.ALL);
     }
 
     public void sendUrgentData(int data) throws IOException {
         socket.ensureReadable();
+        socket.noteOptions();
         if (!connected) {
             throw new SocketException("Not connected");
         }

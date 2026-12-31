@@ -3467,3 +3467,53 @@ fn deflater_internal_turns_preserve_the_stream_checksum() {
 fn deflater_stream_callback_monitors_match_openjdk() {
     assert_fixture_parity_all_modes("DeflaterStreamMonitors", &[]);
 }
+
+#[test]
+fn byte_channel_duplex_dispatch_matches_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelDuplex", &[]);
+}
+
+#[test]
+fn tcp_channel_echo_and_adaptors_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelEcho", &[]);
+}
+
+#[test]
+fn tcp_channel_connect_states_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelConnect", &[]);
+}
+
+#[test]
+fn tcp_channel_half_close_fin_and_reset_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelEnds", &[]);
+}
+
+#[test]
+fn errors_of_a_channels_socket_and_its_streams_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelSocketErrors", &[]);
+}
+
+#[test]
+fn tcp_channel_vector_ranges_and_positions_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelVectors", &[]);
+}
+
+#[test]
+fn tcp_channel_waits_and_later_calls_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelWaits", &[]);
+}
+
+#[test]
+fn closed_socket_views_and_plain_sockets_match_the_jvm() {
+    assert_fixture_parity_all_modes("ClosedSockets", &[]);
+}
+
+#[test]
+fn tcp_channel_interrupts_and_concurrent_close_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelInterrupt", &[]);
+}
+
+#[test]
+fn tcp_channel_provider_property_cannot_be_ignored() {
+    assert_fixture_parity_all_modes("ChannelProvider", &[("CHANNEL_PROPERTY", "set")]);
+}

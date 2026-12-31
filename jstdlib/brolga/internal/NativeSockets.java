@@ -85,5 +85,12 @@ public final class NativeSockets {
 
     public static native long getOption(long socket, int option);
 
+    public static native int channelShutdown(long socket, boolean output);
+
+    public static native int vectorLimit();
+
+    /** Waits for space if needed and sends a nonempty prefix. */
+    public static native int send(long socket, byte[] buffer, int offset, int length, boolean virtual);
+
     private NativeSockets() {}
 }

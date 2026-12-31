@@ -279,6 +279,18 @@ impl<B: Backend> Calls<B> {
         signal
     }
 
+    /// Only the head has a pending operation. It gives the next caller its turn on return.
+    pub(crate) fn wake_direction(
+        &self,
+        handle: Handle,
+        direction: Direction,
+        wake: &mut dyn FnMut(TaskRef),
+    ) {
+        if let Some(queue) = self.queues.get(&(handle, direction)) {
+            wake(queue.front().expect("a queue has a head").task);
+        }
+    }
+
     /// Whether no call is under way.
     #[cfg(test)]
     pub(crate) fn is_idle(&self) -> bool {
@@ -583,6 +595,42 @@ mod tests {
             self.ended.clear();
             let made = self.calls.backend.made;
             assert_eq!(self.calls.backend.closed.get(), made);
+        }
+    }
+
+    #[test]
+    fn half_close_retries_only_its_direction_without_an_event() {
+        for direction in [IN, OUT] {
+            let mut w = World::new();
+            let input = Memory::new(&[0]);
+            let output = Memory::new(&[1, 2]);
+            w.fake().open_room(3, 1);
+            let reader = w.call(on(3), IN, Request::Read(input.buffer()), PLATFORM);
+            let writer = w.call(on(3), OUT, Request::Write(output.buffer()), VIRTUAL);
+            w.fake().shutdown(3, direction);
+            assert!(!w.fake().has_events());
+            w.calls
+                .wake_direction(on(3).handle, direction, &mut |t| w.sched.io_ready(t));
+            w.settle();
+            assert_eq!(w.resumes, 1);
+            assert_eq!(w.fake().written[&3], [1]);
+            match direction {
+                IN => {
+                    assert_eq!(w.count(reader), 0);
+                    assert!(w.is_parked(writer));
+                    w.fake().open_room(3, 1);
+                    w.settle();
+                    assert_eq!(w.count(writer), 2);
+                }
+                OUT => {
+                    assert_eq!(w.failure(writer), Failure::Os(libc::EPIPE));
+                    assert!(w.is_parked(reader));
+                    w.fake().arrive(3, &[4]);
+                    w.settle();
+                    assert_eq!(w.count(reader), 1);
+                }
+            }
+            w.finish();
         }
     }
 

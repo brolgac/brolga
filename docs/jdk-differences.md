@@ -45,7 +45,6 @@ A program that uses a missing class or member does not build, and the compiler n
 | Module path | [#472](https://github.com/brolgac/brolga/issues/472) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
 | `Package` | [#448](https://github.com/brolgac/brolga/issues/448) |
-| `java.nio.channels` and direct buffers | [#51](https://github.com/brolgac/brolga/issues/51) |
 | `java.sql` | [#112](https://github.com/brolgac/brolga/issues/112) |
 | `CyclicBarrier`, `Phaser`, `StampedLock` and similar classes | [#350](https://github.com/brolgac/brolga/issues/350), [#352](https://github.com/brolgac/brolga/issues/352) |
 | Logging configuration and file handlers | [#180](https://github.com/brolgac/brolga/issues/180) |

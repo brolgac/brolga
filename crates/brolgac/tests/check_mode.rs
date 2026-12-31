@@ -9688,3 +9688,23 @@ class Gone { static void away() {} }
         }
     }
 }
+
+#[test]
+fn tcp_channel_selection_calls_name_their_issue() {
+    let source = workspace_root().join("tests/fixtures/findings/ChannelSelection.java");
+    let (classes, _) = compile_java_sources(&[source], &[]);
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .args(["--no-project", "--stdlib"])
+        .arg(stdlib_classes_dir())
+        .args(["--check", "--main=ChannelSelection"])
+        .arg(classes.path())
+        .output()
+        .expect("check the selection calls");
+    let report = String::from_utf8(out.stdout).expect("UTF-8 report");
+    assert_eq!(out.status.code(), Some(3), "{report}");
+    let gaps = report
+        .split("Missing JDK classes:\n")
+        .next()
+        .expect("ranked gaps");
+    assert_eq!(gaps.matches("#106").count(), 7, "{report}");
+}

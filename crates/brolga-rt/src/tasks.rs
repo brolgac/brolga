@@ -2965,9 +2965,9 @@ pub(crate) fn io_ready(task: TaskRef) {
     with_tasks(|t| t.sched.io_ready(task));
 }
 
-/// Lets the others run when the running slice has ended, so that a task whose calls never wait
-/// does not keep the only thread.
+/// Lets other tasks run at slice end, even when every I/O call succeeds immediately.
 #[cfg(not(windows))]
+#[inline]
 pub(crate) fn give_way_if_due() {
     let now = Monotonic.now();
     if now >= SLICE_END.load(Ordering::Relaxed) {

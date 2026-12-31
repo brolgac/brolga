@@ -140,9 +140,10 @@ const LOCK_HOLDERS: [(&str, &str); 3] = [
 ];
 
 /// The runtime's socket calls and name lookups that can wait.
-const SOCKET_WAITS: [&str; 8] = [
+const SOCKET_WAITS: [&str; 9] = [
     "jrt_names_lookup",
     "jrt_names_reverse",
+    "jrt_net_channel_send",
     "jrt_net_urgent",
     "jrt_net_accept",
     "jrt_net_connect",

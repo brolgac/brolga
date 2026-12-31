@@ -7,9 +7,9 @@ import brolga.internal.NativeSockets;
 
 /** A TCP socket that takes connections. */
 public class ServerSocket implements java.io.Closeable {
-    private static final int BACKLOG = 50;
+    static final int BACKLOG = 50;
 
-    private final SocketHandle socket = new SocketHandle();
+    private final SocketHandle socket;
 
     /** The address this was bound to, as it was given, and null until then. */
     private InetAddress address;
@@ -18,7 +18,23 @@ public class ServerSocket implements java.io.Closeable {
     private int timeout;
     private boolean reuseSet;
 
-    public ServerSocket() throws IOException {}
+    public ServerSocket() throws IOException {
+        socket = new SocketHandle();
+    }
+
+    ServerSocket(SocketHandle shared) {
+        socket = shared;
+        reuseSet = true;
+    }
+
+    public static java.nio.channels.ServerSocketChannel __jrtOpenChannel(
+            java.nio.channels.spi.SelectorProvider provider) throws IOException {
+        return TcpChannels.listening(provider);
+    }
+
+    public java.nio.channels.ServerSocketChannel getChannel() {
+        return null;
+    }
 
     public ServerSocket(int port) throws IOException {
         this(port, BACKLOG, null);
@@ -29,6 +45,7 @@ public class ServerSocket implements java.io.Closeable {
     }
 
     public ServerSocket(int port, int backlog, InetAddress bindAddr) throws IOException {
+        this();
         if (port < 0 || port > 0xffff) {
             throw new IllegalArgumentException("Port value out of range: " + port);
         }
@@ -105,11 +122,13 @@ public class ServerSocket implements java.io.Closeable {
         if (timeout < 0) {
             throw new IllegalArgumentException("timeout < 0");
         }
+        socket.noteOptions();
         this.timeout = timeout;
     }
 
     public int getSoTimeout() throws IOException {
         socket.ensureOpen();
+        socket.noteOptions();
         return timeout;
     }
 
@@ -155,7 +174,7 @@ public class ServerSocket implements java.io.Closeable {
     }
 
     public Set<SocketOption<?>> supportedOptions() {
-        return SocketHandle.ListenerOptions.ALL;
+        return socket.supportedOptions(SocketHandle.ListenerOptions.ALL);
     }
 
     @Override

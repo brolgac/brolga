@@ -19,6 +19,10 @@ public final class ClassPathProviders {
     private ClassPathProviders() {
     }
 
+    public static boolean selectorProviderListed() {
+        return false;
+    }
+
     /** Registers the class path's zone rules providers, in class path order. */
     public static void registerZoneRulesProviders() {
     }

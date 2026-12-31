@@ -47,6 +47,7 @@ use brolga_frontend::{
 use pliron::{
     basic_block::BasicBlock,
     builtin::{
+        attributes::StringAttr,
         op_interfaces::{OneRegionInterface, SingleBlockRegionInterface, SymbolOpInterface},
         ops::FuncOp,
     },
@@ -865,13 +866,18 @@ fn chain_method<'m>(
 pub fn prune(ctx: &mut Context, program: &LiftedProgram, reach: &Reachability) {
     let module_body = program.module.get_body(ctx, 0);
     let ops: Vec<Ptr<Operation>> = module_body.deref(ctx).iter(ctx).collect();
+    let channels = reach
+        .methods
+        .contains(crate::tasks::INTERRUPT_CHANNEL.as_str());
     for op_ptr in ops {
         let kept = if let Some(func) = Operation::get_op::<FuncOp>(op_ptr, ctx) {
-            let kept = reach
-                .methods
-                .contains(&func.get_symbol_name(ctx).to_string());
+            let symbol = func.get_symbol_name(ctx).to_string();
+            let kept = reach.methods.contains(&symbol);
             if kept {
                 program_facts::fold(ctx, func, reach.facts);
+                if channels && symbol == *crate::tasks::INTERRUPT {
+                    route_channel_interrupt(ctx, func);
+                }
             }
             kept
         } else if let Some(field) = Operation::get_op::<JavaStaticFieldOp>(op_ptr, ctx) {
@@ -883,6 +889,28 @@ pub fn prune(ctx: &mut Context, program: &LiftedProgram, reach: &Reachability) {
             Operation::erase(op_ptr, ctx);
         }
     }
+}
+
+/// The replacement has the same declaring class and signature. It sets the scheduler flag
+/// before claiming the operation, which can itself switch tasks while closing the channel.
+fn route_channel_interrupt(ctx: &mut Context, func: FuncOp) {
+    let blocks: Vec<_> = func.get_region(ctx).deref(ctx).iter(ctx).collect();
+    for block in blocks {
+        let ops: Vec<_> = block.deref(ctx).iter(ctx).collect();
+        for op in ops {
+            if let Some(call) = Operation::get_op::<JavaInvokeStaticOp>(op, ctx)
+                && call.owner(ctx) == crate::tasks::SCHEDULER_CLASS
+                && call.name(ctx) == "interrupt"
+            {
+                call.set_attr_java_invoke_static_name(
+                    ctx,
+                    StringAttr::new("interruptChannel".to_owned()),
+                );
+                return;
+            }
+        }
+    }
+    panic!("Thread.interrupt sets the scheduler interrupt flag");
 }
 
 struct Analysis<'a> {
@@ -1036,6 +1064,13 @@ impl Analysis<'_> {
             // who holds a monitor or register a hook.
             if crate::tasks::RUNNER_CALLERS.iter().any(|s| s == symbol) {
                 self.reach(&crate::tasks::RUNNER_SYMBOL);
+            }
+            // Whichever method is reached second makes the interrupt action callable.
+            use crate::tasks::{CHANNEL_BEGIN, INTERRUPT, INTERRUPT_CHANNEL};
+            if (symbol == *CHANNEL_BEGIN && self.result.methods.contains(INTERRUPT.as_str()))
+                || (symbol == *INTERRUPT && self.result.methods.contains(CHANNEL_BEGIN.as_str()))
+            {
+                self.reach(&INTERRUPT_CHANNEL);
             }
             // `main` ends its `Thread` in a program with tasks.
             if symbol == *crate::tasks::RUNNER_SYMBOL {
