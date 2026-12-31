@@ -3203,6 +3203,22 @@ pub extern "C" fn jrt_native_task_guard() {
     });
 }
 
+/// A compressor has cleared all borrowed pointers and committed its counts before this turn.
+/// That boundary can handle a signal even though its Java caller is library code.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_deflater_turn() {
+    if cooperative().is_none() || gc::in_callback() {
+        return;
+    }
+    if let Some(signal) = shutdown::pending_signal() {
+        begin_for_signal(signal);
+    }
+    let now = Monotonic.now();
+    if now >= SLICE_END.load(Ordering::Relaxed) {
+        give_way(now);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};

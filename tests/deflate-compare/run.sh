@@ -1,21 +1,37 @@
 #!/usr/bin/env bash
-# Compares the library's compression classes with the JDK's on one JVM.
-#
-# usage: tests/deflate-compare/run.sh WORKDIR MODE [ARGS...]   (README.md lists the modes)
-#
-# The classes in jstdlib/java/util/zip cannot share their package with the JDK's, so copies of
-# them go into the package "ours". The engines in brolga.internal are compiled as they are.
+# Independent native/JVM producers, then cross-read every stream on both implementations.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 work=$1
 shift
-mkdir -p "$work/ours" "$work/classes"
-for name in Deflater Inflater ByteRange; do
-    sed 's/^package java\.util\.zip;$/package ours; import java.util.zip.*;/' \
-        "$repo/jstdlib/java/util/zip/$name.java" > "$work/ours/$name.java"
-done
-javac -nowarn -d "$work/classes" "$repo"/jstdlib/brolga/internal/Inflate*.java \
-    "$repo"/jstdlib/brolga/internal/Deflate*.java "$work"/ours/*.java "$here"/*.java \
-    "$repo"/tests/inflate-compare/Inputs.java
-exec java ${DEFLATE_JAVA_OPTS:-} -cp "$work/classes" CompareDeflate "$@"
+compiler=${BROLGAC:-${CARGO_TARGET_DIR:-$repo/target}/release/brolgac}
+mkdir -p "$work/classes"
+javac -proc:none -nowarn -d "$work/classes" "$here/CompareDeflate.java" "$repo/tests/inflate-compare/Inputs.java"
+"$compiler" -cp "$work/classes" --main=CompareDeflate -o "$work/compare"
+compare() {
+    java ${DEFLATE_JAVA_OPTS:-} -cp "$work/classes" CompareDeflate "$1" "$work/jvm.streams" "${@:2}" > "$work/jvm.txt"
+    "$work/compare" "$1" "$work/native.streams" "${@:2}" > "$work/native.txt"
+    diff -u "$work/jvm.txt" "$work/native.txt"
+    java ${DEFLATE_JAVA_OPTS:-} -cp "$work/classes" CompareDeflate read "$work/native.streams" > "$work/jvm-read.txt"
+    "$work/compare" read "$work/jvm.streams" > "$work/native-read.txt"
+    "$work/compare" read "$work/native.streams" > "$work/self-read.txt"
+    diff -u "$work/native.txt" "$work/jvm-read.txt"
+    diff -u "$work/jvm.txt" "$work/native-read.txt"
+    diff -u "$work/native.txt" "$work/self-read.txt"
+    cp "$work/native.txt" "$work/result-${1}-${2:-all}-${3:-all}.txt"
+    cat "$work/native.txt"
+    rm "$work/jvm.streams" "$work/native.streams"
+}
+if [ "$1" = random ]; then
+    minutes=$2
+    seed=${3:-934}
+    budget=$(python3 -c 'import sys; print(max(1,int(float(sys.argv[1])*60)))' "$minutes")
+    until_second=$((SECONDS + budget))
+    while [ "$SECONDS" -lt "$until_second" ]; do
+        compare random 100 "$seed"
+        seed=$((seed + 100))
+    done
+else
+    compare "$@"
+fi

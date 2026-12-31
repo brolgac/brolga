@@ -18,6 +18,7 @@ pub mod class_init;
 pub mod class_names;
 pub mod console;
 mod crc;
+pub mod deflate;
 mod fdlibm;
 mod float_parse;
 mod fp_control;
@@ -7369,6 +7370,46 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         .never_allocates(),
         rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No).never_allocates(),
         rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No).never_allocates(),
+        rt1(
+            "jrt_deflater_config",
+            deflate::jrt_deflater_config,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt4(
+            "jrt_deflater_init",
+            deflate::jrt_deflater_init,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt5(
+            "jrt_deflater_compress",
+            deflate::jrt_deflater_compress,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt5(
+            "jrt_deflater_params",
+            deflate::jrt_deflater_params,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt5(
+            "jrt_deflater_dictionary",
+            deflate::jrt_deflater_dictionary,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt4(
+            "jrt_deflater_reset",
+            deflate::jrt_deflater_reset,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt1("jrt_deflater_end", deflate::jrt_deflater_end, MayThrow::No).never_allocates(),
+        rt0("jrt_deflater_turn", tasks::jrt_deflater_turn, MayThrow::No)
+            .switching()
+            .allocates_only_to_throw(),
     ];
     SPECS
 }

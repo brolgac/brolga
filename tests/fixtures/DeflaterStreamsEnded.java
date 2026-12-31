@@ -222,6 +222,18 @@ public class DeflaterStreamsEnded {
     static void drivenByProgram() throws IOException {
         System.out.println("== driven by the program");
         for (String what : new String[] {"write", "write(int)", "finish", "flush", "close"}) {
+            var s = new Sink();
+            var o = new Gzip(s, 4);
+            var d = o.compressor();
+            d.setInput(TEXT);
+            d.finish();
+            d.deflate(new byte[1]);
+            d.setInput(TEXT);
+            System.out.print("gzip " + what + " fed: ");
+            after(new Subject(o, o::finish, () -> d.getAdler()), what, TEXT);
+            System.out.println(s.closed ? " closed" : " open");
+        }
+        for (String what : new String[] {"write", "write(int)", "finish", "flush", "close"}) {
             for (boolean fed : new boolean[] {false, true}) {
                 var s = new Sink();
                 var d = new Deflater();

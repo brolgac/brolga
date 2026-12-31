@@ -48,7 +48,8 @@ RUST_IN_TREE = {"core", "alloc", "std", "panic_unwind", "panic_abort", "unwind",
                 "compiler_builtins", "proc_macro", "test", "sysroot"}
 # The runtime and what it depends on, which cargo metadata lists with their licences. Some are in
 # Rust's library too.
-CARGO_CRATES = {"brolga_rt", "libc", "libm", "brolga_winposix", "windows_sys", "windows_link"}
+CARGO_CRATES = {"brolga_rt", "libc", "libm", "brolga_winposix", "windows_sys", "windows_link",
+                "libz_rs_sys", "zlib_rs"}
 # Where LLVM writes the members that name what a crate imports.
 WINDOWS_ARM64 = "aarch64-pc-windows-gnullvm"
 RUST_RECORD = "share/doc/rust/COPYRIGHT-library.html"

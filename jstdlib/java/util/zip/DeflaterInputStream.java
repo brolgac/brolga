@@ -11,6 +11,9 @@ import java.util.Objects;
  * compressor will never take ends in an IOException (fixture DeflaterStreamsEnded).
  */
 public class DeflaterInputStream extends FilterInputStream {
+    // No source or override runs while built-in compression holds this.
+    private final Object streamLock = new Object();
+
     private static final int DEFAULT_SIZE = 512;
     private static final int SKIP_SIZE = 512;
 
@@ -47,35 +50,58 @@ public class DeflaterInputStream extends FilterInputStream {
         return read(one, 0, 1) == -1 ? -1 : one[0] & 0xff;
     }
 
-    /** Fills the whole range, reading the other stream as often as it takes, unless it ends. */
     @Override
     public int read(byte[] b, int off, int len) throws IOException {
+        streamBarrier();
         ensureOpen();
+        // The message and the order of the checks: fixture DeflaterStreams.
         Objects.requireNonNull(b, "Null buffer for read");
         Objects.checkFromIndexSize(off, len, b.length);
         if (len == 0) {
             return 0;
         }
-        int count = 0;
-        while (count < len && !def.finished()) {
-            if (def.needsInput()) {
-                fill();
-            }
-            int made = def.deflate(b, off + count, len - count);
-            count += made;
-            // What is ready is handed over before the input that will never be taken is reported.
-            if (made == 0 && def.holdsDeadInput()) {
-                if (count == 0) {
-                    throw new IOException("read beyond end of stream");
-                }
+        int got = 0;
+        while (got < len) {
+            int count = compress(b, off + got, len - got);
+            if (count < 0) {
                 break;
             }
+            got += count;
         }
-        if (count == 0 && def.finished()) {
-            sawEnd = true;
+        if (got > 0) {
+            return got;
+        }
+        if (def.holdsDeadInput()) {
+            throw new IOException("read beyond end of stream");
+        }
+        sawEnd = true;
+        return -1;
+    }
+
+    /**
+     * Makes the next compressed bytes: input for the compressor if it wants some, then one step
+     * into the range. Gives their number, which may be 0, or -1 when no more can be made.
+     */
+    private int compress(byte[] b, int off, int len) throws IOException {
+        if (def.finished()) {
             return -1;
         }
-        return count;
+        if (def.needsInput()) {
+            fill();
+        }
+        int count;
+        boolean stuck;
+        Deflater compressor = def;
+        if (compressor.getClass() == Deflater.class) {
+            synchronized (streamLock) {
+                count = compressor.deflate(b, off, len);
+                stuck = count == 0 && compressor.holdsDeadInput();
+            }
+        } else {
+            count = compressor.deflate(b, off, len);
+            stuck = count == 0 && compressor.holdsDeadInput();
+        }
+        return stuck ? -1 : count;
     }
 
     /** One read of the other stream for the compressor. Its end asks the compressor to finish. */
@@ -90,6 +116,7 @@ public class DeflaterInputStream extends FilterInputStream {
 
     @Override
     public long skip(long n) throws IOException {
+        streamBarrier();
         if (n < 0) {
             throw new IllegalArgumentException("negative skip length");
         }
@@ -110,6 +137,7 @@ public class DeflaterInputStream extends FilterInputStream {
 
     @Override
     public int available() throws IOException {
+        streamBarrier();
         ensureOpen();
         return sawEnd ? 0 : 1;
     }
@@ -117,6 +145,7 @@ public class DeflaterInputStream extends FilterInputStream {
     /** The stream counts as closed from the start, also when closing the other stream fails. */
     @Override
     public void close() throws IOException {
+        streamBarrier();
         if (closed) {
             return;
         }
@@ -138,6 +167,10 @@ public class DeflaterInputStream extends FilterInputStream {
     @Override
     public void reset() throws IOException {
         throw new IOException("mark/reset not supported");
+    }
+
+    private void streamBarrier() {
+        synchronized (streamLock) { }
     }
 
     private void ensureOpen() throws IOException {

@@ -14,6 +14,9 @@ import java.util.Objects;
 public class DeflaterOutputStream extends FilterOutputStream {
     static final int DEFAULT_SIZE = 512;
 
+    // Only built-in compression holds this; callbacks and overrides run after it is released.
+    final Object streamLock = new Object();
+
     protected Deflater def;
     protected byte[] buf;           // compressed data on its way to the other stream
 
@@ -61,6 +64,7 @@ public class DeflaterOutputStream extends FilterOutputStream {
 
     @Override
     public void write(byte[] b, int off, int len) throws IOException {
+        streamBarrier();
         if (def.finished() || def.closedToStreams()) {
             throw writeBeyondEnd();
         }
@@ -83,13 +87,18 @@ public class DeflaterOutputStream extends FilterOutputStream {
 
     /** One call of the compressor, and what it made written to the other stream. */
     protected void deflate() throws IOException {
-        int count = def.deflate(buf, 0, buf.length);
+        int count;
+        Deflater compressor = def;
+        if (compressor.getClass() == Deflater.class) {
+            synchronized (streamLock) { count = compressor.deflate(buf, 0, buf.length); }
+        } else count = compressor.deflate(buf, 0, buf.length);
         if (count > 0) {
             out.write(buf, 0, count);
         }
     }
 
     public void finish() throws IOException {
+        streamBarrier();
         def.streamFinishes();
         if (def.finished()) {
             return;
@@ -108,13 +117,19 @@ public class DeflaterOutputStream extends FilterOutputStream {
 
     @Override
     public void flush() throws IOException {
+        streamBarrier();
         if (syncFlush && !def.finished()) {
             // Deflater.deflate asks for more than 6 bytes of room for a flush, or the flush
             // marker may be written over and over.
             byte[] room = buf.length > 6 ? buf : new byte[DEFAULT_SIZE];
             int count;
             do {
-                count = def.deflate(room, 0, room.length, Deflater.SYNC_FLUSH);
+                Deflater compressor = def;
+                if (compressor.getClass() == Deflater.class) {
+                    synchronized (streamLock) {
+                        count = compressor.deflate(room, 0, room.length, Deflater.SYNC_FLUSH);
+                    }
+                } else count = compressor.deflate(room, 0, room.length, Deflater.SYNC_FLUSH);
                 if (count > 0) {
                     out.write(room, 0, count);
                 }
@@ -129,6 +144,7 @@ public class DeflaterOutputStream extends FilterOutputStream {
      */
     @Override
     public void close() throws IOException {
+        streamBarrier();
         if (closed) {
             return;
         }
@@ -154,6 +170,10 @@ public class DeflaterOutputStream extends FilterOutputStream {
             throw failure;
         }
         out.close();
+    }
+
+    final void streamBarrier() {
+        synchronized (streamLock) { }
     }
 
     void endOwnDeflater() {
