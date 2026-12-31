@@ -13,7 +13,7 @@
 pub mod bounds_check;
 pub mod cha;
 pub mod check_exception;
-mod class_switch;
+pub(crate) mod class_switch;
 mod constant_fields;
 pub mod decisions;
 pub mod domtree;

@@ -65,7 +65,7 @@ fn cond_br(ctx: &Context, block: Ptr<BasicBlock>) -> Option<(JrtCondBrOp, Ptr<Op
 
 /// The `instanceof` a branch on `condition` asks, and whether the branch is taken when it fails,
 /// as in javac's `instanceof; ifeq`.
-fn asked(ctx: &Context, condition: Ptr<Operation>) -> Option<(Ptr<Operation>, bool)> {
+pub(crate) fn asked(ctx: &Context, condition: Ptr<Operation>) -> Option<(Ptr<Operation>, bool)> {
     if Operation::is_op::<JrtInstanceOfClassOp>(condition, ctx) {
         return Some((condition, false));
     }
