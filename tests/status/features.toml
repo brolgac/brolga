@@ -1631,7 +1631,7 @@ status = "partial"
 size = "M"
 decision = "0086"
 note = "Pattern letters `z` and `zzzz`, `appendZoneText`, `ZoneId.getDisplayName` and the `FULL` and `LONG` time styles print the names OpenJDK 25 prints for every region zone in the root locale, English, US English and British English: standard, daylight and generic. `scripts/tz_tables.py` writes them from CLDR and the tz database. A program that formats with patterns and can reach a region zone carries about 140 kB of names. Parsing zone names works in English and US English and picks the zone the JDK picks; in the root locale and British English it throws `UnsupportedOperationException`. Pattern letters `v` and `vvvv` and `appendGenericZoneText` print the generic names and parse like `z`."
-fixtures = ["TimeZoneText", "TimeParseMessages", "ScriptDateRound3"]
+fixtures = ["TimeZoneText", "TimeParseMessages", "ScriptDateRound3", "PatternLetters"]
 run_probes = ["TimeZoneNameParsing"]
 
 [[runtime]]
