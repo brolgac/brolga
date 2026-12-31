@@ -8,6 +8,7 @@ brolgac and with Native Image in three settings, and runs all of them:
   java-multicore  the same, run on every core instead of one: the JIT compiler and GC threads then
               do not share the program's core
   brolgac     brolgac at its defaults (it targets the host CPU's features)
+  brolgac-previous  the last release at its defaults, from the unpacked archive --previous names
   ni          native-image at its defaults
   ni-capped   the ni binary at the smallest positive -Xmx found: whole-MiB bisection, then the
               one-byte boundary; three consecutive runs must exit 0 and match the JVM's output
@@ -114,6 +115,7 @@ REQUIRED_OUTPUTS = {
 }
 # The one line of Kanzi's output that differs from run to run.
 KANZI_TIMING = re.compile(rb"^(Compressed /input/text\.txt: .*) in [0-9]+ ms$", re.M)
+PREVIOUS = "brolgac-previous"
 CONFIGS = ["java", "java-multicore", "brolgac", "ni", "ni-capped", "ni-native", "ni-quick"]
 # The initial upper bound comes from brolgac's peak; the search also tests below it.
 CAPPED_START_FACTOR = 2
@@ -161,6 +163,7 @@ class Comparison(Context):
     brolgac: pathlib.Path
     runtime: pathlib.Path
     stdlib: pathlib.Path
+    previous: pathlib.Path | None    # the last release's unpacked archive
 
 
 def context(cache, out, programs, warmup, runs, site_programs=False):
@@ -454,6 +457,15 @@ def build_brolgac(ctx, built, work, builds=None):
     return binary, summarize_builds(samples)
 
 
+def build_previous(ctx, built, work):
+    """The program built by the last release, which brings its own runtime and library."""
+    binary = work / f"{PREVIOUS}.bin"
+    samples = measure_host(ctx.helper, [str(ctx.previous / "bin" / "brolgac"), "--no-strip", "--no-project", "--main", built.main,
+                                        "-cp", os.pathsep.join(map(str, [built.classes, *built.jars])), "-o", str(binary)],
+                           work, f"{PREVIOUS}-build", runs=ctx.builds)
+    return binary, summarize_builds(samples)
+
+
 def writable_folder(path):
     """A folder the container's user 65534 can write to."""
     path.mkdir(parents=True)
@@ -681,6 +693,8 @@ def compare_program(ctx, program):
         load = load_average()
         if config == "brolgac":
             binary, build = build_brolgac(ctx, built, work)
+        elif config == PREVIOUS:
+            binary, build = build_previous(ctx, built, work)
         else:
             binary, build = build_native_image(ctx, built, work, config)
         build["load_average"] = [load, load_average()]
@@ -1097,6 +1111,7 @@ def write_markdown(results, path):
         "| Item | Value |",
         "| --- | --- |",
         f"| brolgac commit | `{results['brolgac_commit']}` |",
+        *([f"| `{PREVIOUS}` | `{results['previous']}`, the release's own archive |"] if "previous" in results else []),
         f"| OpenJDK | `{results['jdk']}` |",
         f"| GraalVM image | `{results['graalvm']['image']}` |",
         f"| `native-image --version` | {'<br>'.join(f'`{v}`' for v in results['graalvm']['version'])} |",
@@ -1351,7 +1366,9 @@ def main():
     parser.add_argument("--part", nargs="+", default=PARTS, choices=PARTS)
     parser.add_argument("--only", nargs="*", help="names of programs and growth programs")
     parser.add_argument("--site-programs", action="store_true", help="measure the homepage program selection")
-    parser.add_argument("--configs", nargs="*", default=CONFIGS, choices=CONFIGS)
+    parser.add_argument("--configs", nargs="*", default=CONFIGS, choices=[*CONFIGS, PREVIOUS])
+    parser.add_argument("--previous", type=pathlib.Path, metavar="FOLDER",
+                        help="the last release's unpacked archive, measured beside this brolgac")
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--runs", type=int, default=30)
     parser.add_argument("--builds", type=int, default=5)
@@ -1388,6 +1405,11 @@ def main():
     if "ni-capped" in args.configs and not {"ni", "brolgac"} <= set(args.configs):
         raise SystemExit("ni-capped runs the ni binary at a heap sized from brolgac's peak, so it needs both")
 
+    if PREVIOUS in args.configs and not args.previous:
+        raise SystemExit(f"{PREVIOUS} needs --previous, the folder of the last release")
+    if args.previous and PREVIOUS not in args.configs:
+        args.configs = [*args.configs, PREVIOUS]
+
     commit = brolgac_commit(args.commit)
     wanted = set(args.only or [])
     if args.site_programs:
@@ -1418,7 +1440,8 @@ def main():
     brolgac = release / "brolgac"
     stdlib = measure_host(shared.helper, [str(brolgac), "--build-stdlib", str(out / "stdlib")], out, "stdlib-build")
     ctx = Comparison(**vars(shared), out=out, configs=args.configs, builds=args.builds, brolgac=brolgac,
-                     runtime=release / "libbrolga_rt.a", stdlib=out / "stdlib")
+                     runtime=release / "libbrolga_rt.a", stdlib=out / "stdlib",
+                     previous=args.previous.resolve() if args.previous else None)
 
     # One build on each side before any is measured, so that the first one does not pay for reading the
     # compilers from disk.
@@ -1436,6 +1459,8 @@ def main():
         "schema_version": SCHEMA_VERSION,
         "generated": datetime.date.today().isoformat(),
         "brolgac_commit": commit,
+        **({"previous": subprocess.run([str(ctx.previous / "bin" / "brolgac"), "--version"], capture_output=True, text=True,
+                                       check=True).stdout.splitlines()[0]} if ctx.previous else {}),
         "jdk": jdk_version,
         "graalvm": {"image": GRAAL_IMAGE, "version": ni_version},
         "machine": machine(),

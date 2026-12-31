@@ -1,152 +1,166 @@
 # Performance
 
-How brolga compares with OpenJDK 25 and GraalVM Native Image on ten programs, measured on 2026-12-20.
+This page compares brolga with OpenJDK 25 and GraalVM Native Image, which also compiles Java ahead of time into native executables. Everything here was measured on 2026-12-30, except for the build times of 173 programs, which are from 2026-12-19. brolga 0.2.0 is shown alongside this version.
 
-- **Run time:** faster than OpenJDK on one core for nine of the ten programs. Against Native Image, brolga is faster on five, slower on four, and level on one.
-- **Peak memory:** less than a quarter of OpenJDK's on all ten.
-- **Build time:** 6 to 43 times faster than Native Image. The lead shrinks as programs grow.
+On one core, brolga runs nine of ten small programs faster than OpenJDK and is level on the tenth. Compared with Native Image, brolga is faster on six, slower on three, and level on one. It uses less than a quarter of OpenJDK's peak memory on all ten, and brolgac builds them 8 to 59 times faster than Native Image, though that lead shrinks as programs grow.
 
-These are small programs that run for less than two seconds. A [small HTTP server](#an-http-server) runs for five minutes under rising load. [What these numbers leave out](#what-these-numbers-leave-out) says what that means, and [Methodology](#methodology) describes the programs and how we measured.
+Those ten programs all finish in under two seconds. A [small HTTP server](#an-http-server) below tests a five-minute run under rising load. [What these numbers leave out](#what-these-numbers-leave-out) covers the gaps in these tests, and [Methodology](#methodology) describes the programs and how we measured.
 
 ## Run time
 
+This chart shows each program's run time as a share of OpenJDK's time on one core, comparing brolga, brolga 0.2.0, and Native Image. Shorter bars are better.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/run-time-dark.svg">
-  <img alt="Run time of each program as a share of OpenJDK's on one core, for brolga and Native Image. The table below has the numbers." src="docs/performance/run-time-light.svg">
+  <img alt="Run time of each program as a share of OpenJDK's on one core, for brolga, brolga 0.2.0 and Native Image. The table below has the numbers." src="docs/performance/run-time-light.svg">
 </picture>
 
-Milliseconds for the whole process, start included. Lower is better.
+The table gives total run time in milliseconds from process start to exit, so lower numbers are better.
 
-| Program | OpenJDK | OpenJDK, all cores | Native Image | brolga |
-| --- | ---: | ---: | ---: | ---: |
-| Hello world | 17.1 | 30.8 | 1.1 | 0.7 |
-| YAML | 1,428.0 | 445.7 | 325.3 | 526.5 |
-| JSON | 276.1 | 137.2 | 77.9 | 75.6 |
-| Expressions | 185.0 | 86.8 | 52.6 | 43.5 |
-| Havlak | 353.3 | 168.5 | 60.2 | 73.7 |
-| Storage | 65.5 | 69.7 | 35.8 | 39.0 |
-| Small objects | 47.2 | 53.3 | 45.0 | 38.0 |
-| n-body | 142.0 | 142.0 | 102.0 | 97.8 |
-| fannkuch-redux | 222.6 | 240.0 | 223.2 | 236.5 |
-| Orbit | 1,467.4 | 1,481.3 | 1,428.2 | 1,427.4 |
+| Program | OpenJDK | OpenJDK, all cores | Native Image | brolga 0.2.0 | brolga |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hello world | 16.8 | 30.0 | 1.2 | 0.7 | 0.6 |
+| YAML | 1,439.7 | 440.1 | 328.2 | 477.1 | 437.5 |
+| JSON | 278.5 | 130.2 | 79.2 | 71.2 | 62.1 |
+| Expressions | 185.9 | 89.2 | 52.6 | 38.0 | 36.2 |
+| Havlak | 350.4 | 168.9 | 64.8 | 80.0 | 80.0 |
+| Storage | 66.8 | 69.5 | 36.0 | 39.9 | 39.9 |
+| Small objects | 47.0 | 54.0 | 45.1 | 38.0 | 38.0 |
+| n-body | 142.8 | 143.8 | 102.7 | 99.4 | 99.6 |
+| fannkuch-redux | 223.1 | 238.2 | 224.4 | 224.2 | 221.7 |
+| Orbit | 1,470.7 | 1,483.7 | 1,430.8 | 1,429.9 | 1,429.9 |
 
-- With every core available, OpenJDK can compile while the program runs. It then beats brolga on YAML.
-- Limiting Native Image's heap changes speed as well as memory. At the smallest positive `-Xmx` value tested, JSON takes 66.8 ms, Expressions 41.3 ms and Storage 27.2 ms; Havlak slows to 96.0 ms.
+brolga beats Native Image on six programs, including JSON and Expressions, and loses on YAML, Havlak, and Storage. When OpenJDK can use every core, it can compile while the program runs, which makes it about as fast as brolga on YAML.
+
+Limiting Native Image's heap changes speed as well as memory. At the smallest positive `-Xmx` value tested, JSON drops to 69.2 ms, Expressions to 41.3 ms, and Storage to 27.1 ms, while Havlak slows to 102.1 ms.
 
 ## Peak memory
 
+This chart compares peak physical memory in MiB for brolga, brolga 0.2.0, Native Image with its default heap, and OpenJDK on one core. Shorter bars are better.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/memory-dark.svg">
-  <img alt="Peak memory of each program in MiB, for brolga, Native Image and OpenJDK. The table below has the numbers." src="docs/performance/memory-light.svg">
+  <img alt="Peak memory of each program in MiB, for brolga, brolga 0.2.0, Native Image and OpenJDK. The table below has the numbers." src="docs/performance/memory-light.svg">
 </picture>
 
-MiB for the whole process. Lower is better. The chart shows OpenJDK on one core and Native Image with its default heap.
+The table reports peak memory in MiB for the whole process, where lower is better.
 
-| Program | OpenJDK | OpenJDK, all cores | Native Image | Native Image, lowest heap setting | brolga |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Hello world | 39 | 40 | 6 | 6 | 4 |
-| YAML | 83 | 204 | 59 | 16 | 20 |
-| JSON | 62 | 138 | 54 | 10 | 5 |
-| Expressions | 57 | 80 | 55 | 10 | 6 |
-| Havlak | 79 | 132 | 64 | 16 | 13 |
-| Storage | 51 | 62 | 54 | 11 | 5 |
-| Small objects | 44 | 55 | 7 | 7 | 4 |
-| n-body | 44 | 45 | 10 | 10 | 5 |
-| fannkuch-redux | 43 | 44 | 7 | 7 | 4 |
-| Orbit | 50 | 61 | 7 | 7 | 4 |
+| Program | OpenJDK | OpenJDK, all cores | Native Image | Native Image, lowest heap setting | brolga 0.2.0 | brolga |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hello world | 39 | 40 | 6 | 6 | 3 | 3 |
+| YAML | 83 | 209 | 59 | 16 | 19 | 16 |
+| JSON | 61 | 127 | 54 | 11 | 5 | 5 |
+| Expressions | 57 | 81 | 55 | 11 | 5 | 5 |
+| Havlak | 75 | 129 | 64 | 16 | 12 | 12 |
+| Storage | 51 | 62 | 54 | 11 | 4 | 4 |
+| Small objects | 44 | 54 | 7 | 7 | 3 | 3 |
+| n-body | 44 | 44 | 10 | 10 | 4 | 4 |
+| fannkuch-redux | 43 | 44 | 7 | 7 | 3 | 3 |
+| Orbit | 50 | 61 | 7 | 7 | 3 | 3 |
 
-- A Native Image binary needs about 6 MiB to run. Most of the 54 to 64 MiB in five of the programs is garbage it hasn't collected yet, because its default heap limit is [80% of the machine's memory](https://www.graalvm.org/jdk25/reference-manual/native-image/optimizations-and-performance/MemoryManagement/).
-- Native Image usually uses less memory when `-Xmx` limits its heap. At the smallest positive limit tested, every program here uses 6 to 16 MiB, and YAML uses less than it does with brolga.
+brolga uses 3 to 16 MiB across the ten programs. A Native Image binary only needs about 6 MiB to run, so most of the 54 to 64 MiB it uses on five programs is garbage it hasn't collected yet because its default heap limit is [80% of the machine's memory](https://www.graalvm.org/jdk25/reference-manual/native-image/optimizations-and-performance/MemoryManagement/). When `-Xmx` caps its heap at the smallest positive limit tested, Native Image drops to 6 to 16 MiB on every program here and uses as much memory as brolga on YAML.
 
 ## Build time
 
+This chart plots build time against Java source lines for 173 programs that both compilers can build. Each program appears as a pair of dots, and lower dots mean faster builds.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/build-time-dark.svg">
-  <img alt="Build time against Java source lines for 173 programs. brolga takes 0.3 to 4.2 seconds and Native Image 12.4 to 18.3." src="docs/performance/build-time-light.svg">
+  <img alt="Build time against Java source lines for 173 programs. brolga takes 0.3 to 4.2 seconds and Native Image takes 12.4 to 18.3 seconds." src="docs/performance/build-time-light.svg">
 </picture>
 
-Each pair of dots is one of 173 programs that both compilers can build. brolgac starts at about 0.3 seconds and Native Image at about 13, and each adds about 3 seconds for every 1,000 methods. The per-method figures come from the results table below; the chart counts source lines. Only four of these programs have more than 200 methods, so the figure per method is a rough one.
+brolgac takes 0.3 to 4.2 seconds across these programs, and Native Image takes 12.4 to 18.3 seconds. Starting from about 0.3 seconds for brolgac and 13 seconds for Native Image, each compiler adds about 3 seconds per 1,000 methods. Those per-method figures come from the [results table](tests/benchmarks/native-image/results.md), which also holds the method counts from `brolgac --check`. Only four of the 173 programs have more than 200 methods, so the per-method rate is a rough one. The horizontal axis counts nonblank, noncomment Java source lines for classes `javac` emitted, including libraries compiled from source with the program and excluding the JDK and prebuilt jars.
 
-The horizontal axis counts nonblank, noncomment Java source lines for classes `javac` emitted. It includes libraries compiled from source with the program, and excludes the JDK and prebuilt jars. The methods measured by `brolgac --check` remain in the [results table](tests/benchmarks/native-image/results.md).
+The table gives build times in seconds for the ten programs on this page. Both compilers start from class files, so `javac` runs first either way.
 
-Seconds for the ten programs on this page. Both compilers start from class files, so `javac` runs first either way.
+| Program | `javac` | Native Image adds | brolgac 0.2.0 adds | brolgac adds |
+| --- | ---: | ---: | ---: | ---: |
+| Hello world | 0.3 | 12.6 | 0.2 | 0.2 |
+| YAML | 0.8 | 17.8 | 2.3 | 2.3 |
+| JSON | 0.4 | 12.6 | 0.3 | 0.3 |
+| Expressions | 0.4 | 13.1 | 0.4 | 0.4 |
+| Havlak | 0.4 | 12.7 | 0.3 | 0.3 |
+| Storage | 0.3 | 12.6 | 0.2 | 0.2 |
+| Small objects | 0.3 | 12.4 | 0.2 | 0.2 |
+| n-body | 0.3 | 16.9 | 0.5 | 0.6 |
+| fannkuch-redux | 0.3 | 12.6 | 0.2 | 0.2 |
+| Orbit | 0.3 | 12.4 | 0.2 | 0.2 |
 
-| Program | `javac` | Native Image adds | brolgac adds |
-| --- | ---: | ---: | ---: |
-| Hello world | 0.3 | 12.6 | 0.3 |
-| YAML | 0.8 | 18.0 | 2.9 |
-| JSON | 0.4 | 12.9 | 0.4 |
-| Expressions | 0.4 | 13.3 | 0.5 |
-| Havlak | 0.4 | 12.9 | 0.4 |
-| Storage | 0.3 | 12.7 | 0.3 |
-| Small objects | 0.3 | 13.1 | 0.3 |
-| n-body | 0.3 | 17.5 | 0.7 |
-| fannkuch-redux | 0.3 | 12.6 | 0.3 |
-| Orbit | 0.3 | 12.9 | 0.3 |
-
-brolgac also builds its class library once after it is installed, which took 3.9 seconds.
+brolgac also builds its class library once after it is installed, which took 6.0 seconds.
 
 ## An HTTP server
 
-A small shop on the JDK's own HTTP server, measured on 2026-12-26. Every request looks up 60 products, sorts them and answers with JSON. Native Image runs three times here: built by the Community Edition, by Oracle GraalVM, and by Oracle GraalVM with profile-guided optimization (PGO), which the Community Edition doesn't have. OpenJDK runs twice, with its default heap and with at most 100 MB (`-Xmx100m`).
+We also measured a small shop running on the JDK's own HTTP server on 2026-12-30. Every request looks up 60 products, sorts them, and answers with JSON. Native Image runs twice here, once built by GraalVM Community Edition and once by Oracle GraalVM. The [results](tests/benchmarks/http-server/results.md) also include Oracle's profile-guided optimization (PGO) and OpenJDK with smaller heaps. brolga 0.2.0 isn't in these charts because it had no HTTP server.
 
-### Maximum throughput
+### Requests a second
 
-The bars show how many requests a second each server answers at full load. All of its 128 connections send the next request as soon as they have an answer. Answers take longer there than under a normal load, which the next section shows. The number is the median of three rounds.
+When requests come in faster than a server can answer them, they pile up and every client waits longer and longer. This chart shows the highest load each server sustains before that happens, measured as the most requests a second where 99% of answers still arrive within 10 ms (a `p99` latency under 10 ms). Longer bars are better.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-limit-dark.svg">
-  <img alt="Most requests a second: on one core brolga 35,256, Native Image 27,482, Native Image from Oracle 34,121, with PGO 37,392, OpenJDK 38,047, and with a 100 MB heap 38,512; on four cores 35,525, 120,294, 142,981, 159,502, 165,413 and 155,559." src="docs/performance/http-limit-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-within-dark.svg">
+  <img alt="The most requests a second each server keeps up with. On one core, brolga reaches 36,212, Native Image 26,229, Native Image from Oracle 31,598, and OpenJDK 36,541. On four cores, brolga reaches 37,493, Native Image 103,035, Native Image from Oracle 124,837, and OpenJDK 140,035." src="docs/performance/http-within-light.svg">
 </picture>
 
-On one core, brolga answers 28% more than the Community Edition's Native Image, about as many as Oracle's, and 6 to 7% fewer than Native Image with PGO and OpenJDK. With four cores it falls far behind, because threads in a brolga program take turns on one core. A 100 MB heap costs OpenJDK nothing on one core and about 6% on four.
+On one core, brolga and OpenJDK keep up with about the same number of requests. On four cores, brolga handles hardly more than on one, because the threads of a brolga program take turns on one core. There, OpenJDK keeps up with 3.7 times as many as brolga.
 
-### Latency as the load rises
+### Latency under load
 
-The next chart shows end-to-end latency over five minutes on one core: the time from the moment a request is due until the client has the whole response. The load starts at 5,000 requests a second and rises every minute.
+This chart shows end-to-end latency over five minutes on one core, measured from the moment a request is due until the client has the whole response. The load starts at 5,000 requests a second and rises every minute, tracking `p50` (the median request) through the slower tail (`p90`, `p99`, and `p99.9`). Lower lines are better.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-response-one-dark.svg">
-  <img alt="End-to-end latency of the five servers on one core at p50, p90, p99 and p99.9. Up to 20,000 requests a second the p50 of all five is 0.1 ms or lower." src="docs/performance/http-response-one-light.svg">
+  <img alt="End-to-end latency of four servers on one core at p50, p90, p99 and p99.9. Up to 20,000 requests a second the p50 of all four is 0.1 ms or lower." src="docs/performance/http-response-one-light.svg">
 </picture>
 
-- Up to 20,000 requests a second, p50 is 0.1 ms or lower for all five.
-- At 35,000 requests a second OpenJDK and Native Image with PGO keep up. brolga is at its limit, with a p50 of 25 ms. For the other two, requests arrive faster than they can be answered, so the wait grows by the second.
-- Up to 20,000 a second, brolga's p99 is 0.6 to 0.8 ms. The others are at 0.1 to 0.6 ms once they are warm.
-- In its first minute, OpenJDK's p99 is 0.17 seconds, while it warms up.
+Up to 20,000 requests a second, `p50` is 0.1 ms or lower for all four servers. At those loads, brolga's `p99` is 0.6 to 0.7 ms, while the others sit at 0.1 to 0.6 ms once they are warm. OpenJDK's `p99` hits 0.14 seconds during its first minute while it warms up.
+
+At 35,000 requests a second, brolga and OpenJDK keep up, with `p99` latencies of 1.5 ms and 3.5 ms. Both Native Image builds fall behind at that rate, so waits grow by the second. With PGO, Native Image keeps up too, with a `p99` of 6.2 ms.
 
 ### Memory
 
-Memory during the same five minutes:
+This chart tracks memory use for the same four servers on one core during those five minutes. Lower is better.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-memory-one-dark.svg">
-  <img alt="Memory of the five servers on one core during the same five minutes." src="docs/performance/http-memory-one-light.svg">
+  <img alt="Memory of the four servers on one core during the same five minutes." src="docs/performance/http-memory-one-light.svg">
 </picture>
 
-brolga needs 20 to 22 MiB throughout. The Native Image servers peak at 69 to 76 MiB in the first minute and settle at 35 to 43, and OpenJDK takes 89 to 97. With a 100 MB heap OpenJDK's lines are nearly the same on one core, so the two charts leave them out.
+brolga uses 21 MiB throughout. The Native Image servers peak at 72 and 76 MiB in the first minute and settle at 38 to 43 MiB, and OpenJDK takes 86 to 94 MiB.
 
-How much memory OpenJDK needs depends on how much it is given. The last chart shows full load on four cores, with OpenJDK's heap limited to 100 MB and less.
+How much memory OpenJDK needs depends on how much heap it is given. On four cores it peaks at 208 MiB with its default heap. Limited to a 32 MB heap, it peaks at 126 MiB and can still handle 97% of the peak load it handles with the default.
+
+### Compared with Go and Rust
+
+We also wrote the same shop in Go on `net/http` and in Rust on axum, each in the usual style for its language. All three servers send the same bytes.
+
+The first chart shows the most requests a second each server keeps up with on one core. Longer bars are better.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-full-load-four-dark.svg">
-  <img alt="Requests a second over peak memory on four cores: brolga 35,525 at 23 MiB, Native Image 116,852 at 71, with Oracle's PGO 159,778 at 84, OpenJDK 159,879 at 215 with its default heap, 152,748 at 123 with 32 MB, 104,129 at 121 with 24 MB, and 142,695 at 104 with 24 MB and the serial collector." src="docs/performance/http-full-load-four-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-within-languages-dark.svg">
+  <img alt="The most requests a second each server keeps up with on one core. brolga reaches 36,212, Go 40,441, and Rust 88,845." src="docs/performance/http-within-languages-light.svg">
 </picture>
 
-- Down to a 32 MB heap, OpenJDK keeps 96% of its requests a second and uses 43% less memory. At 24 MB its default collector falls behind, and the serial collector does better.
-- Its heap is the smaller part of its memory. With 16 MB of heap the process still peaks at 110 MiB.
-- To get down to Native Image's memory, it has to give up its optimizing compiler too (`C1 only`), and then answers 28% fewer requests than Native Image.
+Go keeps up with 12% more requests than brolga, and Rust keeps up with 2.5 times as many.
 
-[results.md](tests/benchmarks/http-server/results.md) has every number, the same ramp on four cores, the build options and how to run it.
+The next chart shows end-to-end latency on one core as the load climbs from 5,000 to 35,000 requests a second. Lower lines are better.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-response-languages-dark.svg">
+  <img alt="End-to-end latency of the shop in brolga, Go and Rust on one core as requests rise from 5,000 to 35,000 a second." src="docs/performance/http-response-languages-light.svg">
+</picture>
+
+At 35,000 requests a second, `p99` is 0.05 ms for Rust, 1.5 ms for brolga, and 2.3 ms for Go. Across the run, Rust needs 9 MiB of memory, Go needs 19 MiB, and brolga needs 21 MiB.
+
+[results.md](tests/benchmarks/http-server/results.md) has every number, the same ramp on four cores, the build options, and how to run it.
 
 ## What these numbers leave out
 
-- **Long runs.** OpenJDK keeps optimizing while a program runs, so we expect it to win over minutes and hours.
-- **Parallel work.** Only the HTTP server uses more than one Java thread. Threads in a brolga program take turns on one core.
-- **Large programs.** The largest program we ran has 892 methods of its own, and the largest we built has 998.
-- **Files and networks.** The ten programs make their own input and print a short result. The HTTP server is only reached from the same machine.
-- **Oracle GraalVM.** It has a stronger optimizer than the Community Edition, and can optimize from a recorded profile. Only the HTTP server was measured with it.
-- **What each one supports.** Native Image runs far more of Java, and part of brolgac's faster build comes from doing less.
+- OpenJDK keeps optimizing while a program runs, so we expect it to win in programs that run for minutes or hours.
+- Only the HTTP server uses more than one Java thread, and threads in a brolga program take turns on one core.
+- The largest program we ran has 892 methods of its own, and the largest we built has 998.
+- The ten programs make their own input and print a short result, and the HTTP server is only reached from the same machine.
+- Only the HTTP server was measured with Oracle GraalVM, which has a stronger optimizer than the Community Edition and can optimize from a recorded profile.
+- Native Image runs far more of Java than brolgac does, and part of brolgac's faster build comes from doing less.
 
 ## Methodology
 
@@ -167,44 +181,43 @@ Three are real open-source libraries with a small driver, four come from public 
 | fannkuch-redux | Flips permutations of 10 numbers | [Benchmarks Game](https://salsa.debian.org/benchmarksgame-team/archive-alioth-benchmarksgame) |
 | Orbit | Moves a point 300 million steps with short-lived records | [Ours](tests/benchmarks/BenchOrbit.java) |
 
-What each one puts under load:
+The next table shows what each program puts under load, how many methods it reaches, and how much memory it asks to allocate.
 
 | Program | Mostly exercises | Own methods | Library methods | Allocates |
 | --- | --- | ---: | ---: | ---: |
-| Hello world | Startup | 1 | 298 | 0.2 MB |
-| YAML | Strings, collections, interface calls | 892 | 1,993 | 438 MB |
-| JSON | Strings, collections | 162 | 383 | 78 MB |
-| Expressions | Parsing, many small objects | 150 | 470 | 83 MB |
-| Havlak | Collections, object graphs | 115 | 324 | 187 MB |
-| Storage | Allocation, garbage collection | 10 | 324 | 96 MB |
-| Small objects | Removing allocations and bounds checks | 5 | 299 | 120 MB |
-| n-body | Floating-point arithmetic | 11 | 719 | 0.6 MB |
-| fannkuch-redux | Integer arithmetic, array access | 2 | 325 | 0.3 MB |
-| Orbit | Removing allocations, floating-point arithmetic | 10 | 298 | 76,800 MB |
+| Hello world | Startup | 1 | 200 | 0.2 MB |
+| YAML | Strings, collections, interface calls | 892 | 2,192 | 438 MB |
+| JSON | Strings, collections | 162 | 329 | 78 MB |
+| Expressions | Parsing, many small objects | 150 | 501 | 83 MB |
+| Havlak | Collections, object graphs | 115 | 239 | 187 MB |
+| Storage | Allocation, garbage collection | 10 | 233 | 96 MB |
+| Small objects | Removing allocations and bounds checks | 5 | 201 | 120 MB |
+| n-body | Floating-point arithmetic | 11 | 694 | 0.6 MB |
+| fannkuch-redux | Integer arithmetic, array access | 2 | 226 | 0.3 MB |
+| Orbit | Removing allocations, floating-point arithmetic | 10 | 200 | 76,800 MB |
 
-- **Own methods** are the methods of the program and its library that can be reached from `main`. **Library methods** are the same for brolga's Java class library. `brolgac --check` counts both.
-- **Allocates** is what the source code asks for in total, not what is in use at once. We counted it on OpenJDK with the optimizing compiler off, because that compiler removes some allocations. Nearly all of Orbit's can be removed.
+**Own methods** are the methods of the program and its libraries that can be reached from `main`, and **Library methods** are the reachable methods in brolga's Java class library. `brolgac --check` counts both. **Allocates** is the total memory the source code asks for over the run rather than what is in use at once. We measured it on OpenJDK with the optimizing compiler off because that compiler removes some allocations, including nearly all of Orbit's.
 
-### The machine and the versions
+### Machine and versions
 
 | Item | Value |
 | --- | --- |
 | Processor | Intel Core i9-13900HX, 32 logical CPUs |
 | Memory | 31 GiB |
-| brolgac | commit `6c1e469c` |
+| brolgac | commit `de143f4b`, and the 0.2.0 release |
 | OpenJDK | 25.0.5.1 |
 | Native Image | GraalVM Community Edition 25.0.5.1 |
 
 ### How we measured
 
-- **Run time** is the median of 30 runs, after 3 runs that don't count. It covers the whole process from start to exit.
+- **Run time** is the median of 30 runs after 3 warmup runs that don't count, covering the whole process from start to exit.
 - **Peak memory** is the most physical memory the process used at any point.
 - **Build time** is the median of 5 builds.
-- **Cores.** Programs run on one core, except in the "all cores" columns. Builds can use every core, and Native Image does.
-- **Settings.** OpenJDK uses `-XX:-UsePerfData` to disable a monitoring file; the other runs use their defaults, except the lowest-heap column. That column runs the same Native Image binary with `-Xmx1`, the smallest positive value Native Image accepts; the process uses more memory than this one-byte limit.
-- **Isolation.** Programs run in a container with 2 GB of memory and no network. Starting the container isn't counted.
-- **Same result.** Every program printed the same output in every column. The script fails if one doesn't.
+- Programs run on one core except in the "all cores" columns, while builds can use every core and Native Image does.
+- OpenJDK runs with `-XX:-UsePerfData` to disable a monitoring file, and every other run uses its defaults except the lowest-heap column. That column runs the same Native Image binary with `-Xmx1`, the smallest positive value Native Image accepts, though the process uses more memory than that one-byte limit.
+- Each program runs in a container with 2 GB of memory and no network, and starting the container isn't counted.
+- Every program printed the same output in every column, and the script fails if one doesn't.
 
 ### Run it yourself
 
-`scripts/native_image_compare.py` builds and measures everything here. It needs Docker and the GraalVM image. [results.md](tests/benchmarks/native-image/results.md) has every number, with the spread of the runs and two more Native Image settings. The build-time chart uses a separate 173-program run from 2026-12-19; the results table labels its provenance.
+`scripts/native_image_compare.py` builds and measures these benchmarks, and it needs Docker and the GraalVM image. Every number is in [results.md](tests/benchmarks/native-image/results.md), including the spread across runs and two more Native Image settings. The build-time chart uses a separate 173-program run from 2026-12-19, which the results table labels.
