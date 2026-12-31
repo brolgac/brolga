@@ -227,6 +227,14 @@ pub(crate) fn run_on_helper(job: Job<OwnedFd>) -> Result<(), Job<OwnedFd>> {
     helper(job)
 }
 
+pub(crate) fn wake_direction(on: Source, direction: Direction) {
+    CALLS.with_borrow(|calls| {
+        if let Some(calls) = calls {
+            calls.wake_direction(on.handle, direction, &mut tasks::io_ready);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

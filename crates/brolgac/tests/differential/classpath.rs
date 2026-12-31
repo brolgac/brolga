@@ -6267,3 +6267,29 @@ fn a_versioned_entry_has_two_names_and_one_copy() {
         assert_eq!(String::from_utf8_lossy(&run.stdout), jvm, "{selection}");
     }
 }
+
+#[test]
+fn tcp_channel_provider_service_cannot_be_ignored() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let source = fixtures_dir().join("ChannelProvider.java");
+    run_tool(
+        work,
+        "javac",
+        &["-d", "classes", source.to_str().expect("UTF-8 path")],
+    );
+    let services = work.join("classes/META-INF/services");
+    fs::create_dir_all(&services).expect("services dir");
+    for listing in ["# no provider\n", "missing.Provider\n", "bad name\n"] {
+        fs::write(
+            services.join("java.nio.channels.spi.SelectorProvider"),
+            listing,
+        )
+        .expect("service file");
+        let expected = java_classpath(work, "classes", "ChannelProvider");
+        assert_eq!(
+            compile_and_run_classpath(work, "classes", Some("ChannelProvider")),
+            expected
+        );
+    }
+}

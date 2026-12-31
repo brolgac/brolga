@@ -5,8 +5,9 @@
 //! exactly the class that declares the method takes a direct call, which the inliner then
 //! copies, and any other takes the call as it was, null included.
 //!
-//! The guess is the one class that declares such a method and has objects. It needs no fact about
-//! the program. A wrong one costs the test.
+//! The guesses are the classes that declare such a method and have objects, at most
+//! [`MAX_CLASSES`] for a call. A superclass comes before its subclasses, which are the more special
+//! ones. That needs no fact about the program. A wrong guess costs the test.
 //!
 //! Bounds: each block is read once. A caller gets at most [`MAX_TESTS`] tests, for its deepest
 //! calls, so what splitting its blocks moves is linear in its size.
@@ -48,6 +49,10 @@ use crate::opt::{
 /// [`inline::MAX_REQUESTED_INLINES_PER_CALLER`] copies a caller may get, and a test without a copy
 /// behind it gains nothing.
 const MAX_TESTS: usize = 16;
+
+/// The most classes to test for in front of one call. `opt::class_switch` makes the tests load the
+/// object's class once, so the second is one comparison.
+const MAX_CLASSES: usize = 2;
 
 /// The classes whose methods ask to be copied, by the method's name and descriptor.
 type Asking = BTreeMap<(String, String), Vec<String>>;
@@ -116,15 +121,27 @@ fn guesses(
                 continue;
             };
             // Only where the call runs the method that asks.
-            let mut fitting = classes.iter().filter(|class| {
-                cha::declarer_for_class(ctx, op, class, metadata, defined).as_ref() == Some(class)
-            });
-            if let (Some(class), None) = (fitting.next(), fitting.next())
-                // The inliner copies nothing into a `try`.
-                && !inline::is_in_try(ctx, op)
-            {
-                found.push((bb, op, class.clone()));
+            let mut fitting: Vec<&String> = classes
+                .iter()
+                .filter(|class| {
+                    cha::declarer_for_class(ctx, op, class, metadata, defined).as_ref()
+                        == Some(class)
+                })
+                .collect();
+            // The inliner copies nothing into a `try`.
+            if fitting.is_empty() || inline::is_in_try(ctx, op) {
+                continue;
             }
+            // The number of other candidates that a class extends puts superclasses first.
+            let supers = |class: &str| {
+                classes
+                    .iter()
+                    .filter(|c| metadata.is_subtype(class, c))
+                    .count()
+            };
+            fitting.sort_by_key(|class| (supers(class), *class));
+            fitting.truncate(MAX_CLASSES);
+            found.extend(fitting.into_iter().map(|class| (bb, op, class.clone())));
         }
     }
     // The inliner copies nothing into a caller this large.

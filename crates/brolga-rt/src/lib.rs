@@ -5370,6 +5370,11 @@ impl RuntimeFnSpec {
         self
     }
 
+    /// Socket waits may switch tasks but allocate no objects on the Java heap.
+    const fn io_wait(self) -> Self {
+        self.switching().never_allocates()
+    }
+
     const fn switching(mut self) -> Self {
         self.may_switch = MaySwitch::Yes;
         self
@@ -5857,31 +5862,29 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         .never_allocates(),
         rt1("jrt_set_io_paths", net::jrt_set_io_paths, MayThrow::No).never_allocates(),
         // Socket calls report failure as a code, which Java turns into the exception.
+        rt0("jrt_net_iov_max", net::jrt_net_iov_max, MayThrow::No).never_allocates(),
+        rt5(
+            "jrt_net_channel_send",
+            net::jrt_net_channel_send,
+            MayThrow::No,
+        )
+        .io_wait(),
         rt1("jrt_net_open", net::jrt_net_open, MayThrow::No).never_allocates(),
         rt4("jrt_net_bind", net::jrt_net_bind, MayThrow::No).never_allocates(),
         rt2("jrt_net_listen", net::jrt_net_listen, MayThrow::No).never_allocates(),
-        rt5("jrt_net_accept", net::jrt_net_accept, MayThrow::No)
-            .switching()
-            .never_allocates(),
-        rt6("jrt_net_connect", net::jrt_net_connect, MayThrow::No)
-            .switching()
-            .never_allocates(),
-        rt6("jrt_net_read", net::jrt_net_read, MayThrow::No)
-            .switching()
-            .never_allocates(),
-        rt5("jrt_net_write", net::jrt_net_write, MayThrow::No)
-            .switching()
-            .never_allocates(),
+        rt5("jrt_net_accept", net::jrt_net_accept, MayThrow::No).io_wait(),
+        rt6("jrt_net_connect", net::jrt_net_connect, MayThrow::No).io_wait(),
+        rt6("jrt_net_read", net::jrt_net_read, MayThrow::No).io_wait(),
+        rt5("jrt_net_write", net::jrt_net_write, MayThrow::No).io_wait(),
         rt4("jrt_net_write_now", net::jrt_net_write_now, MayThrow::No).never_allocates(),
-        rt3("jrt_net_urgent", net::jrt_net_urgent, MayThrow::No)
-            .switching()
-            .never_allocates(),
+        rt3("jrt_net_urgent", net::jrt_net_urgent, MayThrow::No).io_wait(),
+        // Channel shutdown wakes the waiting direction explicitly. Keep the poller out
+        // of the ordinary shutdown entry, which also runs without a scheduler.
+        rt2("jrt_net_half_close", net::jrt_net_half_close, MayThrow::No).never_allocates(),
         rt2("jrt_net_shutdown", net::jrt_net_shutdown, MayThrow::No).never_allocates(),
         rt1("jrt_net_available", net::jrt_net_available, MayThrow::No).never_allocates(),
         rt1("jrt_net_readable", net::jrt_net_readable, MayThrow::No).never_allocates(),
-        rt1("jrt_net_close", net::jrt_net_close, MayThrow::No)
-            .switching()
-            .never_allocates(),
+        rt1("jrt_net_close", net::jrt_net_close, MayThrow::No).io_wait(),
         rt4("jrt_net_name", net::jrt_net_name, MayThrow::No).never_allocates(),
         rt3("jrt_net_set_option", net::jrt_net_set_option, MayThrow::No).never_allocates(),
         rt2("jrt_net_get_option", net::jrt_net_get_option, MayThrow::No).never_allocates(),
@@ -5903,12 +5906,9 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             MayThrow::No,
         )
         .never_allocates(),
-        rt2("jrt_names_lookup", net::jrt_names_lookup, MayThrow::No)
-            .switching()
-            .never_allocates(),
-        rt2("jrt_names_reverse", net::jrt_names_reverse, MayThrow::No)
-            .switching()
-            .never_allocates(),
+        // Name lookups wait on a helper. Reading the answer does not switch tasks.
+        rt2("jrt_names_lookup", net::jrt_names_lookup, MayThrow::No).io_wait(),
+        rt2("jrt_names_reverse", net::jrt_names_reverse, MayThrow::No).io_wait(),
         rt1("jrt_names_answer", net::jrt_names_answer, MayThrow::No).never_allocates(),
         rt1("jrt_names_host", net::jrt_names_host, MayThrow::No).never_allocates(),
         rt2("jrt_names_error", net::jrt_names_error, MayThrow::No).never_allocates(),

@@ -2074,7 +2074,7 @@ fn a_map_declared_by_its_interface_is_searched_in_the_loop() {
 /// Where a call can receive several kinds of map, a `HashMap` gets the lookup in the loop, and
 /// every other kind and null take the call.
 #[test]
-fn a_map_of_unknown_kind_is_tested_for_hash_map_before_the_call() {
+fn a_map_of_unknown_kind_is_tested_for_two_kinds_before_the_call() {
     let (_, opt) = assert_fixture_parity_keeping_ir("GuessedMaps");
     if !optimizer_runs() {
         return;
@@ -2087,12 +2087,27 @@ fn a_map_of_unknown_kind_is_tested_for_hash_map_before_the_call() {
     ] {
         let ir = extract_func_ir(opt.jrt_ir(), &format!("jm_GuessedMaps_{method}"));
         assert!(
-            ir.contains("jrt.instanceof_class"),
-            "{method} tests nothing:\n{ir}"
+            ir.contains("jrt.class_switch"),
+            "{method} loads the class more than once or never:\n{ir}"
         );
-        for call in ["HashMap__get___28", "HashMap__find___28"] {
+        for call in [
+            "HashMap__get___28",
+            "HashMap__getOrDefault___28",
+            "HashMap__find___28",
+        ] {
             assert!(!ir.contains(call), "{method} calls {call}:\n{ir}");
         }
+        // Both kinds that have such a lookup.
+        let ir = extract_func_ir(opt.java_ir(), &format!("jm_GuessedMaps_{method}"));
+        let tested: Vec<&str> = ["java/util/HashMap", "java/util/LinkedHashMap"]
+            .into_iter()
+            .filter(|class| {
+                ir.lines().any(|line| {
+                    line.contains("java.has_class") && line.contains(&format!("\"{class}\""))
+                })
+            })
+            .collect();
+        assert_eq!(tested.len(), 2, "{method} tests for {tested:?}:\n{ir}");
     }
     // Every test has a copied lookup behind it.
     let many = extract_func_ir(opt.java_ir(), "jm_GuessedMaps__twenty_");

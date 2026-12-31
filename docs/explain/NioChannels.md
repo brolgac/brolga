@@ -1,8 +1,8 @@
 # NioChannels
 
-This library lacks channel I/O and direct buffers; it has `ClosedChannelException`.
+Use `SocketChannel.open()` followed by `connect` for blocking TCP, or `ServerSocketChannel.open()` followed by `bind` and `accept` for a listener. The built-in provider supports heap buffers and socket views. Selector registration, non-blocking mode, explicit protocol families and file channels are unavailable.
 
-For ordinary in-memory bytes use `ByteBuffer.allocate(4)` instead of `allocateDirect`. A heap buffer has different storage and cannot substitute for channel or native I/O.
+For ordinary in-memory bytes use `ByteBuffer.allocate(4)` instead of `allocateDirect`. A heap buffer works with blocking socket channels. It cannot provide a native address.
 
 ```java
 static void exampleNioChannels() throws Exception {

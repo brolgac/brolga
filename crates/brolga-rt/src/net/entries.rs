@@ -634,6 +634,64 @@ pub extern "C" fn jrt_net_get_option(handle: i64, which: i32) -> i64 {
     value.map_or_else(|error| OPTION_FAILED + i64::from(failed(error)), i64::from)
 }
 
+/// The host limit on nonempty spans in a gathering or scattering operation.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_net_iov_max() -> i32 {
+    // SAFETY: _SC_IOV_MAX is a supported query on Linux and macOS.
+    let limit = unsafe { libc::sysconf(libc::_SC_IOV_MAX) };
+    assert!(limit > 0, "the host has a positive vector limit");
+    i32::try_from(limit).expect("the vector count fits an int")
+}
+
+/// Sends a prefix. Only a full queue needs a wait, for the first byte alone.
+///
+/// # Safety
+///
+/// `buf` must be a live byte array with a nonempty range at `off` of length `len`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_net_channel_send(
+    handle: i64,
+    buf: *mut JrtObjectHeader,
+    off: i32,
+    len: i32,
+    virtual_thread: i32,
+) -> i32 {
+    if !crate::gc::in_callback() {
+        crate::tasks::rooted(buf, crate::tasks::give_way_if_due);
+    }
+    // SAFETY: The caller's range, rooted over the switch. The entry rechecks the handle.
+    let sent = unsafe { jrt_net_write_now(handle, buf, off, len) };
+    if sent != -libc::EAGAIN {
+        return sent;
+    }
+    // SAFETY: The range includes this byte. The write entry roots the array while parked.
+    match unsafe { jrt_net_write(handle, buf, off, 1, virtual_thread) } {
+        0 => 1,
+        failure => failure,
+    }
+}
+
+/// A channel's half-close retries the waiting operation even without a readiness event.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_net_half_close(handle: i64, output: i32) -> i32 {
+    let on = match find(handle) {
+        Ok((on, _)) => on,
+        Err(code) => return code,
+    };
+    if let Err(error) = sys::shut_down(on.fd, output != 0) {
+        return failed(error);
+    }
+    paths::wake_direction(
+        on,
+        if output != 0 {
+            Direction::Out
+        } else {
+            Direction::In
+        },
+    );
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

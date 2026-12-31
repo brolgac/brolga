@@ -1,6 +1,6 @@
 # Sockets
 
-TCP sockets, name lookup, proxies and `NetworkInterface` work. Channels, such as the one from `Socket.getChannel`, and `SocketImpl` with its factories do not exist yet.
+TCP sockets, name lookup, proxies and `NetworkInterface` work. `getChannel()` returns the channel that created a socket, or null for ordinary sockets. `SocketImpl` and its factories are unavailable.
 
 To change what a socket does, subclass `Socket` or `ServerSocket` instead of writing a `SocketImpl`.
 

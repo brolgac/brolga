@@ -781,7 +781,7 @@ fn tls_checks_chains_names_protocols_and_record_ends() {
 #[test]
 fn programs_without_tls_add_no_code_or_file_bytes() {
     use object::{Object, ObjectSection};
-    use ristretto_classfile::ClassFile;
+    use ristretto_classfile::{ClassAccessFlags, ClassFile, ConstantPool};
     for entry in [
         "TlsAbsent",
         "SocketLoopback",
@@ -792,12 +792,36 @@ fn programs_without_tls_add_no_code_or_file_bytes() {
             javac_with_stdlib(&[fixtures_dir().join(format!("{entry}.java"))]);
         let without: Vec<_> = binaries
             .iter()
-            .filter(|bytes| {
+            .filter_map(|bytes| {
                 let class = ClassFile::from_bytes(bytes).unwrap();
                 let name = class.class_name().unwrap().to_rust_string();
-                !name.starts_with("javax/net/ssl/") && !name.starts_with("brolga/internal/tls/")
+                if !name.starts_with("javax/net/ssl/") && !name.starts_with("brolga/internal/tls/")
+                {
+                    return Some(bytes.clone());
+                }
+                if !class.access_flags.contains(ClassAccessFlags::INTERFACE) {
+                    return None;
+                }
+                // TLS implementations put even the javax interfaces before java.util.
+                // Reserve their ids with empty markers that resolve no TLS references.
+                let mut pool = ConstantPool::new();
+                let marker = ClassFile {
+                    version: class.version,
+                    access_flags: ClassAccessFlags::INTERFACE | ClassAccessFlags::ABSTRACT,
+                    this_class: pool
+                        .add_class(format!(
+                            "brolga/internal/tls/Marker_{}",
+                            name.replace('/', "_")
+                        ))
+                        .unwrap(),
+                    super_class: pool.add_class("java/lang/Object").unwrap(),
+                    constant_pool: pool,
+                    ..ClassFile::default()
+                };
+                let mut bytes = Vec::new();
+                marker.to_bytes(&mut bytes).unwrap();
+                Some(bytes)
             })
-            .cloned()
             .collect();
         let dir = TempDir::new().unwrap();
         let mut sizes = Vec::new();
