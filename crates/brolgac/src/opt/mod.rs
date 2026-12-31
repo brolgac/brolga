@@ -40,7 +40,11 @@ mod view_check;
 
 use brolga_frontend::{
     BytecodeSite, ChainId, Frame, MethodId, OpFrames, ProgramMetadata,
-    java_dialect::{JavaLocalLoadOp, JavaLocalStoreOp, JavaUpcastOp},
+    java_dialect::heap_segments,
+    java_dialect::{
+        JavaBinOp, JavaBinOpKind, JavaConstLongOp, JavaConstNullOp, JavaGetFieldOp, JavaHeapOnlyOp,
+        JavaLocalLoadOp, JavaLocalStoreOp, JavaUpcastOp,
+    },
 };
 use pliron::{
     builtin::{
@@ -446,8 +450,13 @@ pub fn optimize_java_module(
     planted: Planted<'_>,
 ) -> Result<OptStats, CompilerError> {
     let mut stats = OptStats::default();
+    // Read before any pass, and held to at the end: no pass makes a segment over an array.
+    let heap_segments = heap_segments(ctx, module);
     let mut call_targets = null_check::CallTargets::default();
     verify_pass(ctx, module, config, Pass::ClassInit)?;
+    if config.opt_java {
+        drop_heap_only(ctx, module, heap_segments);
+    }
     if !config.opt_java {
         // Placing polls is the one change this build makes, so the end verification follows it.
         // A build that places none still has its view accesses to verify.
@@ -708,6 +717,7 @@ pub fn optimize_java_module(
                 java_threads: reach.java_threads,
                 checks_trap: config.proof_checks == ProofChecks::Trap,
                 c_calls_run_java: reach.methods.contains(crate::upcalls::RUN_SYMBOL.as_str()),
+                heap_segments,
                 poll_effect_free: planted.poll_effect_free,
                 loop_writes_ignored: planted.loop_writes_ignored,
             },
@@ -757,6 +767,8 @@ pub fn optimize_java_module(
         );
     }
 
+    verify_heap_segments(ctx, module, heap_segments)?;
+
     // Lowering and every later run of the program rely on this, in every build that copies.
     if !planted.shapes_unverified {
         shapes::verify(ctx, module, metadata, &captures)?;
@@ -772,6 +784,85 @@ pub fn optimize_java_module(
     }
     stats.class_init = ClassInitStats::of(&reach.class_init, ctx, module);
     Ok(stats)
+}
+
+/// Removes every `java.heap_only` before inlining, so that none weighs on a limit on the size of
+/// a body. With a segment over an array, what it was given takes its place. With none, what it
+/// gives is 0 or null, and the field read that fed it goes too.
+fn drop_heap_only(ctx: &mut Context, module: ModuleOp, heap_segments: bool) {
+    let ops: Vec<_> = module
+        .get_body(ctx, 0)
+        .deref(ctx)
+        .iter(ctx)
+        .filter_map(|top| Operation::get_op::<FuncOp>(top, ctx))
+        .flat_map(|func| {
+            func.get_region(ctx)
+                .deref(ctx)
+                .iter(ctx)
+                .collect::<Vec<_>>()
+        })
+        .flat_map(|bb| bb.deref(ctx).iter(ctx).collect::<Vec<_>>())
+        .filter(|&op| Operation::is_op::<JavaHeapOnlyOp>(op, ctx))
+        .collect();
+    for op in ops {
+        let value = op.deref(ctx).get_operand(0);
+        let result = op.deref(ctx).get_result(0);
+        if heap_segments {
+            result.replace_all_uses_with(ctx, &value);
+            Operation::erase(op, ctx);
+            continue;
+        }
+        let zero = if value.get_type(ctx).deref(ctx).is::<IntegerType>() {
+            JavaConstLongOp::new(ctx, 0).get_operation()
+        } else {
+            JavaConstNullOp::new(ctx).get_operation()
+        };
+        zero.insert_before(ctx, op);
+        let replacement = zero.deref(ctx).get_result(0);
+        // `x | 0` is `x`.
+        let ors: Vec<_> = result
+            .uses(ctx)
+            .into_iter()
+            .map(|u| u.user_op())
+            .filter(|&user| {
+                Operation::get_op::<JavaBinOp>(user, ctx)
+                    .is_some_and(|binop| binop.kind(ctx) == JavaBinOpKind::Or)
+            })
+            .collect();
+        for or in ors {
+            let (lhs, rhs) = (or.deref(ctx).get_operand(0), or.deref(ctx).get_operand(1));
+            let other = if lhs == result { rhs } else { lhs };
+            let sum = or.deref(ctx).get_result(0);
+            sum.replace_all_uses_with(ctx, &other);
+            Operation::erase(or, ctx);
+        }
+        result.replace_all_uses_with(ctx, &replacement);
+        Operation::erase(op, ctx);
+        if !replacement.is_used(ctx) {
+            Operation::erase(zero, ctx);
+        }
+        if let Some(read) = value.defining_op()
+            && Operation::is_op::<JavaGetFieldOp>(read, ctx)
+            && !value.is_used(ctx)
+        {
+            Operation::erase(read, ctx);
+        }
+    }
+}
+
+/// Load elimination let native stores and calls to C keep what it knew of array elements in a
+/// module without a `java.heap_base`, so no pass may have brought one in.
+fn verify_heap_segments(
+    ctx: &Context,
+    module: ModuleOp,
+    assumed: bool,
+) -> Result<(), CompilerError> {
+    if !assumed && heap_segments(ctx, module) {
+        return Err(CompilerError::Verification(
+            "a segment over an array appeared after it was taken that there is none".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// The passes over the lowered `jrt` program, `class_switch` and then `if_select`, one function
@@ -904,7 +995,7 @@ mod tests {
         builtin::{
             op_interfaces::{OneRegionInterface, OneResultInterface},
             ops::{FuncOp, ModuleOp},
-            types::{FunctionType, IntegerType, Signedness},
+            types::{FP32Type, FP64Type, FunctionType, IntegerType, Signedness},
         },
         context::Context,
         linked_list::ContainsLinkedList,
@@ -2483,6 +2574,7 @@ mod tests {
                 java_threads: JavaThreads::One,
                 checks_trap: false,
                 c_calls_run_java,
+                heap_segments: false,
                 poll_effect_free: false,
                 loop_writes_ignored: &[],
             },
@@ -2497,6 +2589,166 @@ mod tests {
     fn a_field_is_read_again_after_a_c_call_that_can_run_java() {
         assert_eq!(loads_reused_across_a_c_call(true), 0);
         assert_eq!(loads_reused_across_a_c_call(false), 1);
+    }
+
+    #[derive(Clone, Copy)]
+    enum SegmentWriter {
+        Store,
+        CCall,
+    }
+
+    /// Where the element is read a second time.
+    #[derive(Clone, Copy, Debug)]
+    enum Reread {
+        /// Right after the write.
+        NextInLine,
+        /// After a loop whose body writes.
+        AfterLoop,
+        /// In the header of a loop, ahead of the write that leads back to it.
+        InLoopHeader,
+    }
+
+    /// Reads an element of an array, writes through `writer` and reads the element again.
+    /// Returns how many of the loads went.
+    fn elements_reused_across_a_segment_write(
+        kind: ElemKind,
+        writer: SegmentWriter,
+        reread: Reread,
+        heap_segments: bool,
+    ) -> usize {
+        use brolga_frontend::java_dialect::{
+            CSignature, JavaCCallOp, JavaNativeStoreOp, NativeKind,
+        };
+
+        let ctx = &mut Context::new();
+        let meta = test_metadata_with_holder();
+        let module = ModuleOp::new(ctx, "segment_write_mod".try_into().unwrap());
+        let i32_ty: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let i64_ty: TypeHandle = IntegerType::get(ctx, 64, Signedness::Signed).into();
+        let (descriptor, elem_ty): (&str, TypeHandle) = match kind {
+            ElemKind::Byte => ("[B", i32_ty),
+            ElemKind::Char => ("[C", i32_ty),
+            ElemKind::Short => ("[S", i32_ty),
+            ElemKind::Int => ("[I", i32_ty),
+            ElemKind::Long => ("[J", i64_ty),
+            ElemKind::Float => ("[F", FP32Type::get(ctx).into()),
+            ElemKind::Double => ("[D", FP64Type::get(ctx).into()),
+            _ => unreachable!("no test reads this kind"),
+        };
+        let array_ty: TypeHandle = JavaRefType::get(ctx, descriptor.to_owned()).into();
+        let object_ty: TypeHandle = JavaRefType::get(ctx, "java/lang/Object".to_owned()).into();
+
+        let params = vec![array_ty, object_ty, i64_ty, i32_ty];
+        let func_ty = FunctionType::get(ctx, params, vec![elem_ty]);
+        let func = FuncOp::new(ctx, "read".try_into().unwrap(), func_ty);
+        let entry = func.get_entry_block(ctx);
+        let [array, base, at, n] = [0, 1, 2, 3].map(|index| entry.deref(ctx).get_argument(index));
+
+        let zero = JavaConstIntOp::new(ctx, 0);
+        zero.get_operation().insert_at_back(entry, ctx);
+        let index = zero.get_result(ctx);
+        let first = JavaArrayGetOp::new(ctx, kind, array, index, elem_ty);
+        let second = JavaArrayGetOp::new(ctx, kind, array, index, elem_ty);
+        let write = match writer {
+            SegmentWriter::Store => {
+                JavaNativeStoreOp::new(ctx, NativeKind::Int, base, at, n).get_operation()
+            }
+            SegmentWriter::CCall => {
+                let signature = CSignature::parse("()V").expect("a signature");
+                JavaCCallOp::new(ctx, &signature, at, vec![], None).get_operation()
+            }
+        };
+        let ret = JavaReturnOp::new(ctx, Some(second.get_result(ctx)));
+        first.get_operation().insert_at_back(entry, ctx);
+
+        match reread {
+            Reread::NextInLine => {
+                write.insert_at_back(entry, ctx);
+                second.get_operation().insert_at_back(entry, ctx);
+                ret.get_operation().insert_at_back(entry, ctx);
+            }
+            Reread::AfterLoop | Reread::InLoopHeader => {
+                let region = func.get_region(ctx);
+                let [header, body, exit] = [(); 3].map(|()| {
+                    let block = BasicBlock::new(ctx, None, vec![]);
+                    block.insert_at_back(region, ctx);
+                    block
+                });
+                let enter = JavaBrOp::new(ctx, header, vec![]);
+                enter.get_operation().insert_at_back(entry, ctx);
+                let again = JavaICmpOp::new(ctx, JavaCmpPred::Lt, index, n);
+                let branch =
+                    JavaCondBrOp::new(ctx, again.get_result(ctx), body, vec![], exit, vec![]);
+                let back = JavaBrOp::new(ctx, header, vec![]);
+                if matches!(reread, Reread::InLoopHeader) {
+                    second.get_operation().insert_at_back(header, ctx);
+                }
+                again.get_operation().insert_at_back(header, ctx);
+                branch.get_operation().insert_at_back(header, ctx);
+                write.insert_at_back(body, ctx);
+                back.get_operation().insert_at_back(body, ctx);
+                if matches!(reread, Reread::AfterLoop) {
+                    second.get_operation().insert_at_back(exit, ctx);
+                }
+                ret.get_operation().insert_at_back(exit, ctx);
+            }
+        }
+        module.append_operation(ctx, func.get_operation(), 0);
+        verify_op(&module, ctx).unwrap();
+
+        let (mut locations, mut methods) = (FxHashMap::default(), FxHashMap::default());
+        let mut frames = OpFrames::default();
+        let mut provenance = OpProvenance {
+            locations: &mut locations,
+            methods: &mut methods,
+            func_methods: &mut FxHashMap::default(),
+            frames: &mut frames,
+        };
+        let exact_fields = exact_fields::ExactFields::of(ctx, module, &meta);
+        let stats = load_elim::run_load_elim(
+            ctx,
+            module,
+            &meta,
+            &exact_fields,
+            &Reachability::default().class_init,
+            load_elim::LoadElimConfig {
+                java_threads: JavaThreads::One,
+                checks_trap: false,
+                c_calls_run_java: false,
+                heap_segments,
+                poll_effect_free: false,
+                loop_writes_ignored: &[],
+            },
+            &mut provenance,
+            &mut DecisionLog::off(),
+        );
+        verify_op(&module, ctx).unwrap();
+        stats.loads_eliminated
+    }
+
+    /// In a program with a segment over an array, a store through a segment and a call to C
+    /// write elements of every primitive kind. In a program without one they write none.
+    #[test]
+    fn an_element_is_read_again_after_a_write_through_a_segment() {
+        for kind in [
+            ElemKind::Byte,
+            ElemKind::Char,
+            ElemKind::Short,
+            ElemKind::Int,
+            ElemKind::Long,
+            ElemKind::Float,
+            ElemKind::Double,
+        ] {
+            for writer in [SegmentWriter::Store, SegmentWriter::CCall] {
+                for reread in [Reread::NextInLine, Reread::AfterLoop, Reread::InLoopHeader] {
+                    let reused = |heap_segments| {
+                        elements_reused_across_a_segment_write(kind, writer, reread, heap_segments)
+                    };
+                    assert_eq!(reused(true), 0, "{kind:?} {reread:?}");
+                    assert_eq!(reused(false), 1, "{kind:?} {reread:?}");
+                }
+            }
+        }
     }
 
     /// Local promotion replaces a reference load only with a value whose type is a subtype of

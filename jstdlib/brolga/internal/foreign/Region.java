@@ -14,27 +14,66 @@ import java.lang.foreign.ValueLayout;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
- * A segment of native memory: an address, a size, a lifetime and whether it may be written. It is
- * the only kind of segment, so every call on a {@code MemorySegment} has one target.
+ * A segment: a place, a size, a lifetime and whether it may be written. It is the only class of
+ * segment, so every call on a {@code MemorySegment} has one target.
+ *
+ * <p>A place is what {@link NativeMemory} takes, a base and a number. A native segment has no
+ * base, and the number is its address. A heap segment's base is its array, which the reference
+ * keeps alive, and the number counts from the start of the array object. So an access is the same
+ * for both, and needs no test of the kind.
  *
  * <p>Every load and store goes through {@link #readable} or {@link #writable}, which check in the
  * order a JVM does: read-only, bounds, alignment, thread, lifetime. Arguments that a JVM rejects
  * before any of these are read first by the caller.
  */
 public final class Region implements MemorySegment {
+    /** The array of a heap segment, or null for a native one. */
+    private final Object heap;
     private final long base;
     private final long length;
     private final Lifetime lifetime;
     private final boolean readOnly;
+    /** The bits of the alignments above a heap segment's element size, and 0 for native memory. */
+    private final long tooCoarse;
 
-    public Region(long base, long length, Lifetime lifetime, boolean readOnly) {
+    /** A native segment. */
+    public Region(long address, long length, Lifetime lifetime, boolean readOnly) {
+        this(null, address, length, lifetime, readOnly, 0);
+    }
+
+    private Region(Object heap, long base, long length, Lifetime lifetime, boolean readOnly, long tooCoarse) {
+        this.heap = heap;
         this.base = base;
         this.length = length;
         this.lifetime = lifetime;
         this.readOnly = readOnly;
+        this.tooCoarse = tooCoarse;
+    }
+
+    /** The segment over all of a primitive array of {@code length} elements of {@code element} bytes. */
+    public static MemorySegment over(Object array, int length, int element) {
+        return new Region(NativeMemory.heapBase(array), NativeMemory.elementsOffset(), (long) length * element,
+                Lifetime.GLOBAL, false, -2L * element); // every bit above the element size
+    }
+
+    /** A segment of the same memory. */
+    private Region part(long at, long size, boolean unwritable) {
+        return new Region(heap, at, size, lifetime, unwritable, tooCoarse);
+    }
+
+    /** Whether every alignment up to {@code alignment}, a power of two, holds at {@code at}. */
+    private boolean aligned(long at, long alignment) {
+        // Alignment: the address is a multiple of the alignment. In an array the offset stands for
+        // it: the elements start on a multiple of 8, and the next rule refuses more than 8.
+        if ((at & (alignment - 1)) != 0) {
+            return false;
+        }
+        // Maximum alignment of heap segments: no more than the size of the array's elements.
+        return (alignment & NativeMemory.heapOnly(tooCoarse)) == 0;
     }
 
     @Inline
@@ -46,7 +85,10 @@ public final class Region implements MemorySegment {
             throw outOfBounds(offset, size);
         }
         long at = base + offset;
-        if ((at & (alignment - 1)) != 0) {
+        // The two rules of aligned(), written out, as a loop runs more instructions through its result.
+        // The array's rule stands first: after the address's, a loop without arrays ran slower.
+        if ((alignment & NativeMemory.heapOnly(tooCoarse)) != 0
+                || (at & (alignment - 1)) != 0) {
             throw misaligned(layout, alignment, offset);
         }
         lifetime.checkOpen();
@@ -100,14 +142,14 @@ public final class Region implements MemorySegment {
     public boolean get(ValueLayout.OfBoolean layout, long offset) {
         Scalar value = (Scalar) layout;
         long at = readable(layout, value.alignment, offset, 1);
-        return NativeMemory.getByte(at) != 0;
+        return NativeMemory.getByte(NativeMemory.heapOnly(heap), at) != 0;
     }
 
     @Inline
     @Override
     public void set(ValueLayout.OfBoolean layout, long offset, boolean x) {
         Scalar value = (Scalar) layout;
-        NativeMemory.putByte(writable(layout, value.alignment, offset, 1), (byte) (x ? 1 : 0));
+        NativeMemory.putByte(NativeMemory.heapOnly(heap), writable(layout, value.alignment, offset, 1), (byte) (x ? 1 : 0));
     }
 
     @Inline
@@ -126,14 +168,14 @@ public final class Region implements MemorySegment {
     @Override
     public byte get(ValueLayout.OfByte layout, long offset) {
         Scalar value = (Scalar) layout;
-        return NativeMemory.getByte(readable(layout, value.alignment, offset, 1));
+        return NativeMemory.getByte(NativeMemory.heapOnly(heap), readable(layout, value.alignment, offset, 1));
     }
 
     @Inline
     @Override
     public void set(ValueLayout.OfByte layout, long offset, byte x) {
         Scalar value = (Scalar) layout;
-        NativeMemory.putByte(writable(layout, value.alignment, offset, 1), x);
+        NativeMemory.putByte(NativeMemory.heapOnly(heap), writable(layout, value.alignment, offset, 1), x);
     }
 
     @Inline
@@ -152,7 +194,7 @@ public final class Region implements MemorySegment {
     @Override
     public char get(ValueLayout.OfChar layout, long offset) {
         Scalar value = (Scalar) layout;
-        char bits = (char) NativeMemory.getShort(readable(layout, value.alignment, offset, 2));
+        char bits = (char) NativeMemory.getShort(NativeMemory.heapOnly(heap), readable(layout, value.alignment, offset, 2));
         return value.swapped ? Character.reverseBytes(bits) : bits;
     }
 
@@ -161,7 +203,7 @@ public final class Region implements MemorySegment {
     public void set(ValueLayout.OfChar layout, long offset, char x) {
         Scalar value = (Scalar) layout;
         short bits = value.swapped ? Short.reverseBytes((short) x) : (short) x;
-        NativeMemory.putShort(writable(layout, value.alignment, offset, 2), bits);
+        NativeMemory.putShort(NativeMemory.heapOnly(heap), writable(layout, value.alignment, offset, 2), bits);
     }
 
     @Inline
@@ -180,7 +222,7 @@ public final class Region implements MemorySegment {
     @Override
     public short get(ValueLayout.OfShort layout, long offset) {
         Scalar value = (Scalar) layout;
-        short bits = NativeMemory.getShort(readable(layout, value.alignment, offset, 2));
+        short bits = NativeMemory.getShort(NativeMemory.heapOnly(heap), readable(layout, value.alignment, offset, 2));
         return value.swapped ? Short.reverseBytes(bits) : bits;
     }
 
@@ -189,7 +231,7 @@ public final class Region implements MemorySegment {
     public void set(ValueLayout.OfShort layout, long offset, short x) {
         Scalar value = (Scalar) layout;
         short bits = value.swapped ? Short.reverseBytes(x) : x;
-        NativeMemory.putShort(writable(layout, value.alignment, offset, 2), bits);
+        NativeMemory.putShort(NativeMemory.heapOnly(heap), writable(layout, value.alignment, offset, 2), bits);
     }
 
     @Inline
@@ -208,7 +250,7 @@ public final class Region implements MemorySegment {
     @Override
     public int get(ValueLayout.OfInt layout, long offset) {
         Scalar value = (Scalar) layout;
-        int bits = NativeMemory.getInt(readable(layout, value.alignment, offset, 4));
+        int bits = NativeMemory.getInt(NativeMemory.heapOnly(heap), readable(layout, value.alignment, offset, 4));
         return value.swapped ? Integer.reverseBytes(bits) : bits;
     }
 
@@ -217,7 +259,7 @@ public final class Region implements MemorySegment {
     public void set(ValueLayout.OfInt layout, long offset, int x) {
         Scalar value = (Scalar) layout;
         int bits = value.swapped ? Integer.reverseBytes(x) : x;
-        NativeMemory.putInt(writable(layout, value.alignment, offset, 4), bits);
+        NativeMemory.putInt(NativeMemory.heapOnly(heap), writable(layout, value.alignment, offset, 4), bits);
     }
 
     @Inline
@@ -236,7 +278,7 @@ public final class Region implements MemorySegment {
     @Override
     public long get(ValueLayout.OfLong layout, long offset) {
         Scalar value = (Scalar) layout;
-        long bits = NativeMemory.getLong(readable(layout, value.alignment, offset, 8));
+        long bits = NativeMemory.getLong(NativeMemory.heapOnly(heap), readable(layout, value.alignment, offset, 8));
         return value.swapped ? Long.reverseBytes(bits) : bits;
     }
 
@@ -245,7 +287,7 @@ public final class Region implements MemorySegment {
     public void set(ValueLayout.OfLong layout, long offset, long x) {
         Scalar value = (Scalar) layout;
         long bits = value.swapped ? Long.reverseBytes(x) : x;
-        NativeMemory.putLong(writable(layout, value.alignment, offset, 8), bits);
+        NativeMemory.putLong(NativeMemory.heapOnly(heap), writable(layout, value.alignment, offset, 8), bits);
     }
 
     @Inline
@@ -266,9 +308,9 @@ public final class Region implements MemorySegment {
         Scalar value = (Scalar) layout;
         long at = readable(layout, value.alignment, offset, 4);
         if (value.swapped) {
-            return Float.intBitsToFloat(Integer.reverseBytes(NativeMemory.getInt(at)));
+            return Float.intBitsToFloat(Integer.reverseBytes(NativeMemory.getInt(NativeMemory.heapOnly(heap), at)));
         }
-        return NativeMemory.getFloat(at);
+        return NativeMemory.getFloat(NativeMemory.heapOnly(heap), at);
     }
 
     @Inline
@@ -277,9 +319,9 @@ public final class Region implements MemorySegment {
         Scalar value = (Scalar) layout;
         long at = writable(layout, value.alignment, offset, 4);
         if (value.swapped) {
-            NativeMemory.putInt(at, Integer.reverseBytes(Float.floatToRawIntBits(x)));
+            NativeMemory.putInt(NativeMemory.heapOnly(heap), at, Integer.reverseBytes(Float.floatToRawIntBits(x)));
         } else {
-            NativeMemory.putFloat(at, x);
+            NativeMemory.putFloat(NativeMemory.heapOnly(heap), at, x);
         }
     }
 
@@ -301,9 +343,9 @@ public final class Region implements MemorySegment {
         Scalar value = (Scalar) layout;
         long at = readable(layout, value.alignment, offset, 8);
         if (value.swapped) {
-            return Double.longBitsToDouble(Long.reverseBytes(NativeMemory.getLong(at)));
+            return Double.longBitsToDouble(Long.reverseBytes(NativeMemory.getLong(NativeMemory.heapOnly(heap), at)));
         }
-        return NativeMemory.getDouble(at);
+        return NativeMemory.getDouble(NativeMemory.heapOnly(heap), at);
     }
 
     @Inline
@@ -312,9 +354,9 @@ public final class Region implements MemorySegment {
         Scalar value = (Scalar) layout;
         long at = writable(layout, value.alignment, offset, 8);
         if (value.swapped) {
-            NativeMemory.putLong(at, Long.reverseBytes(Double.doubleToRawLongBits(x)));
+            NativeMemory.putLong(NativeMemory.heapOnly(heap), at, Long.reverseBytes(Double.doubleToRawLongBits(x)));
         } else {
-            NativeMemory.putDouble(at, x);
+            NativeMemory.putDouble(NativeMemory.heapOnly(heap), at, x);
         }
     }
 
@@ -334,19 +376,20 @@ public final class Region implements MemorySegment {
     @Override
     public MemorySegment get(AddressLayout layout, long offset) {
         Scalar.AddressValue value = (Scalar.AddressValue) layout;
-        long bits = NativeMemory.getLong(readable(layout, value.alignment, offset, 8));
+        long bits = NativeMemory.getLong(NativeMemory.heapOnly(heap), readable(layout, value.alignment, offset, 8));
         return pointee(value, value.swapped ? Long.reverseBytes(bits) : bits);
     }
 
     @Inline
     @Override
     public void set(AddressLayout layout, long offset, MemorySegment x) {
-        long bits = x.address();
+        // ForeignArrays: a JVM refuses a heap segment before it looks at the destination.
+        long bits = ((Region) x).nativeAddress();
         Scalar value = (Scalar) layout;
         if (value.swapped) {
             bits = Long.reverseBytes(bits);
         }
-        NativeMemory.putLong(writable(layout, value.alignment, offset, 8), bits);
+        NativeMemory.putLong(NativeMemory.heapOnly(heap), writable(layout, value.alignment, offset, 8), bits);
     }
 
     @Inline
@@ -361,11 +404,34 @@ public final class Region implements MemorySegment {
         set(layout, indexed(layout, index, 8), x);
     }
 
+    /** The address of a native segment. A heap segment has none to hand out. */
+    @Inline
+    long nativeAddress() {
+        if (heap != null) {
+            throw heapRefused();
+        }
+        return base;
+    }
+
+    private IllegalArgumentException heapRefused() {
+        throw new IllegalArgumentException("Heap segment not allowed: " + this);
+    }
+
     /** The address, to hand to C, which checks nothing: the segment must be usable now. */
     @Inline
     long argument() {
+        long address = nativeAddress();
         lifetime.checkOpen();
-        return base;
+        return address;
+    }
+
+    /**
+     * The address of a segment of either kind, for a copy that C or the runtime makes while the
+     * caller holds the segment. No collection moves an array.
+     */
+    long reachable() {
+        lifetime.checkOpen();
+        return heap == null ? base : NativeMemory.address(heap, base);
     }
 
     // A JVM copies a struct or union in pieces of eight bytes, then what is left in four, two and
@@ -395,7 +461,7 @@ public final class Region implements MemorySegment {
         if (fit < size) {
             throw outOfBounds(fit, piece(fit, size));
         }
-        return argument();
+        return reachable();
     }
 
     /** Writes a struct or union that came back in the registers of a call. */
@@ -409,7 +475,7 @@ public final class Region implements MemorySegment {
         long fit = fitting(size);
         if (fit > 0) {
             lifetime.checkOpen();
-            NativeCalls.store(plan, block, base, fit);
+            NativeCalls.store(plan, block, reachable(), fit);
         }
         if (fit < size) {
             throw outOfBounds(fit, piece(fit, size));
@@ -419,7 +485,7 @@ public final class Region implements MemorySegment {
     /** Whether C's state fits here, four bytes for {@code errno}, apart from thread and lifetime. */
     void checkState() {
         checkRoom(4);
-        if ((base & 3) != 0) {
+        if (!aligned(base, 4)) {
             throw new IllegalArgumentException("Target offset incompatible with alignment constraints");
         }
     }
@@ -464,9 +530,15 @@ public final class Region implements MemorySegment {
         return new Region(address, size, Lifetime.GLOBAL, false);
     }
 
+    /** ForeignArrays: a heap segment's address is its offset in the array's elements. */
     @Override
     public long address() {
-        return base;
+        return heap == null ? base : base - NativeMemory.elementsOffset();
+    }
+
+    /** Whether this is a native segment at address 0. */
+    public boolean isNull() {
+        return heap == null && base == 0;
     }
 
     @Override
@@ -476,12 +548,79 @@ public final class Region implements MemorySegment {
 
     @Override
     public MemorySegment.Scope scope() {
-        return lifetime;
+        return heap == null ? lifetime : new HeapScope(heap);
     }
 
     @Override
     public boolean isNative() {
-        return true;
+        return heap == null;
+    }
+
+    @Override
+    public boolean isMapped() {
+        return false;
+    }
+
+    @Override
+    public Optional<Object> heapBase() {
+        return readOnly ? Optional.empty() : Optional.ofNullable(heap);
+    }
+
+    /**
+     * The lowest bit of the address, and no more than the size of the array's elements. ForeignArrays:
+     * a native segment at address 0 reports the highest power of two a {@code long} holds.
+     */
+    @Override
+    public long maxByteAlignment() {
+        long address = address();
+        long own = address == 0 ? 1L << 62 : Long.lowestOneBit(address);
+        if (heap == null) {
+            return own;
+        }
+        long element = Long.lowestOneBit(tooCoarse) >>> 1;
+        return address == 0 ? element : Math.min(element, own);
+    }
+
+    // No segment here is mapped. ForeignArrays: a JVM says so before it looks at the scope.
+
+    @Override
+    public boolean isLoaded() {
+        throw notMapped();
+    }
+
+    @Override
+    public void load() {
+        throw notMapped();
+    }
+
+    @Override
+    public void unload() {
+        throw notMapped();
+    }
+
+    @Override
+    public void force() {
+        throw notMapped();
+    }
+
+    private static UnsupportedOperationException notMapped() {
+        throw new UnsupportedOperationException("Not a mapped segment");
+    }
+
+    /**
+     * The part of this segment that {@code other} also covers. ForeignArrays: two ranges overlap
+     * when each starts before the other ends, so a range of no bytes overlaps one that it lies
+     * strictly inside. Nothing is asked of either lifetime.
+     */
+    @Override
+    public Optional<MemorySegment> asOverlappingSlice(MemorySegment other) {
+        Region that = (Region) Objects.requireNonNull(other);
+        if (that.heap != heap || base >= that.base + that.length || that.base >= base + length) {
+            return Optional.empty();
+        }
+        long start = Math.max(base, that.base);
+        long end = Math.min(base + length, that.base + that.length);
+        return Optional.of(part(start, end - start, readOnly));
     }
 
     @Override
@@ -496,7 +635,7 @@ public final class Region implements MemorySegment {
 
     @Override
     public MemorySegment asReadOnly() {
-        return new Region(base, length, lifetime, true);
+        return part(base, length, true);
     }
 
     @Override
@@ -504,23 +643,23 @@ public final class Region implements MemorySegment {
         if (offset < 0 || offset > length) {
             throw outOfBounds(offset, 0);
         }
-        return new Region(base + offset, length - offset, lifetime, readOnly);
+        return part(base + offset, length - offset, readOnly);
     }
 
     @Override
     public MemorySegment asSlice(long offset, long newSize) {
         checkRange(offset, newSize);
-        return new Region(base + offset, newSize, lifetime, readOnly);
+        return part(base + offset, newSize, readOnly);
     }
 
     @Override
     public MemorySegment asSlice(long offset, long newSize, long byteAlignment) {
         checkRange(offset, newSize);
         checkPowerOfTwo(byteAlignment);
-        if (((base + offset) & (byteAlignment - 1)) != 0) {
+        if (!aligned(base + offset, byteAlignment)) {
             throw new IllegalArgumentException("Target offset incompatible with alignment constraints");
         }
-        return new Region(base + offset, newSize, lifetime, readOnly);
+        return part(base + offset, newSize, readOnly);
     }
 
     @Override
@@ -549,19 +688,29 @@ public final class Region implements MemorySegment {
     @Override
     public MemorySegment reinterpret(long newSize) {
         checkNewSize(newSize);
+        checkNativeKind();
         return moved(newSize, lifetime, null);
     }
 
     @Override
     public MemorySegment reinterpret(Arena arena, Consumer<MemorySegment> cleanup) {
-        return moved(length, (Lifetime) arena.scope(), cleanup);
+        Lifetime to = (Lifetime) arena.scope();
+        checkNativeKind();
+        return moved(length, to, cleanup);
     }
 
     @Override
     public MemorySegment reinterpret(long newSize, Arena arena, Consumer<MemorySegment> cleanup) {
         Lifetime to = (Lifetime) arena.scope();
         checkNewSize(newSize);
+        checkNativeKind();
         return moved(newSize, to, cleanup);
+    }
+
+    private void checkNativeKind() {
+        if (heap != null) {
+            throw new UnsupportedOperationException("Not a native segment");
+        }
     }
 
     /**
@@ -614,8 +763,8 @@ public final class Region implements MemorySegment {
                         + offset + ", " + length + ")");
             }
             long at = base + end;
-            int unit = terminator == 1 ? NativeMemory.getByte(at)
-                    : terminator == 2 ? NativeMemory.getShort(at) : NativeMemory.getInt(at);
+            int unit = terminator == 1 ? NativeMemory.getByte(NativeMemory.heapOnly(heap), at)
+                    : terminator == 2 ? NativeMemory.getShort(NativeMemory.heapOnly(heap), at) : NativeMemory.getInt(NativeMemory.heapOnly(heap), at);
             if (unit == 0) {
                 break;
             }
@@ -628,7 +777,7 @@ public final class Region implements MemorySegment {
         // The allocation above comes between the check and the copy, so check again.
         lifetime.checkOpen();
         for (int i = 0; i < bytes.length; i++) {
-            bytes[i] = NativeMemory.getByte(base + offset + i);
+            bytes[i] = NativeMemory.getByte(NativeMemory.heapOnly(heap), base + offset + i);
         }
         return new String(bytes, charset);
     }
@@ -651,12 +800,12 @@ public final class Region implements MemorySegment {
     public void writeString(long offset, byte[] bytes, int terminator) {
         checkStore(offset, bytes.length);
         for (int i = 0; i < bytes.length; i++) {
-            NativeMemory.putByte(base + offset + i, bytes[i]);
+            NativeMemory.putByte(NativeMemory.heapOnly(heap), base + offset + i, bytes[i]);
         }
         long after = offset + bytes.length;
         checkStore(after, terminator);
         for (int i = 0; i < terminator; i++) {
-            NativeMemory.putByte(base + after + i, (byte) 0);
+            NativeMemory.putByte(NativeMemory.heapOnly(heap), base + after + i, (byte) 0);
         }
     }
 
@@ -695,7 +844,7 @@ public final class Region implements MemorySegment {
             throw unwritable();
         }
         lifetime.checkOpen();
-        NativeMemory.fill(base, length, value);
+        NativeMemory.fill(heap, base, length, value);
         return this;
     }
 
@@ -724,7 +873,7 @@ public final class Region implements MemorySegment {
         if (bytes != 0) {
             from.lifetime.checkOpen();
             to.lifetime.checkOpen();
-            NativeMemory.copy(from.base + sourceOffset, to.base + targetOffset, bytes, 1);
+            NativeMemory.copy(from.heap, from.base + sourceOffset, to.heap, to.base + targetOffset, bytes, 1);
         }
     }
 
@@ -758,7 +907,7 @@ public final class Region implements MemorySegment {
         from.lifetime.checkOpen();
         to.lifetime.checkOpen();
         int unit = in.swapped == out.swapped ? 1 : (int) in.size;
-        NativeMemory.copy(from.base + sourceOffset, to.base + targetOffset, bytes, unit);
+        NativeMemory.copy(from.heap, from.base + sourceOffset, to.heap, to.base + targetOffset, bytes, unit);
     }
 
     /** {@code MemorySegment.copy} from a segment into an array. */
@@ -776,7 +925,7 @@ public final class Region implements MemorySegment {
         from.checkRange(sourceOffset, count * layout.size);
         Objects.checkFromIndexSize(index, count, length);
         from.lifetime.checkOpen();
-        NativeMemory.copyToArray(from.base + sourceOffset, array, index, count, layout.swapped);
+        NativeMemory.copyToArray(from.heap, from.base + sourceOffset, array, index, count, layout.swapped);
     }
 
     /** {@code MemorySegment.copy} from an array into a segment. */
@@ -794,7 +943,7 @@ public final class Region implements MemorySegment {
         }
         to.checkRange(targetOffset, count * layout.size);
         to.lifetime.checkOpen();
-        NativeMemory.copyFromArray(array, index, to.base + targetOffset, count, layout.swapped);
+        NativeMemory.copyFromArray(array, index, to.heap, to.base + targetOffset, count, layout.swapped);
     }
 
     /**
@@ -831,7 +980,7 @@ public final class Region implements MemorySegment {
 
     /** Checks that the first element of a bulk copy is aligned, which makes them all. */
     private void checkStart(Scalar layout, long offset, String side) {
-        if (((base + offset) & (layout.alignment - 1)) != 0) {
+        if (!aligned(base + offset, layout.alignment)) {
             throw new IllegalArgumentException(side + " segment incompatible with alignment constraints");
         }
     }
@@ -855,7 +1004,8 @@ public final class Region implements MemorySegment {
         if (common != 0) {
             first.lifetime.checkOpen();
             second.lifetime.checkOpen();
-            long at = NativeMemory.mismatch(first.base + sourceFrom, second.base + targetFrom, common);
+            long at = NativeMemory.mismatch(
+                    first.heap, first.base + sourceFrom, second.heap, second.base + targetFrom, common);
             if (at >= 0) {
                 return at;
             }
@@ -940,11 +1090,11 @@ public final class Region implements MemorySegment {
 
     @Override
     public boolean equals(Object other) {
-        return other instanceof Region region && region.base == base;
+        return other instanceof Region region && region.base == base && region.heap == heap;
     }
 
     /**
-     * Made from the address alone, which is all {@link #equals} compares, and with no check of
+     * Made from the array and the address, which is all {@link #equals} compares, and with no check of
      * thread or lifetime. Addresses often differ only above their lowest bits, and a hash table
      * picks a bucket by the low bits of the hash. So the address is multiplied by an odd number
      * near 2^64 divided by the golden ratio, and the hash is taken from the upper half of the
@@ -952,11 +1102,28 @@ public final class Region implements MemorySegment {
      */
     @Override
     public int hashCode() {
-        return (int) ((base * 0x9E3779B97F4A7C15L) >>> 32);
+        int hash = (int) ((base * 0x9E3779B97F4A7C15L) >>> 32);
+        return heap == null ? hash : hash ^ System.identityHashCode(heap);
+    }
+
+    /**
+     * The start of {@link #toString}. ForeignArrays: a read-only heap segment does not name its
+     * array. The array's text is what its {@code toString} gives, made without a virtual call.
+     */
+    private String kind() {
+        if (heap == null) {
+            return "native, ";
+        }
+        if (readOnly) {
+            return "heap, ";
+        }
+        return "heap, heapBase: [" + (char) NativeMemory.primitiveElement(heap) + "@"
+                + Integer.toHexString(System.identityHashCode(heap)) + ", ";
     }
 
     @Override
     public String toString() {
-        return "MemorySegment{ kind: native, address: 0x" + Long.toHexString(base) + ", byteSize: " + length + " }";
+        return "MemorySegment{ kind: " + kind() + "address: 0x" + Long.toHexString(address()) + ", byteSize: "
+                + length + " }";
     }
 }

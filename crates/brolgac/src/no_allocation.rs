@@ -127,6 +127,8 @@ silent_ops!(
     JavaMonitorExitOp,
     JavaNativeLoadOp,
     JavaNativeStoreOp,
+    JavaHeapBaseOp,
+    JavaHeapOnlyOp,
     JavaViewLoadOp,
     JavaViewStoreOp,
     JavaCatchExceptionOp,

@@ -1,4 +1,5 @@
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT;
+import static java.lang.foreign.ValueLayout.JAVA_FLOAT_UNALIGNED;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -8,8 +9,9 @@ import java.lang.foreign.MemorySegment;
  * particles of {@code {x, y, vx, vy}}, four reads and two writes each. The arguments are the mode,
  * the rounds of one run and the number of runs. The modes are {@code array}, {@code shared} and
  * {@code confined} ({@code get} and {@code set} in an arena of that kind), {@code indexed}
- * ({@code getAtIndex} and {@code setAtIndex}, confined) and {@code trying} (the loop written in the
- * block of the {@code try} that holds the confined arena). It prints a checksum, which is the same
+ * ({@code getAtIndex} and {@code setAtIndex}, confined), {@code trying} (the loop written in the
+ * block of the {@code try} that holds the confined arena) and {@code bytes} ({@code get} and
+ * {@code set} of a segment over a {@code byte[]}). It prints a checksum, which is the same
  * in every mode, to standard output, and the best run's nanoseconds for a particle to standard
  * error.
  */
@@ -91,6 +93,41 @@ public class BenchSegment {
                 s.setAtIndex(JAVA_FLOAT, p + 1, y + vy * DT);
             }
         }
+    }
+
+    static void overBytes(MemorySegment s, int rounds) {
+        for (int r = 0; r < rounds; r++) {
+            for (int i = 0; i < PARTICLES; i++) {
+                long p = i * 16L;
+                float x = s.get(JAVA_FLOAT_UNALIGNED, p);
+                float y = s.get(JAVA_FLOAT_UNALIGNED, p + 4);
+                float vx = s.get(JAVA_FLOAT_UNALIGNED, p + 8);
+                float vy = s.get(JAVA_FLOAT_UNALIGNED, p + 12);
+                s.set(JAVA_FLOAT_UNALIGNED, p, x + vx * DT);
+                s.set(JAVA_FLOAT_UNALIGNED, p + 4, y + vy * DT);
+            }
+        }
+    }
+
+    static long inBytes(int rounds, int runs) {
+        byte[] bytes = new byte[16 * PARTICLES];
+        MemorySegment s = MemorySegment.ofArray(bytes);
+        for (int i = 0; i < PARTICLES; i++) {
+            s.set(JAVA_FLOAT_UNALIGNED, 16L * i, x(i));
+            s.set(JAVA_FLOAT_UNALIGNED, 16L * i + 4, y(i));
+            s.set(JAVA_FLOAT_UNALIGNED, 16L * i + 8, vx(i));
+            s.set(JAVA_FLOAT_UNALIGNED, 16L * i + 12, vy(i));
+        }
+        for (int run = 0; run < runs; run++) {
+            long start = System.nanoTime();
+            overBytes(s, rounds);
+            record(start);
+        }
+        long sum = 0;
+        for (int i = 0; i < 4 * PARTICLES; i++) {
+            sum = 31 * sum + Float.floatToIntBits(s.get(JAVA_FLOAT_UNALIGNED, 4L * i));
+        }
+        return sum;
     }
 
     static long checksum(float[] a) {
@@ -176,6 +213,7 @@ public class BenchSegment {
             case "confined" -> inSegment(Arena.ofConfined(), false, rounds, runs);
             case "indexed" -> inSegment(Arena.ofConfined(), true, rounds, runs);
             case "trying" -> trying(rounds, runs);
+            case "bytes" -> inBytes(rounds, runs);
             default -> throw new IllegalArgumentException(mode);
         };
         System.out.println(sum);

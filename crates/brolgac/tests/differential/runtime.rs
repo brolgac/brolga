@@ -7170,6 +7170,52 @@ fn a_confined_arena_keeps_a_shutdown_hook_out() {
     assert_fixture_parity_all_modes("ForeignHooks", &[]);
 }
 
+/// Every accessor on every kind of array, at the edges and unaligned, in both byte orders, and
+/// every method whose answer depends on the kind of the segment.
+#[test]
+fn segments_over_arrays_match_openjdk() {
+    assert_fixture_parity_all_modes("ForeignArrays", &[]);
+}
+
+/// The documentation settles what two slices share, for every pair of slices of a small segment.
+#[test]
+fn the_overlap_of_two_segments_is_what_both_cover() {
+    assert_native_output_all_modes("ForeignOverlap", "array 0\nnative 0\n");
+}
+
+/// A store through a segment over an array changes its elements, also when C makes it through a
+/// critical call, so no element the optimizer read before is used after.
+#[test]
+fn an_array_element_is_read_again_after_a_store_through_a_segment() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("ForeignArraysOptimizer");
+    // The properties above are about accesses that stand in the method, so make sure they do.
+    if optimizer_runs() {
+        for (method, descriptor) in [
+            ("turns", "([ILjava/lang/foreign/MemorySegment;)J"),
+            ("loopWrites", "([ILjava/lang/foreign/MemorySegment;I)J"),
+            (
+                "views",
+                "([ILjava/lang/foreign/MemorySegment;Ljava/lang/foreign/MemorySegment;)J",
+            ),
+        ] {
+            let symbol =
+                brolga_frontend::mangle_method_symbol("ForeignArraysOptimizer", method, descriptor);
+            let body = extract_func_ir(opt.jrt_ir(), &symbol);
+            assert!(body.contains("jrt.native_store"), "{method}:\n{body}");
+            assert!(
+                !body.contains("foreign_Region__set"),
+                "{method} calls an accessor:\n{body}"
+            );
+        }
+    }
+}
+
+/// An array that only a segment over it reaches lives as long as an address into it is used.
+#[test]
+fn an_array_that_only_a_segment_reaches_is_not_collected() {
+    assert_fixture_parity_all_modes("ForeignArraysCollect", &[]);
+}
+
 /// `ofAddress`, `fill`, `copy`, `copyFrom`, `mismatch` and `toArray`: what they leave behind, with
 /// overlapping ranges and either byte order, and that the optimizer reads again what they write.
 #[test]

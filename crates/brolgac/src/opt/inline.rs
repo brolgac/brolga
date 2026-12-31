@@ -17,11 +17,11 @@ use brolga_frontend::{
         JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp,
         JavaConstPrimitiveClassOp, JavaConstStringOp, JavaDispatchCheckOp, JavaEnumLabelOp,
         JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp, JavaGetStaticOp,
-        JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfFoldCheckOp,
-        JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp,
-        JavaInvokeVirtualOp, JavaLoadCheckOp, JavaLocalLoadOp, JavaLocalStoreOp,
-        JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNativeLoadOp,
-        JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
+        JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp,
+        JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
+        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLoadCheckOp, JavaLocalLoadOp,
+        JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp,
+        JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaProgramEntryOp,
         JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp,
         JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, JavaViewLoadOp,
@@ -1221,9 +1221,13 @@ fn clone_java_op(
         let bound = op.bound(ctx);
         JavaViewStoreOp::new(ctx, kind, order, bound, opds[0], opds[1], opds[2]).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNativeLoadOp>(src_op, ctx) {
-        JavaNativeLoadOp::new(ctx, op.kind(ctx), opds[0], declared_type()).get_operation()
+        JavaNativeLoadOp::new(ctx, op.kind(ctx), opds[0], opds[1], declared_type()).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNativeStoreOp>(src_op, ctx) {
-        JavaNativeStoreOp::new(ctx, op.kind(ctx), opds[0], opds[1]).get_operation()
+        JavaNativeStoreOp::new(ctx, op.kind(ctx), opds[0], opds[1], opds[2]).get_operation()
+    } else if Operation::is_op::<JavaHeapBaseOp>(src_op, ctx) {
+        JavaHeapBaseOp::new(ctx, opds[0], declared_type()).get_operation()
+    } else if Operation::is_op::<JavaHeapOnlyOp>(src_op, ctx) {
+        JavaHeapOnlyOp::new(ctx, opds[0], declared_type()).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaCCallOp>(src_op, ctx) {
         JavaCCallOp::new(ctx, &op.signature(ctx), opds[0], opds[1..].to_vec(), res_ty)
             .get_operation()

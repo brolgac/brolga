@@ -505,6 +505,8 @@ impl<'a> Generator<'a> {
                 let index = i16::try_from(i).expect("a method takes at most 255 arguments");
                 code.push(Instruction::Sipush(index));
             }
+            // The words are outside the heap, so the access has no base.
+            code.push(Instruction::Aconst_null);
             code.push(Instruction::Lload_1);
             let offset = builder
                 .class
@@ -512,7 +514,12 @@ impl<'a> Generator<'a> {
                 .add_long(i64::try_from(8 * i).expect("a method takes at most 255 arguments"))?;
             code.push(Instruction::Ldc2_w(offset));
             code.push(Instruction::Ladd);
-            builder.call_static(&mut code, NATIVE_MEMORY, "getLong", "(J)J")?;
+            builder.call_static(
+                &mut code,
+                NATIVE_MEMORY,
+                "getLong",
+                "(Ljava/lang/Object;J)J",
+            )?;
             match ty.as_str() {
                 "J" => {}
                 "Z" => builder.call_static(&mut code, UPCALLS, "truth", "(J)Z")?,

@@ -42,6 +42,17 @@ OpenJDK 25 takes 0.47 to 0.48 ns in each row. The checksums are equal.
 
 ## What would reopen it
 
-- Segments over arrays or buffers, which are a second kind of segment.
+- Segments over buffers, which are a second kind of segment.
 - More than one thread running Java code at a time. The check and the access are then no longer one step.
 - The compiler work of #596, if it makes the annotation unnecessary.
+
+## Amendment (2026-12-30): segments over arrays
+
+`MemorySegment.ofArray` gives a segment over a Java array (#1033). Jackson 3 needs it, and so does code that passes an array to C without copying it.
+
+- **It is the same class of segment.** A segment has a base and an offset. Over an array, the base is the array. Outside the heap, the base is null and the offset is the address. An access adds the two, so it doesn't have to ask which kind it has.
+- **The array stays alive while an address in it is in use,** because the access itself holds the array. This relies on a collector that never moves an object.
+- **Nothing changes for a program that makes no segment over an array.** The compiler still takes a store outside the heap to change no array element there, and a check of its intermediate code refuses a program where that doesn't hold.
+- **Given up:** in a program that also makes segments over arrays, tight loops over memory outside the heap take 4% to 24% more time than in one that doesn't (`BenchSegment`, 2,048 particles). Each access there also reads the segment's array and the size of its elements, and each store may change an array element.
+
+What would reopen this: a collector that moves objects, several threads that run Java code at the same time, or a real program that this slows down.

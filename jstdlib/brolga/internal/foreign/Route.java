@@ -31,14 +31,18 @@ public final class Route extends Router {
     private final MemoryLayout memoryResult;
     private final long plan;
     private final boolean critical;
+    /** Whether C may get an address in the heap, as {@code critical(true)} allows. */
+    private final boolean allowHeap;
 
-    private Route(Signature signature, Region function, boolean captures, boolean errno, long plan, boolean critical) {
+    private Route(Signature signature, Region function, boolean captures, boolean errno, long plan, boolean critical,
+            boolean allowHeap) {
         this.signature = signature;
         this.function = function;
         this.captures = captures;
         this.errno = errno;
         this.plan = plan;
         this.critical = critical;
+        this.allowHeap = allowHeap;
         this.group = signature.result() instanceof Group result ? result : null;
         this.memoryResult = NativeCalls.resultInMemory(plan) != 0 ? group.unnamed() : null;
     }
@@ -87,7 +91,7 @@ public final class Route extends Router {
                 throw new IllegalArgumentException("Stack must be empty after recipe");
             }
         }
-        Route route = new Route(signature, function, captures, errno, plan, critical);
+        Route route = new Route(signature, function, captures, errno, plan, critical, allowHeap);
         return MethodHandle.__jrtRouted(type, route);
     }
 
@@ -107,6 +111,11 @@ public final class Route extends Router {
             parameters[at + i] = plain.parameterType(i);
         }
         return MethodType.methodType(plain.returnType(), parameters);
+    }
+
+    /** What C gets for a segment it is to read or write. */
+    private long address(Region segment) {
+        return allowHeap ? segment.reachable() : segment.argument();
     }
 
     @Override
@@ -293,7 +302,7 @@ public final class Route extends Router {
             Region state = null;
             if (route.captures) {
                 state = (Region) given[at++];
-                if (state.address() == 0) {
+                if (state.isNull()) {
                     throw new IllegalArgumentException("Capture segment is NULL: " + state);
                 }
                 state.checkState();
@@ -301,20 +310,22 @@ public final class Route extends Router {
             if (route.memoryResult != null) {
                 written = (Region) allocator.allocate(route.memoryResult);
                 // The segment has to hold the whole result, because C writes all of it.
-                written.argument();
+                route.address(written);
                 written.checkRoom(route.group.size);
             }
             long function;
             if (passed == null) {
                 function = route.function.argument();
-            } else if (passed.address() == 0) {
+            } else if (((Region) passed).isNull()) {
                 throw NativeLinker.nullSymbol(passed);
             } else {
                 function = ((Region) passed).argument();
             }
             long capture = 0;
             if (route.captures) {
-                long usable = state.argument();
+                // A JVM names only the bytes of the state when it refuses a heap segment.
+                long usable = route.address(
+                        route.allowHeap || state.isNative() ? state : (Region) state.asSlice(0, 4));
                 if (route.errno) {
                     capture = usable;
                 }
@@ -326,12 +337,12 @@ public final class Route extends Router {
                 if (layout instanceof Group struct) {
                     values[i] = ((Region) given[at + i]).structArgument(struct.size);
                 } else if (layout instanceof AddressLayout) {
-                    values[i] = ((Region) given[at + i]).argument();
+                    values[i] = route.address((Region) given[at + i]);
                 } else {
                     values[i] = bits[at + i];
                 }
             }
-            long result = written == null ? 0 : written.address();
+            long result = written == null ? 0 : route.address(written);
             block = NativeCalls.prepare(route.plan, values, function, capture, result);
             if (block == 0) {
                 throw new OutOfMemoryError("Unable to allocate a native call frame");

@@ -8,9 +8,10 @@ use pliron::{
         attributes::{BoolAttr, IntegerAttr, StringAttr, TypeAttr, VecAttr},
         op_interfaces::{
             BranchOpInterface, IsTerminatorInterface, NOpdsInterface, NResultsInterface,
-            NSuccsInterface, OneResultInterface, OneSuccInterface,
+            NSuccsInterface, OneRegionInterface, OneResultInterface, OneSuccInterface,
+            SingleBlockRegionInterface,
         },
-        ops::FuncOp,
+        ops::{FuncOp, ModuleOp},
         types::{FP32Type, FP64Type, IntegerType, Signedness},
     },
     common_traits::Verify,
@@ -19,6 +20,7 @@ use pliron::{
     identifier::Identifier,
     irfmt::parsers::quoted_string_parser,
     irfmt::printers::quoted,
+    linked_list::ContainsLinkedList,
     linked_list::LinkedList,
     op::Op,
     operation::Operation,
@@ -414,15 +416,26 @@ impl NativeKind {
     }
 }
 
-/// The class whose `native` methods are loads and stores at an address. Only the library names it.
+/// The class whose `native` methods are loads and stores outside the heap, or in a primitive array
+/// through a segment over it. Only the library names it.
 pub const NATIVE_MEMORY: &str = "brolga/internal/NativeMemory";
 
 /// A method of [`NATIVE_MEMORY`] that the lifter turns into an op. The method checks nothing, so
 /// each caller has already checked the address.
+///
+/// An access takes a base and a number and reaches `base + number`. The base is null for memory
+/// outside the heap, and the number is then the address. Otherwise it is an array that
+/// [`JavaHeapBaseOp`] gave, and the number counts from the start of its object. So whatever holds
+/// an address in the heap holds the array, which the collector's stack maps then list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NativeAccess {
     Load(NativeKind),
     Store(NativeKind),
+    /// The array itself, as the base of accesses through a segment over it.
+    HeapBase,
+    /// The argument, which is 0 or null in every segment of a program with no segment over an
+    /// array.
+    HeapOnly,
 }
 
 impl NativeAccess {
@@ -431,18 +444,20 @@ impl NativeAccess {
             return None;
         }
         Some(match (name, descriptor) {
-            ("getByte", "(J)B") => Self::Load(NativeKind::Byte),
-            ("getShort", "(J)S") => Self::Load(NativeKind::Short),
-            ("getInt", "(J)I") => Self::Load(NativeKind::Int),
-            ("getLong", "(J)J") => Self::Load(NativeKind::Long),
-            ("getFloat", "(J)F") => Self::Load(NativeKind::Float),
-            ("getDouble", "(J)D") => Self::Load(NativeKind::Double),
-            ("putByte", "(JB)V") => Self::Store(NativeKind::Byte),
-            ("putShort", "(JS)V") => Self::Store(NativeKind::Short),
-            ("putInt", "(JI)V") => Self::Store(NativeKind::Int),
-            ("putLong", "(JJ)V") => Self::Store(NativeKind::Long),
-            ("putFloat", "(JF)V") => Self::Store(NativeKind::Float),
-            ("putDouble", "(JD)V") => Self::Store(NativeKind::Double),
+            ("getByte", "(Ljava/lang/Object;J)B") => Self::Load(NativeKind::Byte),
+            ("getShort", "(Ljava/lang/Object;J)S") => Self::Load(NativeKind::Short),
+            ("getInt", "(Ljava/lang/Object;J)I") => Self::Load(NativeKind::Int),
+            ("getLong", "(Ljava/lang/Object;J)J") => Self::Load(NativeKind::Long),
+            ("getFloat", "(Ljava/lang/Object;J)F") => Self::Load(NativeKind::Float),
+            ("getDouble", "(Ljava/lang/Object;J)D") => Self::Load(NativeKind::Double),
+            ("putByte", "(Ljava/lang/Object;JB)V") => Self::Store(NativeKind::Byte),
+            ("putShort", "(Ljava/lang/Object;JS)V") => Self::Store(NativeKind::Short),
+            ("putInt", "(Ljava/lang/Object;JI)V") => Self::Store(NativeKind::Int),
+            ("putLong", "(Ljava/lang/Object;JJ)V") => Self::Store(NativeKind::Long),
+            ("putFloat", "(Ljava/lang/Object;JF)V") => Self::Store(NativeKind::Float),
+            ("putDouble", "(Ljava/lang/Object;JD)V") => Self::Store(NativeKind::Double),
+            ("heapBase", "(Ljava/lang/Object;)Ljava/lang/Object;") => Self::HeapBase,
+            ("heapOnly", "(Ljava/lang/Object;)Ljava/lang/Object;" | "(J)J") => Self::HeapOnly,
             _ => return None,
         })
     }
@@ -1046,24 +1061,31 @@ impl JavaViewStoreOp {
     }
 }
 
-/// Loads from an address outside the heap. It cannot throw, so what makes the address safe to
-/// read runs before it. It reads no field, static or array element.
+/// Loads from a base and a number (see [`NativeAccess`]). It cannot throw, so what makes the
+/// address safe to read runs before it. It reads no field or static, and reads an element of a
+/// primitive array only in a module with a [`JavaHeapBaseOp`].
 #[pliron_op(
     name = "java.native_load",
-    format = "$java_native_load_kind $0 `:` type($0)",
-    interfaces = [NOpdsInterface<1>, OneResultInterface],
+    format = "$java_native_load_kind $0 `,` $1 `:` type($0)",
+    interfaces = [NOpdsInterface<2>, OneResultInterface],
     attributes = (java_native_load_kind: StringAttr),
     verifier = "succ",
 )]
 pub struct JavaNativeLoadOp;
 
 impl JavaNativeLoadOp {
-    pub fn new(ctx: &mut Context, kind: NativeKind, address: Value, result_ty: TypeHandle) -> Self {
+    pub fn new(
+        ctx: &mut Context,
+        kind: NativeKind,
+        base: Value,
+        address: Value,
+        result_ty: TypeHandle,
+    ) -> Self {
         let op = Operation::new(
             ctx,
             Self::get_concrete_op_info(),
             vec![result_ty],
-            vec![address],
+            vec![base, address],
             vec![],
             0,
         );
@@ -1080,24 +1102,30 @@ impl JavaNativeLoadOp {
     }
 }
 
-/// Stores to an address outside the heap. It cannot throw, and it writes no field, static or array
-/// element.
+/// Stores to a base and a number (see [`NativeAccess`]). It cannot throw. It writes no field or
+/// static, and writes an element of a primitive array only in a module with a [`JavaHeapBaseOp`].
 #[pliron_op(
     name = "java.native_store",
-    format = "$java_native_store_kind $0 `,` $1",
-    interfaces = [NOpdsInterface<2>, NResultsInterface<0>],
+    format = "$java_native_store_kind $0 `,` $1 `,` $2",
+    interfaces = [NOpdsInterface<3>, NResultsInterface<0>],
     attributes = (java_native_store_kind: StringAttr),
     verifier = "succ",
 )]
 pub struct JavaNativeStoreOp;
 
 impl JavaNativeStoreOp {
-    pub fn new(ctx: &mut Context, kind: NativeKind, address: Value, value: Value) -> Self {
+    pub fn new(
+        ctx: &mut Context,
+        kind: NativeKind,
+        base: Value,
+        address: Value,
+        value: Value,
+    ) -> Self {
         let op = Operation::new(
             ctx,
             Self::get_concrete_op_info(),
             vec![],
-            vec![address, value],
+            vec![base, address, value],
             vec![],
             0,
         );
@@ -1112,6 +1140,69 @@ impl JavaNativeStoreOp {
             .expect("java.native_store must carry java_native_store_kind");
         NativeKind::parse(s.as_str())
     }
+}
+
+/// Gives its operand, a primitive array, as the base of native accesses. It is the only source of a
+/// base that is not null. A module without this op has no segment over an array, so there a native
+/// store and a call to C write no array element, which the optimizer relies on (see
+/// [`heap_segments`]).
+#[pliron_op(
+    name = "java.heap_base",
+    format = "$0 `:` type($0)",
+    interfaces = [NOpdsInterface<1>, OneResultInterface],
+    verifier = "succ",
+)]
+pub struct JavaHeapBaseOp;
+
+impl JavaHeapBaseOp {
+    pub fn new(ctx: &mut Context, array: Value, result_ty: TypeHandle) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![result_ty],
+            vec![array],
+            vec![],
+            0,
+        );
+        Self { op }
+    }
+}
+
+/// Gives its operand. The library passes through it only what is 0 or null in every segment of a
+/// module with no [`JavaHeapBaseOp`], where the optimizer replaces it.
+#[pliron_op(
+    name = "java.heap_only",
+    format = "$0 `:` type($0)",
+    interfaces = [NOpdsInterface<1>, OneResultInterface],
+    verifier = "succ",
+)]
+pub struct JavaHeapOnlyOp;
+
+impl JavaHeapOnlyOp {
+    pub fn new(ctx: &mut Context, value: Value, result_ty: TypeHandle) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![result_ty],
+            vec![value],
+            vec![],
+            0,
+        );
+        Self { op }
+    }
+}
+
+/// Whether some function of `module` can make a segment over an array.
+pub fn heap_segments(ctx: &Context, module: ModuleOp) -> bool {
+    module.get_body(ctx, 0).deref(ctx).iter(ctx).any(|top| {
+        Operation::get_op::<FuncOp>(top, ctx).is_some_and(|func| {
+            func.get_region(ctx).deref(ctx).iter(ctx).any(|bb| {
+                bb.deref(ctx)
+                    .iter(ctx)
+                    .any(|op| Operation::is_op::<JavaHeapBaseOp>(op, ctx))
+            })
+        })
+    })
 }
 
 /// A type a C function takes or returns: the C type that a Java carrier of `java.lang.foreign`
@@ -1224,12 +1315,14 @@ impl CSignature {
 /// platform's C calling convention.
 ///
 /// What may be assumed about it: nothing but its signature. It may read and write any memory
-/// outside the heap, and whatever else the process holds, and it has effects even when its result
+/// outside the heap, the primitive arrays whose addresses a routed `critical(true)` call gives it,
+/// and whatever else the process holds, and it has effects even when its result
 /// is unused, so no pass may remove, merge, repeat or move it across a load or store. It counts
 /// as a call to the load eliminator. It leaves no exception pending. C can call Java back, which
 /// runs any code and collects, so the references live across it are in its stack map; no Java
-/// thread switches during it, and C is given no heap address. What makes the address and the
-/// arguments safe runs before it.
+/// thread switches during it. No operand is a heap address: a `critical(true)` call puts one in the
+/// block of a routed call, whose frame holds the segment and reads it after the call. What makes
+/// the address and the arguments safe runs before it.
 #[pliron_op(
     name = "java.c_call",
     format = "$java_c_call_signature `(` operands(CharSpace(`,`)) `)`",
@@ -4356,6 +4449,8 @@ mod tests {
         "JavaUnaryOp",
         "JavaNativeLoadOp",
         "JavaNativeStoreOp",
+        "JavaHeapBaseOp",
+        "JavaHeapOnlyOp",
         "JavaViewLoadOp",
         "JavaViewStoreOp",
         "JavaCCallOp",

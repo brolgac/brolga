@@ -1473,6 +1473,8 @@ mod tests {
         "JavaMultiNewArrayOp",
         "JavaNativeLoadOp",
         "JavaNativeStoreOp",
+        "JavaHeapBaseOp",
+        "JavaHeapOnlyOp",
         "JavaNewArrayOp",
         "JavaNewOp",
         "JavaNonnullFoldCheckOp",
