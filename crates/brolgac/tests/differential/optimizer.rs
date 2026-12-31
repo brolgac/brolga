@@ -2025,6 +2025,13 @@ fn array_store_checks_are_elided_only_where_proven() {
     assert!(store.contains("\"typechecked\""), "{store}");
 }
 
+/// A branch that a type test decides, over every kind of type, with null, and with the answer used
+/// a second time or far from the test.
+#[test]
+fn type_tests_decide_branches_as_on_openjdk() {
+    assert_fixture_parity_all_modes("InstanceOfBranches", &[]);
+}
+
 /// Runs of class tests load the class id once, and the first matching case still wins.
 #[test]
 fn class_switches_with_nested_guards_match_openjdk() {
