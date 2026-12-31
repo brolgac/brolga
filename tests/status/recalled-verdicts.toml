@@ -11390,3 +11390,30 @@ verdict = "forced"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
 reason = "ZipWriteCalls distinguishes closed, bad range, empty and missing-entry cases in the submitted order."
 
+
+[[verdict]]
+file = "jstdlib/brolga/internal/EngineCache.java"
+method = "EngineCache.put(boolean,WeakReference<T>)"
+sha256 = "ebb01e265255a13af25e0a39fd140be5843e40f4e6acd77d50802554629e35da"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Keeps an engine for the next compressor or decompressor, in one of two fields: one for raw data, one for data with a header. The cache is our own design, and the method is a single line."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/ZipCompressor.java"
+method = "ZipCompressor.run(boolean,int,int,int)"
+sha256 = "b935bb1ca76ace2a9b73734ef8746274687281513e7a6e05874267f84fe49654"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Compresses the input in small pieces and lets other threads run in between. It passes the pieces to zlib-rs in the way our runtime needs, and copies the output later when it lies over the input."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/InflaterInputStream.java"
+method = "InflaterInputStream.awaitInflate()"
+sha256 = "0c391df01a521033184a1e0822c6acbf06b5857d872f8ac228ac7dcf0e01d4ab"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Waits until another thread's decompression with the same Inflater has finished. Our scheduler needs this, because threads take turns during a long decompression."
