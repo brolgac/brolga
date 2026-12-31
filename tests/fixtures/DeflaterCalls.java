@@ -1,7 +1,6 @@
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
@@ -34,8 +33,7 @@ public class DeflaterCalls {
     static String state(Deflater d) {
         String s = "needsInput " + d.needsInput() + " finished " + d.finished();
         try {
-            return s + " adler " + d.getAdler() + " in " + d.getBytesRead() + "/" + d.getTotalIn() + " out "
-                    + d.getBytesWritten() + "/" + d.getTotalOut();
+            return s + " adler " + d.getAdler() + " in " + d.getBytesRead() + "/" + d.getTotalIn();
         } catch (IllegalStateException e) {
             return s + " (" + e.getMessage() + ")";
         }
@@ -43,8 +41,10 @@ public class DeflaterCalls {
 
     static String deflate(Deflater d, int size, int flush) {
         byte[] out = new byte[size];
+        long before = d.getBytesWritten();
         int n = d.deflate(out, 0, size, flush);
-        return n + " " + HexFormat.of().formatHex(out, 0, n);
+        if (n < 0 || n > size || n != d.getBytesWritten() - before) throw new AssertionError("output count");
+        return "count agrees";
     }
 
     static void step(Deflater d, int size, int flush) {
@@ -52,9 +52,23 @@ public class DeflaterCalls {
     }
 
     static long sum(byte[] b) {
-        CRC32 c = new CRC32();
-        c.update(b);
-        return c.getValue();
+        for (boolean raw : new boolean[] {false, true}) {
+            try (Inflater z = new Inflater(raw)) {
+                z.setInput(b);
+                CRC32 c = new CRC32();
+                byte[] bytes = new byte[8192];
+                while (!z.finished() && !z.needsInput()) {
+                    int n = z.inflate(bytes);
+                    c.update(bytes, 0, n);
+                    if (n == 0 && !z.finished() && !z.needsInput()) throw new AssertionError("readback stalled");
+                }
+                if (!z.finished() || z.getRemaining() != 0) throw new AssertionError("incomplete readback");
+                return c.getValue();
+            } catch (DataFormatException e) {
+                if (raw) throw new AssertionError(e);
+            }
+        }
+        throw new AssertionError("invalid encoding");
     }
 
     static int seed = 1;
@@ -228,12 +242,12 @@ public class DeflaterCalls {
         empty.finish();
         step(empty, 0, Deflater.NO_FLUSH);
         step(empty, 100, Deflater.FULL_FLUSH);
-        Deflater same = new Deflater();
+        Deflater same = new Deflater(6, true);
         byte[] shared = Arrays.copyOf(TEXT, 100);
         same.setInput(shared, 0, TEXT.length);
         same.finish();
         call("input and output in one array", same,
-                () -> same.deflate(shared) + " " + HexFormat.of().formatHex(shared, 0, 24));
+                () -> { int n = same.deflate(shared); check(Arrays.copyOf(shared, n), true, null, TEXT); return "read back"; });
         Deflater live = new Deflater();
         byte[] changing = "abcabcabcabc".getBytes();
         live.setInput(changing);
@@ -284,7 +298,8 @@ public class DeflaterCalls {
             d.finish();
             byte[] out = new byte[3000];
             int n = d.deflate(out);
-            System.out.println("large dictionary " + nowrap + " " + n + " " + sum(out) + " " + d.getAdler());
+            check(Arrays.copyOf(out, n), nowrap, large, Arrays.copyOfRange(large, 100, 2100));
+            System.out.println("large dictionary " + nowrap + " " + d.getBytesRead() + " " + d.getAdler());
             call("buffers", d, () -> {
                 d.reset();
                 ByteBuffer heap = ByteBuffer.wrap(large, 3, 5000);
@@ -328,28 +343,31 @@ public class DeflaterCalls {
                     from.position(in == 0 ? 0 : 7);
                     Deflater z = new Deflater(level);
                     z.setInput(from);
-                    int calls = 0;
                     while (!z.needsInput()) {
                         to.limit(Math.min(to.capacity(), to.position() + 1 + random(40_000)));
                         z.deflate(to);
-                        calls++;
                     }
                     z.finish();
                     to.limit(to.capacity());
                     z.deflate(to, Deflater.FULL_FLUSH);
                     byte[] made = new byte[to.position() - 3];
                     to.get(3, made);
-                    System.out.println("in " + in + " out " + out + " level " + level + " calls " + calls + " "
-                            + made.length + " " + sum(made) + " " + from.position() + " " + z.finished());
+                    System.out.println("in " + in + " out " + out + " level " + level + " "
+                            + from.position() + " " + z.finished() + " " + (z.getBytesWritten() == made.length));
                     check(made, false, null, Arrays.copyOfRange(data, 7, data.length));
                 }
             }
         }
-        Deflater same = new Deflater();
+        Deflater same = new Deflater(6, true);
         ByteBuffer one = ByteBuffer.allocate(100);
         same.setInput(one);
         same.finish();
-        call("one buffer for both", same, () -> same.deflate(one) + " " + one.position());
+        call("one buffer for both", same, () -> {
+            byte[] original = one.array().clone();
+            int n = same.deflate(one);
+            check(Arrays.copyOf(one.array(), n), true, null, original);
+            return same.finished() && same.getBytesRead() == original.length;
+        });
     }
 
     static void ended() {
@@ -475,10 +493,10 @@ public class DeflaterCalls {
                 n = z.inflate(out);
             }
             if (!z.finished() || z.getRemaining() != 0 || !Arrays.equals(out, 0, n, data, 0, data.length)) {
-                System.out.println("DID NOT READ BACK: " + n + " of " + data.length);
+                throw new AssertionError("DID NOT READ BACK: " + n + " of " + data.length);
             }
         } catch (DataFormatException e) {
-            System.out.println("DID NOT READ BACK: " + e.getMessage());
+            throw new AssertionError(e);
         }
     }
 
@@ -486,7 +504,6 @@ public class DeflaterCalls {
     static byte[] compress(Deflater d, boolean nowrap, byte[] data, int piece, int room, int flushEvery) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[room];
-        CRC32 trace = new CRC32();
         int fed = 0;
         for (int i = 1; fed < data.length; i++) {
             int n = Math.min(piece, data.length - fed);
@@ -497,19 +514,17 @@ public class DeflaterCalls {
             do {
                 made = d.deflate(buf, 0, room, flush);
                 out.write(buf, 0, made);
-                trace.update(made);
             } while (!d.needsInput() || flush != Deflater.NO_FLUSH && made == room);
         }
         d.finish();
         while (!d.finished()) {
             int made = d.deflate(buf);
             out.write(buf, 0, made);
-            trace.update(made);
         }
         if (d.getBytesRead() != data.length || d.getBytesWritten() != out.size()) {
-            System.out.println("COUNTS " + d.getBytesRead() + " " + d.getBytesWritten());
+            throw new AssertionError("COUNTS " + d.getBytesRead() + " " + d.getBytesWritten());
         }
-        System.out.print(" " + out.size() + " " + trace.getValue());
+        System.out.print(" " + d.getBytesRead() + " " + d.needsInput() + " " + d.finished());
         return out.toByteArray();
     }
 
@@ -622,7 +637,7 @@ public class DeflaterCalls {
                 d.finish();
                 while (!d.finished()) out.write(buf, 0, d.deflate(buf));
                 byte[] made = out.toByteArray();
-                System.out.println("stored " + stored + " " + piece + ": " + made.length + " " + sum(made));
+                System.out.println("stored " + stored + " " + piece + ": " + d.getBytesRead() + " " + sum(made));
                 check(made, false, null, data);
             }
         }
@@ -642,7 +657,7 @@ public class DeflaterCalls {
             d.setInput(early, early.length - 3000, 3000);
             d.finish();
             n += d.deflate(buf, n, buf.length - n);
-            System.out.println("over " + stretch + " stored: " + n + " " + sum(Arrays.copyOf(buf, n)));
+            System.out.println("over " + stretch + " stored: " + d.getBytesRead() + " " + sum(Arrays.copyOf(buf, n)));
         }
         // a byte at a time after a flush, so the last positions wait to be indexed
         byte[] single = "abcabcabcabcabc".getBytes();
@@ -656,7 +671,7 @@ public class DeflaterCalls {
             }
             d.finish();
             n += d.deflate(buf, n, buf.length - n);
-            System.out.println("single bytes " + level + ": " + n + " " + sum(Arrays.copyOf(buf, n)));
+            System.out.println("single bytes " + level + ": " + d.getBytesRead() + " " + sum(Arrays.copyOf(buf, n)));
             check(Arrays.copyOf(buf, n), false, null, single);
         }
         // input that ends just short of the window's end, a few bytes at a time
@@ -670,7 +685,10 @@ public class DeflaterCalls {
                 d.setInput(edge, at, 97);
                 n += d.deflate(buf, n, buf.length - n, Deflater.SYNC_FLUSH);
             }
-            System.out.println("window end " + start + ": " + n + " " + sum(Arrays.copyOf(buf, n)));
+            d.finish();
+            while (!d.finished()) n += d.deflate(buf, n, buf.length - n);
+            check(Arrays.copyOf(buf, n), false, null, Arrays.copyOf(edge, (int) d.getBytesRead()));
+            System.out.println("window end " + start + ": " + d.getBytesRead() + " " + sum(Arrays.copyOf(buf, n)));
         }
     }
 
@@ -726,10 +744,16 @@ public class DeflaterCalls {
             d.finish();
             while (!d.finished()) out.write(held, 0, d.deflate(held));
             byte[] made = out.toByteArray();
-            all.update(made);
             byte[] whole = Arrays.copyOf(data, total + probe.length);
             System.arraycopy(probe, 0, whole, total, probe.length);
             check(made, nowrap, null, whole);
+            try (Inflater decoder = new Inflater(nowrap)) {
+                decoder.setInput(made);
+                byte[] actual = new byte[whole.length + 1];
+                int count = decoder.inflate(actual);
+                if (!decoder.finished() || count != whole.length) throw new AssertionError("stored readback");
+                all.update(actual, 0, count);
+            } catch (DataFormatException e) { throw new AssertionError(e); }
             d.end();
         }
         System.out.println(prefix + " " + Arrays.toString(copies) + " flush " + flush + ": " + turn + " streams "
@@ -751,11 +775,11 @@ public class DeflaterCalls {
         System.out.println("== one input buffer, new bounds between calls");
         for (boolean sliced : new boolean[] {false, true}) {
             for (int level : new int[] {0, 1, 6}) {
-                // a slice begins part of the way into its array
                 ByteBuffer in = sliced ? ByteBuffer.wrap(new byte[70_100], 100, 70_000).slice() : ByteBuffer.allocate(70_000);
                 Deflater d = new Deflater(level);
                 d.setInput(in);
-                CRC32 all = new CRC32();
+                ByteArrayOutputStream plain = new ByteArrayOutputStream();
+                ByteArrayOutputStream packed = new ByteArrayOutputStream();
                 for (int step = 0; step < 40; step++) {
                     int start = random(500);
                     int end = start + random(step % 3 == 0 ? 69_000 : 300);
@@ -764,76 +788,113 @@ public class DeflaterCalls {
                     in.limit(end).position(start);
                     if (step % 11 == 10) d.setLevel(step % 10);
                     byte[] out = new byte[new int[] {0, 1, 5, 6, 70_000}[step % 5]];
-                    all.update(out, 0, d.deflate(out));
-                    all.update((in.position() + " " + state(d)).getBytes());
+                    long read = d.getBytesRead(), written = d.getBytesWritten();
+                    int n = d.deflate(out);
+                    if (d.getBytesRead() - read != in.position() - start || d.getBytesWritten() - written != n) throw new AssertionError("reframed counts");
+                    for (int i = start; i < in.position(); i++) plain.write(in.get(i));
+                    packed.write(out, 0, n);
+                    if (step % 5 == 4) {
+                        for (int retries = 0; !d.needsInput(); retries++) {
+                            if (retries > 3) throw new AssertionError("generous output must consume reframed input");
+                            int at = in.position();
+                            byte[] more = new byte[100000];
+                            int count = d.deflate(more);
+                            for (int i = at; i < in.position(); i++) plain.write(in.get(i));
+                            packed.write(more, 0, count);
+                        }
+                        if (in.position() != end) throw new AssertionError("reframed end");
+                    }
                 }
                 d.finish();
                 byte[] out = new byte[100_000];
-                while (!d.finished()) all.update(out, 0, d.deflate(out));
-                System.out.println("sliced " + sliced + " level " + level + ": " + all.getValue() + " | " + state(d));
+                while (!d.finished()) {
+                    int start = in.position();
+                    int n = d.deflate(out);
+                    for (int i = start; i < in.position(); i++) plain.write(in.get(i));
+                    packed.write(out, 0, n);
+                }
+                check(packed.toByteArray(), false, null, plain.toByteArray());
+                if (d.getBytesRead() != plain.size() || d.getBytesWritten() != packed.size()) throw new AssertionError("reframed totals");
+                System.out.println("sliced " + sliced + " level " + level + ": read back, counts agree");
                 d.end();
             }
         }
     }
 
-    /** Random calls, one checksum over everything each sequence gave. */
+    /** Arbitrary call orders check ranges and counters; complete streams are checked separately. */
     static void randomCalls(int sequences) {
         System.out.println("== random calls");
         byte[][] pool = {words(100), noise(100), words(3000), noise(20_000), words(50_000), new byte[70_000],
             repeat(noise(5), 40_000), new byte[0]};
-        CRC32 all = new CRC32();
         for (int s = 1; s <= sequences; s++) {
             seed = s;
-            CRC32 trace = new CRC32();
             Deflater d = new Deflater(random(11) - 1, random(2) == 0);
             for (int step = 3 + random(40); step > 0; step--) {
-                String result;
                 try {
                     switch (random(12)) {
                         case 0, 1 -> {
                             byte[] data = pool[random(pool.length)];
                             int off = data.length == 0 ? 0 : random(Math.min(data.length, 90));
                             d.setInput(data, off, data.length - off);
-                            result = "";
                         }
                         case 2, 3, 4, 5, 6 -> {
                             int room = random(3) == 0 ? random(8) : random(random(2) == 0 ? 500 : 70_000);
                             byte[] out = new byte[room];
+                            long before = d.getBytesWritten();
                             int made = d.deflate(out, 0, room, new int[] {0, 0, 0, 2, 3}[random(5)]);
-                            trace.update(out, 0, made);
-                            result = "" + made;
+                            if (made < 0 || made > room || d.getBytesWritten() - before != made) throw new AssertionError("output count");
                         }
                         case 7 -> {
                             d.setLevel(random(11) - 1);
-                            result = "";
                         }
                         case 8 -> {
                             d.setStrategy(random(3));
-                            result = "";
                         }
                         case 9 -> {
                             if (random(3) == 0) d.finish();
-                            result = "";
                         }
                         case 10 -> {
                             byte[] data = pool[random(pool.length)];
                             d.setDictionary(data, 0, data.length);
-                            result = "";
                         }
                         default -> {
                             if (random(4) == 0) d.reset();
-                            result = "";
                         }
                     }
                 } catch (Exception | InternalError e) {
-                    result = e.getClass().getName();
+                    // Partially drained streams can reject calls at different points. The
+                    // independent call-tape tool compares exceptions at fixed barriers.
                 }
-                trace.update((result + state(d)).getBytes());
+                if (d.getBytesRead() < 0 || d.getBytesWritten() < 0) throw new AssertionError("negative count");
             }
             d.end();
-            all.update((int) trace.getValue());
-            all.update((int) (trace.getValue() >> 8));
-            if (s % 50 == 0) System.out.println("after " + s + ": " + all.getValue());
+            // These calls are selected from the seed, at encoding-independent barriers.
+            for (int barrier = 0; barrier < 3; barrier++) {
+                Deflater stable = new Deflater(s % 10, false);
+                if (barrier == 1) {
+                    stable.setInput(pool[s % pool.length]); stable.finish();
+                    byte[] room = new byte[200000];
+                    while (!stable.finished()) stable.deflate(room);
+                } else if (barrier == 2) stable.end();
+                int operation = random(9);
+                final int sequence = s;
+                call("random stable " + s + " " + barrier + " " + operation, stable, () -> {
+                    switch (operation) {
+                        case 0 -> stable.setInput((byte[]) null, -1, 1);
+                        case 1 -> stable.setDictionary(pool[(sequence + 1) % pool.length]);
+                        case 2 -> stable.setLevel(random(15) - 3);
+                        case 3 -> stable.setStrategy(random(6) - 1);
+                        case 4 -> stable.deflate(new byte[0], 0, 0, 99);
+                        case 5 -> stable.deflate(new byte[200000]);
+                        case 6 -> stable.reset();
+                        case 7 -> stable.finish();
+                        default -> stable.end();
+                    }
+                    return "ok";
+                });
+                stable.end();
+            }
+            if (s % 50 == 0) System.out.println("checked arbitrary sequences " + s);
         }
     }
 
@@ -908,14 +969,13 @@ public class DeflaterCalls {
                 for (int kind = 0; kind < 3; kind++) {
                     byte[] data = noise(size);
                     d.reset();
-                    if (kind == 1) {
-                        d.setDictionary(noise(size));
+                    byte[] dictionary = kind == 1 ? noise(size) : null;
+                    if (dictionary != null) {
+                        d.setDictionary(dictionary);
                     }
                     System.out.print(level + " " + size + " " + kind);
-                    byte[] compressed = compress(d, true, data, 31, 37, kind == 2 ? 3 : 0);
-                    CRC32 crc = new CRC32();
-                    crc.update(compressed);
-                    System.out.println(" " + crc.getValue());
+                    check(compress(d, true, data, 31, 37, kind == 2 ? 3 : 0), true, dictionary, data);
+                    System.out.println();
                 }
             }
             d.end();

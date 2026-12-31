@@ -10412,3 +10412,87 @@ fn common_pool_properties_are_read_as_openjdk_reads_them() {
         assert_fixture_parity_all_modes("ForkJoinProperties", &[("JAVA_TOOL_OPTIONS", &options)]);
     }
 }
+
+#[test]
+fn deflater_shutdown_finishes_and_closes_while_the_sink_is_waiting() {
+    let fixture = ModalFixture::new("DeflaterShutdown");
+    for mode in ["gzipFinish", "gzipClose", "zipFinish", "zipClose"] {
+        let steps = when_ready(mode, libc::SIGTERM).steps;
+        let control = signalled_process(
+            fixture.command(None, mode, &[]),
+            &steps,
+            "DeflaterShutdown JVM control",
+        );
+        assert!(String::from_utf8_lossy(&control.stdout).contains("hook whole"));
+        for how in fixture.compiled(true) {
+            let what = fixture.what(how, mode);
+            let cmd = fixture.command(Some(how), mode, &[]);
+            let (stdout, mut actual) =
+                test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                    follow_steps(output, input, signal, stop, &steps)
+                });
+            actual.stdout = stdout;
+            assert_same_output(&what, &actual, &control);
+        }
+    }
+}
+
+#[test]
+fn deflater_shutdown_callbacks_do_not_keep_a_private_lock() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    for mode in [
+        "sinkFinish",
+        "sinkFlush",
+        "sinkClose",
+        "sinkWrite",
+        "sourceClose",
+        "overrideFinish",
+        "overrideClose",
+    ] {
+        deflater_callback_shutdown_matches(&fixture, mode);
+    }
+}
+
+fn deflater_callback_shutdown_matches(fixture: &ModalFixture, mode: &'static str) {
+    let steps = when_ready(mode, libc::SIGTERM).steps;
+    let control = signalled_process(
+        fixture.command(None, mode, &[]),
+        &steps,
+        "DeflaterCallbackShutdown JVM",
+    );
+    assert!(String::from_utf8_lossy(&control.stdout).contains("hook done"));
+    for how in fixture.compiled(true) {
+        let what = fixture.what(how, mode);
+        let cmd = fixture.command(Some(how), mode, &[]);
+        let (stdout, mut actual) =
+            test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                follow_steps(output, input, signal, stop, &steps)
+            });
+        actual.stdout = stdout;
+        assert_same_output(&what, &actual, &control);
+    }
+}
+
+#[test]
+fn gzip_shutdown_idle_finish_does_not_wait_for_the_stream_monitor() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    deflater_callback_shutdown_matches(&fixture, "gzipIdleHookFinish");
+}
+
+#[test]
+fn gzip_shutdown_idle_close_does_not_wait_for_the_stream_monitor() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    deflater_callback_shutdown_matches(&fixture, "gzipIdleHookClose");
+}
+
+#[test]
+fn gzip_shutdown_write_finish_does_not_wait_for_the_stream_monitor() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    deflater_callback_shutdown_matches(&fixture, "gzipHookFinish");
+}
+
+#[test]
+fn gzip_shutdown_write_close_does_not_wait_for_the_stream_monitor() {
+    let fixture = ModalFixture::new("DeflaterCallbackShutdown");
+    deflater_callback_shutdown_matches(&fixture, "gzipHookClose");
+}

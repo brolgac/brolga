@@ -83,6 +83,11 @@ inflater given unchecked close busy: [write] SINK SHUT ok closed live [write(int
 inflater given unchecked target close: [write] SINK ok ok closed live [write(int)] SINK ok ok closed live [write nothing] SINK ok ok closed live [finish] SINK ok ok closed live [flush] SINK ok ok closed live [close] SINK ok ok closed live
 inflater given unchecked target close busy: [write] SINK ok ok closed live [write(int)] SINK ok ok closed live [write nothing] SINK ok ok closed live [finish] SINK ok ok closed live [flush] SINK ok ok closed live [close] SINK ok ok closed live
 == driven by the program
+gzip write fed: END open
+gzip write(int) fed: END open
+gzip finish fed: END open
+gzip flush fed: ok open
+gzip close fed: END closed
 write: END open
 write fed: END open
 write(int): END open

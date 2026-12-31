@@ -553,8 +553,8 @@ fixtures = ["InflaterCalls", "GzipStreams", "InflaterDamage"]
 [[runtime]]
 name = "`java.util.zip` compression"
 status = "supported"
-note = "`Deflater`, `DeflaterInputStream`, `DeflaterOutputStream`, `InflaterOutputStream` and `GZIPOutputStream`, with the JVM's compressed bytes (where the JVM links zlib 1.3.1), counts, exceptions and messages. The compressor is zlib's, translated to Java; each `Deflater` holds about 270 KiB until it is ended or collected. A raw (`nowrap`) `Deflater` takes a new dictionary only right after a flush or a reset, as zlib's manual asks. Once a `DeflaterOutputStream` or `GZIPOutputStream` has been asked to finish, also when that `finish` or `close` failed, its `write` methods throw `IOException` until the compressor is reset, and so they do once the program has driven the compressor to the last block itself; `finish` and `close` throw it rather than go on when the compressor then holds input, and `close` still closes the other stream. A `DeflaterInputStream` whose compressor the program has driven into its last block hands over what the compressor still holds and then throws `IOException` if the compressor has been given more, from the source or by the program; with no more it reads to the end. `finish` of an `InflaterOutputStream` that made its own decompressor does not end it, so the stream can still be written to (fixture `DeflaterStreamsEnded`)."
-fixtures = ["DeflaterCalls", "DeflaterStreams", "DeflaterStreamsEnded"]
+note = "`Deflater`, `DeflaterInputStream`, `DeflaterOutputStream`, `InflaterOutputStream` and `GZIPOutputStream`, with streaming input, checksums, counts and exceptions. Compressed bytes and lengths can differ from the JVM. The compressor uses zlib-rs; its stream and engine storage live in one ordinary byte array of about 380 kB, charged to the Java heap and collected with an abandoned `Deflater`. A raw (`nowrap`) `Deflater` takes a new dictionary only right after a flush or a reset, as zlib's manual asks. Once a `DeflaterOutputStream` or `GZIPOutputStream` has been asked to finish, also when that `finish` or `close` failed, its `write` methods throw `IOException` until the compressor is reset, and so they do once the program has driven the compressor to the last block itself; `finish` and `close` throw it rather than go on when the compressor then holds input, and `close` still closes the other stream. A `DeflaterInputStream` whose compressor the program has driven into its last block hands over what the compressor still holds and then throws `IOException` if the compressor has been given more, from the source or by the program; with no more it reads to the end. `finish` of an `InflaterOutputStream` that made its own decompressor does not end it, so the stream can still be written to (fixture `DeflaterStreamsEnded`)."
+fixtures = ["DeflaterCalls", "DeflaterStreams", "DeflaterStreamsEnded", "DeflaterBehavior", "DeflaterLifetime", "DeflaterHeap", "DeflaterParameterTransitions", "DeflaterOverlap", "DeflaterTurns"]
 
 [[runtime]]
 covers = { packages = ["java/util/zip"] }
@@ -2797,3 +2797,21 @@ category = "unsupported"
 decision = "0228"
 text = "After close(), the socket's other calls and its kept streams go on refusing as a plain socket's do: read, skip, available, shutdownInput and shutdownOutput throw SocketException, while flush returns, and isInputShutdown and isOutputShutdown keep their values. A startHandshake that begins after the first handshake is done throws SSLException; its documentation says: \"Some protocols may not support multiple handshakes on an existing socket and may throw an IOException.\" One that overlaps the first returns with it."
 fixtures = ["TlsStreams", "TlsSurface"]
+
+[[difference]]
+row = "`java.util.zip` compression"
+category = "allowed"
+decision = "0272"
+text = "Compressed bytes and compressed lengths can differ from the JVM's. At level 1 the output was 22 to 39% larger in our measurements; level 2 gives about the size of the JVM's level 1 or less. At the default level the difference is a few percent either way. The same input is recovered by Inflater; input counts and checksums describe that input."
+quote = "Compresses the input data and fills the specified buffer with compressed data."
+page = "java.base/java/util/zip/Deflater.html"
+tests = ["crates/brolgac/tests/differential/io.rs::deflater_roundtrips_and_counts_match_openjdk"]
+
+[[difference]]
+row = "`java.util.zip` compression"
+category = "allowed"
+decision = "0272"
+text = "When input and output overlap, deflate compresses the input bytes as they are when each call starts, including bytes that an earlier call's output has overwritten. The JVM's result for overlapping buffers may not decompress to the input."
+quote = "Compresses the input data and fills the specified buffer with compressed data."
+page = "java.base/java/util/zip/Deflater.html"
+tests = ["crates/brolgac/tests/differential/io.rs::overlapping_deflate_buffers_preserve_the_input_of_each_call"]

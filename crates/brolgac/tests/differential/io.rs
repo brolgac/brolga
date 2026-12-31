@@ -671,6 +671,11 @@ fn deflater_streams_match_openjdk() {
     assert_fixture_parity_all_modes("DeflaterStreams", &[]);
 }
 
+#[test]
+fn inflater_stream_calls_preserve_decoder_contracts() {
+    assert_fixture_parity_all_modes("InflaterStreamContracts", &[]);
+}
+
 /// The compressing streams after a finish or a close that failed, and on a compressor the program
 /// drove into its last block: every call returns, and data that cannot be taken is refused.
 #[test]
@@ -679,6 +684,24 @@ fn deflater_streams_refuse_data_past_the_last_block() {
         "DeflaterStreamsEnded",
         include_str!("../../../../tests/fixtures/DeflaterStreamsEnded.expected"),
     );
+}
+
+/// After a failed write in `GZIPOutputStream.finish()`, only an `IOException` ends the compressor.
+#[test]
+fn gzip_finish_ends_its_compressor_only_after_an_io_exception() {
+    assert_fixture_parity_all_modes("GzipFinishFailures", &[]);
+}
+
+/// How `GZIPOutputStream.finish()` splits its last bytes and the trailer into writes.
+#[test]
+fn gzip_last_writes_match_openjdk() {
+    assert_fixture_parity_all_modes("GzipLastWrites", &[]);
+}
+
+/// `GZIPOutputStream.finish` on a compressor the program finished or drained itself.
+#[test]
+fn gzip_finish_after_the_program_finished_the_compressor_matches_openjdk() {
+    assert_fixture_parity_all_modes("GzipOtherFinish", &[]);
 }
 
 #[test]
@@ -3264,4 +3287,183 @@ fn a_programs_own_basic_login_stays_back_where_the_scheme_is_disabled() {
         String::from_utf8_lossy(&run.stdout),
         include_str!("../../../../tests/fixtures/UrlHttpOwnLogin.expected"),
     );
+}
+
+#[test]
+fn deflater_roundtrips_and_counts_match_openjdk() {
+    assert_fixture_parity_all_modes("DeflaterBehavior", &[]);
+}
+
+#[test]
+fn deflater_gives_turns_during_one_public_call() {
+    assert_fixture_parity_all_modes("DeflaterTurns", &[]);
+}
+
+#[test]
+fn abandoned_deflaters_and_task_local_streams_match_openjdk() {
+    assert_fixture_parity_all_modes("DeflaterLifetime", &[]);
+}
+
+#[test]
+fn deflater_heap_exhaustion_recovers_and_abandonment_reuses_storage() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("DeflaterHeap.java")]],
+        workdir.path(),
+    );
+    for (mode, maximum) in [("pressure", "8m"), ("small", "16m")] {
+        check_natively_in_all_modes_within(
+            workdir.path(),
+            "DeflaterHeap",
+            &[("DEFLATER_HEAP_MODE", mode), ("BROLGA_MAX_HEAP", maximum)],
+            None,
+            |label, run| {
+                assert!(
+                    run.status.success() && run.stderr.is_empty(),
+                    "{mode} {label}: {}",
+                    String::from_utf8_lossy(&run.stderr)
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn deflater_parameter_changes_survive_finish_and_reset() {
+    assert_fixture_parity_all_modes("DeflaterParameterTransitions", &[]);
+}
+
+#[test]
+fn overlapping_deflate_buffers_preserve_the_input_of_each_call() {
+    assert_native_output_all_modes(
+        "DeflaterOverlap",
+        include_str!("../../../../tests/fixtures/DeflaterOverlap.expected"),
+    );
+}
+
+#[test]
+fn deflater_stream_payloads_match_openjdk() {
+    assert_fixture_parity_all_modes("DeflaterStreamPayloads", &[]);
+}
+
+#[test]
+fn deflater_reuse_is_independent_of_the_previous_owner() {
+    assert_fixture_parity_all_modes("DeflaterReuse", &[]);
+}
+
+#[test]
+fn deflater_shared_stream_writes_preserve_complete_content() {
+    assert_fixture_parity_all_modes("DeflaterSharedStreams", &[]);
+}
+
+#[test]
+fn deflater_parameter_and_dictionary_boundaries_match_openjdk() {
+    assert_fixture_parity_all_modes("DeflaterBoundaries", &[]);
+}
+
+#[test]
+fn deflater_dictionary_and_overlap_copy_back_give_turns() {
+    let workdir = TempDir::new().expect("create a fixture directory");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("DeflaterLongTurns.java")]],
+        workdir.path(),
+    );
+    let control = oracle::java()
+        .arg("-Xmx1400m")
+        .arg("-cp")
+        .arg(workdir.path())
+        .arg("DeflaterLongTurns")
+        .arg("control")
+        .output()
+        .expect("run the JVM's disjoint-buffer control");
+    assert!(
+        control.status.success(),
+        "{}",
+        String::from_utf8_lossy(&control.stderr)
+    );
+    // The copy must span a time slice even on a fast machine. Collecting every one of its
+    // 262,000 staged pieces would test collection throughput instead of scheduling.
+    check_natively_in_all_modes_within(
+        workdir.path(),
+        "DeflaterLongTurns",
+        &[("JRT_GC_STRESS", "0")],
+        Some(RunLimits {
+            memory_mib: 1536,
+            address_space_mib: 3072,
+            ..RunLimits::DEFAULT
+        }),
+        |label, run| assert_same_output(label, run, &control),
+    );
+}
+
+#[test]
+fn deflater_clones_share_one_resource_lifetime() {
+    assert_fixture_parity_all_modes("DeflaterClones", &[]);
+}
+
+#[test]
+fn deflater_callbacks_do_not_hold_private_locks() {
+    assert_fixture_parity_all_modes("DeflaterCallbacks", &[]);
+}
+
+#[test]
+fn deflater_bounded_stream_steps_do_not_give_turns() {
+    let workdir = TempDir::new().expect("create a fixture directory");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("DeflaterBoundedSteps.java")]],
+        workdir.path(),
+    );
+    let control = oracle::java()
+        .arg("-cp")
+        .arg(workdir.path())
+        .arg("DeflaterBoundedSteps")
+        .arg("control")
+        .output()
+        .expect("run the JVM's bounded-step control");
+    assert!(control.status.success());
+    check_natively_in_all_modes_within(
+        workdir.path(),
+        "DeflaterBoundedSteps",
+        &[],
+        None,
+        |label, run| {
+            assert_same_output(label, run, &control);
+        },
+    );
+}
+
+#[test]
+fn deflater_streams_fill_the_callers_output_buffer() {
+    // The whole input, or a fiftieth of it under GC stress, where each allocation collects.
+    let share = if under_gc_stress() { "50" } else { "1" };
+    assert_fixture_parity_all_modes("DeflaterWriteBuffers", &[("INPUT_SHARE", share)]);
+}
+
+#[test]
+fn deflater_internal_turns_preserve_the_stream_checksum() {
+    let workdir = TempDir::new().expect("create a fixture directory");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("DeflaterStreamTurns.java")]],
+        workdir.path(),
+    );
+    let control = oracle::java()
+        .arg("-cp")
+        .arg(workdir.path())
+        .arg("DeflaterStreamTurns")
+        .arg("control")
+        .output()
+        .expect("run the JVM's completed-write control");
+    assert!(control.status.success());
+    check_natively_in_all_modes_within(
+        workdir.path(),
+        "DeflaterStreamTurns",
+        &[],
+        None,
+        |label, run| assert_same_output(label, run, &control),
+    );
+}
+
+#[test]
+fn deflater_stream_callback_monitors_match_openjdk() {
+    assert_fixture_parity_all_modes("DeflaterStreamMonitors", &[]);
 }

@@ -198,6 +198,16 @@ public abstract class ByteBuffer extends Buffer implements Comparable<ByteBuffer
         return arrayOffsetImpl();
     }
 
+    /** Internal access to a heap buffer's backing array, including read-only views. */
+    public static byte[] __jrtArray(ByteBuffer buffer) {
+        return buffer.arrayImpl();
+    }
+
+    /** Internal backing-array offset, including read-only views. */
+    public static int __jrtArrayOffset(ByteBuffer buffer) {
+        return buffer.arrayOffsetImpl();
+    }
+
     private void checkArrayAccess() {
         if (!hasArrayImpl()) {
             throw new UnsupportedOperationException();

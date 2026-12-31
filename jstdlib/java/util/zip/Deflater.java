@@ -1,12 +1,12 @@
 package java.util.zip;
 
-import brolga.internal.Deflate;
+import brolga.internal.ZipCompressor;
 import java.nio.ByteBuffer;
 import java.nio.ReadOnlyBufferException;
 import java.util.Objects;
 
 /**
- * Compresses data into the zlib or raw deflate format. {@link Deflate} does all the compressing and
+ * Compresses data into the zlib or raw deflate format. {@link ZipCompressor} does all the compressing and
  * counts the bytes. This class holds the caller's input and settings and reports the outcome as
  * the JDK does (probes DeflaterCalls and tests/deflate-compare).
  */
@@ -27,9 +27,12 @@ public class Deflater implements AutoCloseable {
 
     // Keeps one thread's call from running into another's. It is not the Deflater's own monitor:
     // the caller may hold that one, and other threads' calls still run (fixture DeflaterCalls).
-    private final Object lock = new Object();
+    private static final class State {
+        ZipCompressor stream;
+        State(ZipCompressor stream) { this.stream = stream; }
+    }
 
-    private Deflate stream;                 // null once ended
+    private final State state;
     // What is left to compress, from position to limit: the caller's buffer, or its array wrapped.
     private ByteBuffer input = NO_INPUT;
     private int level;
@@ -44,7 +47,7 @@ public class Deflater implements AutoCloseable {
             throw new IllegalArgumentException();
         }
         this.level = level;
-        stream = new Deflate(level, strategy, nowrap);
+        state = new State(ZipCompressor.acquire(level, strategy, nowrap));
     }
 
     public Deflater(int level) {
@@ -57,7 +60,7 @@ public class Deflater implements AutoCloseable {
 
     public void setInput(byte[] input, int off, int len) {
         ByteRange.check(input, off, len);
-        synchronized (lock) {
+        synchronized (state) {
             this.input = ByteBuffer.wrap(input, off, len);
         }
     }
@@ -68,15 +71,15 @@ public class Deflater implements AutoCloseable {
 
     public void setInput(ByteBuffer input) {
         Objects.requireNonNull(input);
-        synchronized (lock) {
+        synchronized (state) {
             this.input = input;
         }
     }
 
     public void setDictionary(byte[] dictionary, int off, int len) {
         ByteRange.check(dictionary, off, len);
-        synchronized (lock) {
-            give(dictionary, null, off, len);
+        synchronized (state) {
+            give(dictionary, off, len);
         }
     }
 
@@ -85,22 +88,18 @@ public class Deflater implements AutoCloseable {
     }
 
     public void setDictionary(ByteBuffer dictionary) {
-        synchronized (lock) {
+        synchronized (state) {
             int position = dictionary.position();
             int len = dictionary.remaining();
-            if (dictionary.hasArray()) {
-                give(dictionary.array(), null, dictionary.arrayOffset() + position, len);
-            } else {
-                give(null, dictionary, position, len);
-            }
+            give(ByteBuffer.__jrtArray(dictionary), ByteBuffer.__jrtArrayOffset(dictionary) + position, len);
             // only a dictionary that was taken is consumed
             dictionary.position(position + len);
         }
     }
 
-    private void give(byte[] array, ByteBuffer buffer, int start, int len) {
-        Deflate open = open();
-        if (open.setDictionary(array, buffer, start, len) != Deflate.Z_OK) {
+    private void give(byte[] array, int start, int len) {
+        ZipCompressor open = open();
+        if (open.setDictionary(array, start, len) != ZipCompressor.Z_OK) {
             throw new IllegalArgumentException();
         }
     }
@@ -112,7 +111,7 @@ public class Deflater implements AutoCloseable {
         if (strategy < DEFAULT_STRATEGY || strategy > HUFFMAN_ONLY) {
             throw new IllegalArgumentException();
         }
-        synchronized (lock) {
+        synchronized (state) {
             settingsChanged |= this.strategy != strategy;
             this.strategy = strategy;
         }
@@ -122,7 +121,7 @@ public class Deflater implements AutoCloseable {
         if (!validLevel(level)) {
             throw new IllegalArgumentException("invalid compression level");
         }
-        synchronized (lock) {
+        synchronized (state) {
             settingsChanged |= this.level != level;
             this.level = level;
         }
@@ -133,19 +132,19 @@ public class Deflater implements AutoCloseable {
     }
 
     public boolean needsInput() {
-        synchronized (lock) {
+        synchronized (state) {
             return !input.hasRemaining();
         }
     }
 
     public void finish() {
-        synchronized (lock) {
+        synchronized (state) {
             finishing = true;
         }
     }
 
     public boolean finished() {
-        synchronized (lock) {
+        synchronized (state) {
             return finished;
         }
     }
@@ -165,8 +164,8 @@ public class Deflater implements AutoCloseable {
     public int deflate(byte[] output, int off, int len, int flush) {
         ByteRange.check(output, off, len);
         checkFlush(flush);
-        synchronized (lock) {
-            return run(output, null, off, len, flush);
+        synchronized (state) {
+            return run(output, off, len, flush);
         }
     }
 
@@ -175,12 +174,11 @@ public class Deflater implements AutoCloseable {
             throw new ReadOnlyBufferException();
         }
         checkFlush(flush);
-        synchronized (lock) {
+        synchronized (state) {
             int position = output.position();
             int len = output.remaining();
-            int written = output.hasArray()
-                    ? run(output.array(), null, output.arrayOffset() + position, len, flush)
-                    : run(null, output, position, len, flush);
+            int written = run(ByteBuffer.__jrtArray(output),
+                    ByteBuffer.__jrtArrayOffset(output) + position, len, flush);
             output.position(position + written);
             return written;
         }
@@ -196,48 +194,37 @@ public class Deflater implements AutoCloseable {
      * One call of zlib: of deflateParams when the settings have changed, else of deflate. Only a
      * deflateParams that succeeds takes the change over, and one that compresses nothing more.
      */
-    private int run(byte[] array, ByteBuffer buffer, int off, int len, int flush) {
-        Deflate open = open();
+    private int run(byte[] array, int off, int len, int flush) {
+        ZipCompressor open = open();
         ByteBuffer from = input;
-        if (from.hasArray()) {
-            open.input = from.array();
-            open.nextIn = from.arrayOffset() + from.position();
-        } else {
-            open.input = null;
-            open.inputBuffer = from;
-            open.nextIn = from.position();
-        }
+        open.input = ByteBuffer.__jrtArray(from);
+        open.nextIn = ByteBuffer.__jrtArrayOffset(from) + from.position();
         open.availIn = from.remaining();
         open.output = array;
-        open.outputBuffer = buffer;
         open.nextOut = off;
         open.availOut = len;
 
         boolean settings = settingsChanged;
-        int result = settings
-                ? open.params(level, strategy)
-                : open.deflate(finishing ? Deflate.Z_FINISH : flush);
-        int consumed = from.remaining() - open.availIn;
-        int written = len - open.availOut;
-        open.input = null;
-        open.inputBuffer = null;
-        open.output = null;
-        open.outputBuffer = null;
-
-        if (result == Deflate.Z_STREAM_ERROR) {
-            throw new InternalError(open.msg);
+        boolean completed = false;
+        try {
+            int result = settings ? open.params(level, strategy)
+                    : open.deflate(finishing ? ZipCompressor.Z_FINISH : flush);
+            int consumed = from.remaining() - open.availIn;
+            int written = len - open.availOut;
+            if (result == ZipCompressor.Z_STREAM_ERROR) throw new InternalError(open.msg);
+            if (settings) settingsChanged = result != ZipCompressor.Z_OK;
+            else if (result == ZipCompressor.Z_STREAM_END) finished = true;
+            from.position(from.position() + consumed);
+            completed = true;
+            return written;
+        } finally {
+            open.clearReferences();
+            if (!completed) open.failed();
         }
-        if (settings) {
-            settingsChanged = result != Deflate.Z_OK;
-        } else if (result == Deflate.Z_STREAM_END) {
-            finished = true;
-        }
-        from.position(from.position() + consumed);
-        return written;
     }
 
     public int getAdler() {
-        synchronized (lock) {
+        synchronized (state) {
             return open().adler;
         }
     }
@@ -247,7 +234,7 @@ public class Deflater implements AutoCloseable {
     }
 
     public long getBytesRead() {
-        synchronized (lock) {
+        synchronized (state) {
             return open().totalIn;
         }
     }
@@ -257,13 +244,13 @@ public class Deflater implements AutoCloseable {
     }
 
     public long getBytesWritten() {
-        synchronized (lock) {
+        synchronized (state) {
             return open().totalOut;
         }
     }
 
     public void reset() {
-        synchronized (lock) {
+        synchronized (state) {
             open().reset();
             input = NO_INPUT;
             finishing = false;
@@ -273,11 +260,13 @@ public class Deflater implements AutoCloseable {
     }
 
     public void end() {
-        synchronized (lock) {
+        synchronized (state) {
             // a second call leaves alone what was set since the first
-            if (stream != null) {
-                stream = null;
+            if (state.stream != null) {
+                ZipCompressor ended = state.stream;
+                state.stream = null;
                 input = NO_INPUT;
+                ended.release();
             }
         }
     }
@@ -288,36 +277,36 @@ public class Deflater implements AutoCloseable {
 
     /** Whether end() was called. */
     boolean ended() {
-        synchronized (lock) {
-            return stream == null;
+        synchronized (state) {
+            return state.stream == null;
         }
     }
 
     /** A stream over this compressor begins to finish it. A reset undoes that. */
     void streamFinishes() {
-        synchronized (lock) {
+        synchronized (state) {
             streamFinished = true;
         }
     }
 
     /** Whether a stream may no longer write: it began to finish, or the last block has begun. */
     boolean closedToStreams() {
-        synchronized (lock) {
-            return streamFinished || stream != null && stream.pastLastBlock();
+        synchronized (state) {
+            return streamFinished || state.stream != null && state.stream.pastLastBlock();
         }
     }
 
     /** Whether there is input that no deflate call would ever take. */
     boolean holdsDeadInput() {
-        synchronized (lock) {
-            return stream != null && !finished && stream.pastLastBlock() && input.hasRemaining();
+        synchronized (state) {
+            return state.stream != null && !finished && state.stream.pastLastBlock() && input.hasRemaining();
         }
     }
 
-    private Deflate open() {
-        if (stream == null) {
+    private ZipCompressor open() {
+        if (state.stream == null) {
             throw new IllegalStateException("Deflater has been closed");
         }
-        return stream;
+        return state.stream;
     }
 }

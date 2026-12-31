@@ -111,7 +111,7 @@ These steer design choices. A brief or a review can cite them by number.
 - **Comments describe present behavior.** No phase or milestone names, and no history of abandoned approaches. Keep them short.
 - **No unnecessary qualifiers in names** ("Simple", "Basic", "Enhanced").
 - **Add dependencies with `cargo add`.** Never write a version number from memory.
-- The runtime's linked dependencies (`[dependencies]`) stay at `libc` and `libm`. Build-script crates under `[build-dependencies]` do not link into programs.
+- The runtime's linked dependencies (`[dependencies]`) stay at `libc`, `libm` and `libz-rs-sys` (zlib-rs, decision 0272). Build-script crates under `[build-dependencies]` do not link into programs.
 - **Verify a library's API against its source** in `~/.cargo/registry` before relying on it.
 - The workspace denies `unsafe_op_in_unsafe_fn` and warns on `undocumented_unsafe_blocks`, `dbg_macro`, `todo` and `unimplemented`, which `clippy -D warnings` turns into errors. Every `unsafe` block carries a `// SAFETY:` comment.
 - `unwrap_used` and `redundant_test_prefix` are on. `clippy.toml` lets test functions unwrap; a test helper outside one writes `.expect("…")` with the invariant.
