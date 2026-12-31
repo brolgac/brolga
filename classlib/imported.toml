@@ -1681,6 +1681,16 @@ licences = ["Apache-2.0"]
 edited = false
 
 [[file]]
+class = "java.nio.channels.ByteChannel"
+path = "java/nio/channels/ByteChannel.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/nio/channels/TByteChannel.java"
+upstream_sha256 = "e82782384a21d57cfe296edccba37f240fbca1ecddd38a8940255c15170f4a17"
+import_sha256 = "a871834696f7f80196b162a28f4dc2c5632bdc428c7db28132ce71fbfa83016e"
+header_sha256 = "0052bf028f989a0dbfaf2ea51fee4256390a9ddc857f029384a6f37786725fbd"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
 class = "java.nio.channels.Channel"
 path = "java/nio/channels/Channel.java"
 upstream = "classlib/src/main/java/org/teavm/classlib/java/nio/channels/TChannel.java"
@@ -1706,6 +1716,16 @@ path = "java/nio/channels/ReadableByteChannel.java"
 upstream = "classlib/src/main/java/org/teavm/classlib/java/nio/channels/TReadableByteChannel.java"
 upstream_sha256 = "bf50e4bed12eef46e0b5075ca47b5d2383734efd2db1e3acda35f7db39620bcb"
 import_sha256 = "e9294b7ce1ef1f10671738182aae4f97ff86d722270b693a5c23b38a825a4fbc"
+header_sha256 = "0052bf028f989a0dbfaf2ea51fee4256390a9ddc857f029384a6f37786725fbd"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
+class = "java.nio.channels.WritableByteChannel"
+path = "java/nio/channels/WritableByteChannel.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/nio/channels/TWritableByteChannel.java"
+upstream_sha256 = "052729f031c427632adc77fc907d6502ca6fc8ef5383b1c95076df3861bfe7b7"
+import_sha256 = "60f2c96fd9a40e1bc17e292e9566407cda7d5daa488781cb8805a161350d6309"
 header_sha256 = "0052bf028f989a0dbfaf2ea51fee4256390a9ddc857f029384a6f37786725fbd"
 licences = ["Apache-2.0"]
 edited = false

@@ -17,6 +17,7 @@ final class SocketHandle {
 
     private long handle = NONE;
     private boolean closed;
+    private boolean optionsKnown;
     /** Whether a connect on the system's socket has failed. */
     private boolean spent;
     /** Whether a connect on it has succeeded, also where the exchange with a proxy then failed. */
@@ -61,6 +62,18 @@ final class SocketHandle {
             handle = opened;
         }
         return handle;
+    }
+
+    /** Opens now, with the program's cooperative socket paths installed. */
+    void openChannel() throws SocketException {
+        handle();
+    }
+
+    /** A channel returns at first progress. Wait for just one byte when the send queue is full. */
+    int send(byte[] bytes, int offset, int length) throws IOException {
+        int n = NativeSockets.send(handle(), bytes, offset, length, onVirtualThread());
+        if (n < 0) throw failure(n, "Write timed out");
+        return n;
     }
 
     private static boolean onVirtualThread() {
@@ -267,6 +280,10 @@ final class SocketHandle {
         }
     }
 
+    void channelShutdown(boolean output) throws SocketException {
+        check(NativeSockets.channelShutdown(handle(), output));
+    }
+
     void shutdown(boolean output) throws SocketException {
         check(NativeSockets.shutdown(handle(), output));
     }
@@ -301,6 +318,17 @@ final class SocketHandle {
             check((int) (value - NativeSockets.OPTION_FAILED));
         }
         return (int) value;
+    }
+
+    // Some operations consult the socket implementation without needing a descriptor here.
+    void noteOptions() {
+        optionsKnown = true;
+    }
+
+    Set<SocketOption<?>> supportedOptions(Set<SocketOption<?>> options) {
+        if (closed && handle == NONE && !optionsKnown) return Set.of();
+        noteOptions();
+        return options;
     }
 
     /** The options a connection has, and those a listener has (probe `Options`). Each set is its own
@@ -384,6 +412,7 @@ final class SocketHandle {
             throws SocketException {
         Objects.requireNonNull(name);
         ensureOpen();
+        noteOptions();
         if (!supported.contains(name)) {
             throw new UnsupportedOperationException("'" + name + "' not supported");
         }

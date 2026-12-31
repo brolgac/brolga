@@ -73,6 +73,12 @@ public final class Scheduler {
 
     public static native void interrupt(long handle);
 
+    /** The interrupt target in programs that can install a channel operation. */
+    public static void interruptChannel(long handle) {
+        interrupt(handle);
+        java.nio.channels.spi.AbstractInterruptibleChannel.__jrtInterrupt(handle);
+    }
+
     public static native boolean isInterrupted(long handle);
 
     /** Returns the running task's interrupt status and clears it. */

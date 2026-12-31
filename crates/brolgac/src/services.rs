@@ -48,6 +48,7 @@ use crate::{
 pub(crate) const FACTORY: &str = "brolga/internal/ServiceFactory";
 const ERROR: &str = "brolga/internal/ServiceError";
 const OBJECT: &str = "java/lang/Object";
+const SELECTOR_PROVIDER: &str = "java/nio/channels/spi/SelectorProvider";
 const SERVICES: &str = "META-INF/services/";
 /// The longest string a class file constant holds, in modified UTF-8 bytes.
 const MAX_CONSTANT_BYTES: usize = 65535;
@@ -165,13 +166,15 @@ pub fn plan(
     // so their files are read for every program.
     let mut read: BTreeMap<String, Vec<ServiceFile>> = BTreeMap::new();
     let mut marker = Vec::new();
+    let mut selector_listed = false;
     if let Some(provider) = provider {
         let names: Vec<String> = HOOKED_SERVICES
             .iter()
-            .chain([&LOGGER_FINDER])
+            .chain([&LOGGER_FINDER, &SELECTOR_PROVIDER])
             .map(|service| service.replace('/', "."))
             .collect();
         let mut files = provider.service_files(&names)?;
+        selector_listed = names_a_provider(&files.pop().expect("a list for each name"));
         if names_a_provider(&files.pop().expect("a list for each name")) {
             marker.push(Builder::new(LISTED_LOGGER_FINDER, &[])?.finish()?);
         }
@@ -179,7 +182,7 @@ pub fn plan(
             read.insert((*service).to_owned(), files);
         }
     }
-    let hooked_listed = read.values().any(|files| !files.is_empty());
+    let hooked_listed = selector_listed || read.values().any(|files| !files.is_empty());
     if hooked_listed {
         services.extend(HOOKED_SERVICES.map(str::to_owned));
     }
@@ -319,7 +322,7 @@ pub fn plan(
     names.insert(SERVICE_TABLE.to_owned(), "the service table".to_owned());
     classes.append(&mut marker);
     if hooked_listed {
-        classes.push(class_path_providers_class()?);
+        classes.push(class_path_providers_class(selector_listed)?);
     }
     Ok(ServicePlan {
         classes,
@@ -407,8 +410,24 @@ fn names_a_provider(files: &[ServiceFile]) -> bool {
 
 /// The [`CLASS_PATH_PROVIDERS`] class whose hooks pass their service's table loader to
 /// [`LISTED_PROVIDERS`].
-fn class_path_providers_class() -> Result<Vec<u8>, CompilerError> {
+fn class_path_providers_class(selector_listed: bool) -> Result<Vec<u8>, CompilerError> {
     let mut b = Builder::new(CLASS_PATH_PROVIDERS, &[])?;
+    // A configured selector provider must be diagnosed without instantiating it.
+    b.method(
+        MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
+        "selectorProviderListed",
+        "()Z",
+        1,
+        0,
+        vec![
+            if selector_listed {
+                Instruction::Iconst_1
+            } else {
+                Instruction::Iconst_0
+            },
+            Instruction::Ireturn,
+        ],
+    )?;
     for hook in &PROVIDER_HOOKS {
         let arguments = u16::from(!hook.params.is_empty());
         let service = b.class(hook.service)?;
@@ -1037,6 +1056,7 @@ mod tests {
                         "java.net.spi.URLStreamHandlerProvider",
                         "java.net.ContentHandlerFactory",
                         "java.lang.System$LoggerFinder",
+                        "java.nio.channels.spi.SelectorProvider",
                     ]
                 );
                 Ok(vec![Vec::new(); names.len()])

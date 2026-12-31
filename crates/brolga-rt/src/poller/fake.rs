@@ -52,6 +52,7 @@ pub(crate) struct Fake {
     /// How many bytes each still takes, and what it has taken.
     room: BTreeMap<RawFd, usize>,
     pub(crate) written: BTreeMap<RawFd, Vec<u8>>,
+    shut: Option<(RawFd, Direction)>,
     events: Vec<Event>,
     /// Whether a cancel is over only when the test settles the operation.
     pub(crate) slow_cancel: bool,
@@ -106,6 +107,11 @@ impl Fake {
     pub(crate) fn open_room(&mut self, fd: RawFd, bytes: usize) {
         *self.room.entry(fd).or_default() += bytes;
         self.ready(fd, Direction::Out);
+    }
+
+    /// Local shutdown changes the next I/O result without generating an event.
+    pub(crate) fn shutdown(&mut self, fd: RawFd, direction: Direction) {
+        self.shut = Some((fd, direction));
     }
 
     pub(crate) fn has_events(&self) -> bool {
@@ -250,6 +256,11 @@ impl Backend for Fake {
             }
         } else if op.settled.is_some() {
             Some(Ok(Output::Done))
+        } else if self.shut == Some((op.fd, op.direction)) {
+            Some(match op.direction {
+                Direction::In => Ok(Output::Count(0)),
+                Direction::Out => Err(libc::EPIPE),
+            })
         } else if let Request::Write(_) | Request::Urgent(_) = op.request {
             self.drain(op.fd, &op.rest, &mut op.sent)
                 .then(|| Ok(Output::Count(op.sent)))
