@@ -3495,3 +3495,274 @@ fn a_method_that_fails_to_lift_behind_a_dispatch_is_a_call_of_which_nothing_is_k
         );
     }
 }
+
+#[test]
+fn getter_checks_follow_the_fields_of_every_target_and_step() {
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("Main.java");
+    fs::write(
+        &source,
+        r#"
+import org.jspecify.annotations.*;
+@NullMarked public class Main {
+    @Nullable String value;
+    volatile @Nullable String changing;
+    @Nullable String get() { return value; }
+    @Nullable String read() { return changing; }
+    @Nullable String computed() { return value == null ? "x" : value; }
+    synchronized @Nullable String locked() { return value; }
+    @Nullable String effect() { changing = null; return value; }
+    void clear() { value = null; }
+    void indirect() { clear(); }
+    @NullUnmarked String unmarked() { return value; }
+    @Nullable String[] entries = new String[1];
+    @NullUnmarked String[] raw() { return entries; }
+    @Nullable String[] items() { return entries; }
+    void element() { raw(); items()[0].length(); }
+    void stillNullable() { unmarked(); get().length(); }
+    void plain() { if (get()!=null) get().length(); }
+    void mixed() { if (value!=null) get().length(); if (get()!=null) value.length(); }
+    void unrelated() { if (get()!=null) { changing=null; get().length(); } }
+    void setter() { if (get()!=null) { clear(); get().length(); } }
+    void transitive() { if (get()!=null) { indirect(); get().length(); } }
+    void alias(Main m) { if (get()!=null) { m.value=null; get().length(); } }
+    void other(Main m) { if (get()!=null) m.get().length(); }
+    void monitor() { if (get()!=null) { synchronized(this) {} get().length(); } }
+    void start() { new Thread(this::clear).start(); }
+    synchronized void pause() throws Exception { if (get()!=null) { wait(); get().length(); } }
+    void unstable() { if (read()!=null) read().length(); }
+    void calculation() { if (computed()!=null) computed().length(); }
+    void locking() { if (locked()!=null) locked().length(); }
+    void sideEffect() { if (effect()!=null) effect().length(); }
+
+    Main next = this;
+    Main child() { return next; }
+    void chain() { if (child().get()!=null) child().get().length(); }
+    void head(Main m) { if (child().get()!=null) { next=m; child().get().length(); } }
+    void tail() { if (child().get()!=null) { child().clear(); child().get().length(); } }
+
+    interface View { @Nullable String text(); }
+    static class A implements View {
+        @Nullable String a;
+        public @Nullable String text() { return a; }
+        void reset() { a=null; }
+    }
+    static class B extends A {
+        @Nullable String b;
+        public @Nullable String text() { return b; }
+        boolean fill() { b="set"; return true; }
+    }
+    void asserted(A x) { assert x.text()!=null; x.text().length(); }
+    void conditionalStore(A x, B y) { assert y.fill() && x.text()!=null; x.text().length(); }
+    void both(A x) { if (x.text()!=null) x.text().length(); }
+    void viaInterface(View x) { if (x.text()!=null) x.text().length(); }
+    void first(A x) { if (x.text()!=null) { x.reset(); x.text().length(); } }
+    void second(A x, B y) { if (x.text()!=null) { y.b=null; x.text().length(); } }
+    static class Base { @Nullable String s; @Nullable String note(){ return s; } }
+    static class Bad extends Base { @Nullable String note(){ s=null; return s; } }
+    void override(Base x) { if (x.note()!=null) x.note().length(); }
+}
+"#,
+    )
+    .expect("source writes");
+    let out = compile(&[source], &[]);
+    let report = check_strict(
+        &binaries(out.path()),
+        stdlib_classes(),
+        Some(&[String::new()]),
+    )
+    .expect("check runs");
+    let refused: BTreeSet<_> = report
+        .program_classes
+        .iter()
+        .flat_map(|c| &c.methods)
+        .filter(|m| !m.findings.is_empty())
+        .map(|m| m.name.clone())
+        .collect();
+    assert_eq!(
+        refused,
+        names(&[
+            "setter",
+            "conditionalStore",
+            "stillNullable",
+            "element",
+            "transitive",
+            "alias",
+            "other",
+            "monitor",
+            "pause",
+            "unstable",
+            "calculation",
+            "locking",
+            "sideEffect",
+            "head",
+            "tail",
+            "first",
+            "second",
+            "override"
+        ]),
+        "{}",
+        report.format_text()
+    );
+}
+
+#[test]
+fn getter_checks_from_main_consider_only_instantiated_receivers() {
+    for (created, refused) in [("Main", false), ("Bad", true)] {
+        assert_eq!(refuses_from_main("Main", &format!(
+            "@NullMarked public class Main {{
+                @Nullable String value;
+                @Nullable String get() {{return value;}}
+                static class Bad extends Main {{ @Override @Nullable String get() {{value=null; return value;}} }}
+                static void use(Main x) {{if(x.get()!=null)x.get().length();}}
+                public static void main(String[] args) {{use(new {created}());}}
+            }}"
+        )), refused, "{created}");
+    }
+}
+
+#[test]
+fn a_constructor_store_ends_a_test_even_for_a_final_alternative() {
+    assert!(refuses_from_main(
+        "FinalStale",
+        r#"
+        @NullMarked public class FinalStale {
+            static class A {
+                final @Nullable String s;
+                A() {
+                    if (text() == null) {
+                        s = "x";
+                        @Nullable String n = null;
+                        if (text() != null) n.length();
+                    } else {
+                        s = "y";
+                    }
+                }
+                @Nullable String text() { return s; }
+            }
+            static class B extends A {
+                @Nullable String t;
+                @Override @Nullable String text() { return t; }
+            }
+            public static void main(String[] args) { new B(); new A(); }
+        }"#
+    ));
+}
+
+#[test]
+fn getter_checks_distinguish_super_from_dispatch_and_cover_generated_receivers() {
+    assert!(!refuses(
+        "Main",
+        r#"
+        @NullMarked class Parent {
+            @Nullable String value;
+            @Nullable String get() { return value; }
+        }
+        @NullMarked public class Main extends Parent {
+            @Override @Nullable String get() { return value == null ? "x" : value; }
+            void read() { if (super.get()!=null) super.get().length(); }
+        }"#
+    ));
+    for receiver in [
+        "() -> calls++ == 0 ? \"x\" : null",
+        "new View() { public @Nullable String get() { return calls++ == 0 ? \"x\" : null; } }",
+        "Choice.SPECIAL",
+    ] {
+        assert!(
+            refuses_from_main(
+                "Main",
+                &format!(
+                    r#"
+            @NullMarked public class Main {{
+                static int calls;
+                interface View {{ @Nullable String get(); }}
+                static class Plain implements View {{
+                    @Nullable String s;
+                    public @Nullable String get() {{return s;}}
+                }}
+                enum Choice implements View {{
+                    SPECIAL {{ public @Nullable String get() {{return calls++ == 0 ? "x" : null;}} }},
+                    PLAIN;
+                    @Nullable String value;
+                    public @Nullable String get() {{return value;}}
+                }}
+                static void read(View x) {{ if(x.get()!=null) x.get().length(); }}
+                public static void main(String[] args) {{ read(new Plain()); read({receiver}); }}
+            }}"#
+                )
+            ),
+            "{receiver}"
+        );
+    }
+}
+
+#[test]
+fn getter_checks_track_a_mutable_field_beside_a_final_one() {
+    for (write, refused) in [("quiet();", false), ("y.value=null;", true)] {
+        assert_eq!(
+            refuses(
+                "Main",
+                &format!(
+                    r#"
+            @NullMarked public class Main {{
+                static class Fixed {{
+                    final @Nullable String value;
+                    Fixed() {{ value = "x"; }}
+                    @Nullable String get() {{ return value; }}
+                }}
+                static class Mutable extends Fixed {{
+                    @Nullable String value;
+                    @Override @Nullable String get() {{ return value; }}
+                }}
+                static void quiet() {{}}
+                void test(Fixed x, Mutable y) {{ if (x.get()!=null) {{ {write} x.get().length(); }} }}
+            }}"#
+                )
+            ),
+            refused,
+            "{write}"
+        );
+    }
+}
+
+#[test]
+fn getter_checks_end_when_another_thread_can_clear_the_field() {
+    assert!(refuses_from_main(
+        "Main",
+        r#"
+        @NullMarked public class Main {
+            @Nullable String value = "x";
+            @Nullable String get() { return value; }
+            public static void main(String[] args) throws Exception {
+                Main m = new Main();
+                Thread t = new Thread(() -> m.value=null);
+                if (m.get()!=null) { t.start(); t.join(); m.get().length(); }
+            }
+        }"#
+    ));
+}
+
+#[test]
+fn getter_checks_bound_distinct_fields_instead_of_receiver_classes() {
+    for (count, refused) in [(16, false), (17, true)] {
+        let classes: String = (0..count).map(|i| format!(
+            "static class C{i} implements View {{ @Nullable String s; public @Nullable String get() {{return s;}} }}"
+        )).collect();
+        assert_eq!(
+            refuses(
+                "Main",
+                &format!(
+                    r#"
+            @NullMarked public class Main {{
+                interface View {{ @Nullable String get(); }}
+                {classes}
+                static class Also extends C0 {{}}
+                void read(View v) {{ if (v.get()!=null) v.get().length(); }}
+            }}"#
+                )
+            ),
+            refused,
+            "{count}"
+        );
+    }
+}
