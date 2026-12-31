@@ -525,7 +525,7 @@ def main():
         # exact last second is valid, as in the collection. The other two
         # differences are wording only. Keep checking the exact results.
         import servers
-        if servers.homebrew_411():
+        if servers.homebrew_at_least_4_1_1():
             for key, case in cases.items():
                 if key == "rfc5280::validity::notafter-exact":
                     case["recorded"] = {"brolga": "accepted", "brolga_reason": ""}

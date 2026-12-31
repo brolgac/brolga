@@ -386,7 +386,7 @@ def main():
     recorded = json.loads(RECORDED.read_text())
     # Keep checking the alert and exception. Homebrew 4.1.1 reports the
     # provider error for a bad MAC and a different code for record overflow.
-    if servers.homebrew_411():
+    if servers.homebrew_at_least_4_1_1():
         for name, expected in recorded.items():
             if name in ("after-bad-record/1.3", "after-while-writing/1.3"):
                 expected["got"] = expected["got"].replace("0A000119:SSL routines", "1C800064:Provider routines")
