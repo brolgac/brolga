@@ -8255,6 +8255,7 @@ mod tests {
     /// Compiled code links an entry by its name. An alias has none, and only a build for the
     /// system that uses the alias would show it.
     #[test]
+    #[cfg_attr(miri, ignore = "reads the sources")]
     fn no_entry_is_only_an_alias() {
         let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
         let mut files = 0;
