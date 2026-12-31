@@ -1,8 +1,6 @@
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayDeque;
-import java.util.Arrays;
 import java.util.function.IntBinaryOperator;
 
 /**
@@ -104,17 +102,8 @@ final class StreamTwin {
         }
     }
 
-    private static String inflaterState(ours.Inflater z) {
-        String s = z.needsDictionary() + " " + z.finished();
-        try {
-            return s + " " + z.getBytesRead() + " " + z.getBytesWritten() + " " + z.getAdler();
-        } catch (IllegalStateException e) {
-            return s + " closed";
-        }
-    }
-
-    static final class JdkInflate extends java.util.zip.InflaterInputStream implements Subject {
-        JdkInflate(InputStream in, java.util.zip.Inflater inflater, int size) {
+    static final class Inflating extends java.util.zip.InflaterInputStream implements Subject {
+        Inflating(InputStream in, java.util.zip.Inflater inflater, int size) {
             super(in, inflater, size);
         }
 
@@ -139,34 +128,8 @@ final class StreamTwin {
         }
     }
 
-    static final class OursInflate extends ours.InflaterInputStream implements Subject {
-        OursInflate(InputStream in, ours.Inflater inflater, int size) {
-            super(in, inflater, size);
-        }
-
-        public InputStream stream() {
-            return this;
-        }
-
-        public String input() {
-            return "len " + len + " " + inf.getRemaining() + " " + inf.needsInput();
-        }
-
-        public boolean finished() {
-            return inf.finished();
-        }
-
-        public String state() {
-            return inflaterState(inf);
-        }
-
-        public void dictionary(byte[] dictionary) {
-            inf.setDictionary(dictionary);
-        }
-    }
-
-    static final class JdkGzip extends java.util.zip.GZIPInputStream implements Subject {
-        JdkGzip(InputStream in, int size) throws IOException {
+    static final class Gzip extends java.util.zip.GZIPInputStream implements Subject {
+        Gzip(InputStream in, int size) throws IOException {
             super(in, size);
         }
 
@@ -195,45 +158,9 @@ final class StreamTwin {
         }
     }
 
-    static final class OursGzip extends ours.GZIPInputStream implements Subject {
-        OursGzip(InputStream in, int size) throws IOException {
-            super(in, size);
-        }
-
-        public InputStream stream() {
-            return this;
-        }
-
-        public String input() {
-            return "len " + len + " " + inf.getRemaining() + " " + inf.needsInput();
-        }
-
-        public long checksum() {
-            return crc.getValue();
-        }
-
-        public boolean finished() {
-            return inf.finished();
-        }
-
-        public String state() {
-            return "eos " + eos + " " + inflaterState(inf);
-        }
-
-        public void dictionary(byte[] dictionary) {
-            inf.setDictionary(dictionary);
-        }
-    }
-
-    private final Source sourceA;
-    private final Source sourceB;
-    private Subject a;
-    private Subject b;
-    private final ArrayDeque<String> history = new ArrayDeque<>();
-    private final String setup;
+    private final Source source;
+    private Subject subject;
     long calls;
-
-    /** What the last call did, the same for both. */
     long produced;
     String thrown;
 
@@ -259,150 +186,144 @@ final class StreamTwin {
         return ENDED.equals(other) || SOURCE_FAILED.equals(other);
     }
 
-    private StreamTwin(Source sourceA, Source sourceB, String setup) {
-        this.sourceA = sourceA;
-        this.sourceB = sourceB;
-        this.setup = setup;
+    // A fixed limit, a limit on just the first read, or the random mode's sequence.
+    record Chunk(int most, int zeroEvery, long seed) implements IntBinaryOperator {
+        @Override public int applyAsInt(int i, int len) {
+            if (zeroEvery == -1) return most;
+            if (zeroEvery == -2) return i == 0 ? most : len;
+            return zeroEvery != 0 && i % zeroEvery == 0 ? 0
+                    : 1 + (int) Math.floorMod(seed * (i + 1) >>> 17, (long) most);
+        }
     }
 
-    /** A gzip pair, or one whose constructors both threw the same. {@link #open} tells which. */
-    static StreamTwin gzip(byte[] data, IntBinaryOperator chunk, int failAt, int size) {
-        var t = new StreamTwin(new Source(data, chunk, failAt), new Source(data, chunk, failAt),
-                "GZIPInputStream size " + size + " fail " + failAt + " data " + Inputs.hex(data));
-        t.both("new", s -> {
-            if (s == 0) t.a = new JdkGzip(t.sourceA, size);
-            else t.b = new OursGzip(t.sourceB, size);
-            return 0;
-        });
-        return t;
+    static Chunk fixed(int n) { return new Chunk(n, -1, 0); }
+    static Chunk first(int n) { return new Chunk(n, -2, 0); }
+
+    private StreamTwin(byte[] data, boolean gzip, boolean nowrap, Chunk chunk, int failAt, int size) {
+        Replay.command(Replay.Op.STREAM, gzip ? 1 : 0, nowrap ? 1 : 0,
+                chunk.most(), chunk.zeroEvery(), (int) (chunk.seed() >>> 32), (int) chunk.seed(), failAt, size);
+        Replay.send(data);
+        source = new Source(data, chunk, failAt);
+        if (gzip) {
+            call(() -> {
+                subject = new Gzip(source, size);
+                return 0;
+            });
+        } else {
+            subject = new Inflating(source, new java.util.zip.Inflater(nowrap), size);
+        }
     }
 
-    static StreamTwin inflate(byte[] data, boolean nowrap, IntBinaryOperator chunk, int failAt, int size) {
-        var t = new StreamTwin(new Source(data, chunk, failAt), new Source(data, chunk, failAt),
-                "InflaterInputStream nowrap " + nowrap + " size " + size + " fail " + failAt + " data " + Inputs.hex(data));
-        t.a = new JdkInflate(t.sourceA, new java.util.zip.Inflater(nowrap), size);
-        t.b = new OursInflate(t.sourceB, new ours.Inflater(nowrap), size);
-        return t;
+    static StreamTwin replay() throws IOException {
+        var in = Replay.in;
+        boolean gzip = in.readInt() != 0;
+        boolean nowrap = in.readInt() != 0;
+        var chunk = new Chunk(in.readInt(), in.readInt(), in.readLong());
+        int failAt = in.readInt();
+        int size = in.readInt();
+        return new StreamTwin(Replay.receive(), gzip, nowrap, chunk, failAt, size);
     }
 
-    boolean open() {
-        return a != null;
+    static StreamTwin gzip(byte[] data, Chunk chunk, int failAt, int size) {
+        return new StreamTwin(data, true, true, chunk, failAt, size);
     }
+
+    static StreamTwin inflate(byte[] data, boolean nowrap, Chunk chunk, int failAt, int size) {
+        return new StreamTwin(data, false, nowrap, chunk, failAt, size);
+    }
+
+    boolean open() { return subject != null; }
 
     private interface Action {
-        long run(int side) throws Exception;
+        long run() throws Exception;
     }
 
-    private void both(String name, Action action) {
+    private void call(Action action) {
         calls++;
-        long first = -2;
-        long second = -2;
-        String x = null;
-        String y = null;
+        produced = -2;
+        thrown = null;
         try {
-            first = action.run(0);
+            produced = action.run();
         } catch (Exception e) {
-            x = Twin.describe(e);
+            thrown = Twin.describe(e);
         }
-        try {
-            second = action.run(1);
-        } catch (Exception e) {
-            y = Twin.describe(e);
-        }
-        String log = sourceA.drain();
-        history.add(name + " -> " + (x == null ? String.valueOf(first) : x) + "  [" + log + "]");
-        if (history.size() > 30) history.removeFirst();
-        if (allowed(x, y)) {
-            Compare.count("calls answered differently after a long skip met damage", 1);
-        } else if (first != second || (x == null ? y != null : !x.equals(y))) {
-            fail("outcome: jdk " + (x == null ? first : x) + ", ours " + (y == null ? second : y));
-        }
-        produced = first;
-        thrown = x;
-        String other = sourceB.drain();
-        if (damage == null && !log.equals(other)) fail("source calls: jdk " + log + ", ours " + other);
-        // A damaged trailer of a gzip member is found once the inflater has finished, and does not count.
-        boolean met = damage == null && skipping > 512 && x != null
-                && x.startsWith("java.util.zip.ZipException: ") && !a.finished();
-        if (met) damage = x;
-        if (a != null) {
-            String p = a.state();
-            String q = b.state();
-            if (damage == null || met) {
-                p = a.input() + " " + p;
-                q = b.input() + " " + q;
-            }
-            if (damage == null) {
-                p = a.checksum() + " " + p;
-                q = b.checksum() + " " + q;
-            }
-            if (!p.equals(q)) fail("state: jdk " + p + ", ours " + q);
-        }
-    }
+        String result = thrown == null ? String.valueOf(produced) : thrown;
+        String expected = Replay.oracle(result);
+        if (allowed(expected, thrown)) Replay.allowed++;
+        else if (!expected.equals(result)) Replay.difference("stream outcome", expected, result);
 
-    private void fail(String what) {
-        throw new Twin.Difference(what + "\n  " + setup + "\n    " + String.join("\n    ", history));
-    }
-
-    private Subject side(int s) {
-        return s == 0 ? a : b;
+        String log = source.drain();
+        if (damage == null) Replay.compare("source calls", log);
+        boolean met = damage == null && skipping > 512 && thrown != null
+                && thrown.startsWith("java.util.zip.ZipException: ") && !subject.finished();
+        if (met) damage = thrown;
+        if (subject != null) {
+            Replay.compare("state", subject.state());
+            if (damage == null || met) Replay.compare("input", subject.input());
+            if (damage == null) Replay.compare("checksum", Long.toString(subject.checksum()));
+        }
     }
 
     void read() {
-        both("read()", s -> side(s).stream().read());
+        Replay.command(Replay.Op.BYTE);
+        call(() -> subject.stream().read());
     }
 
-    /** Reads into a fresh buffer of {@code length} bytes, or none. */
     void read(int length, int off, int len) {
-        byte[] x = length < 0 ? null : new byte[length];
-        byte[] y = length < 0 ? null : new byte[length];
-        both("read(" + length + "b, " + off + ", " + len + ")", s -> side(s).stream().read(s == 0 ? x : y, off, len));
-        if (!Arrays.equals(x, y)) fail("output differs at " + Arrays.mismatch(x, y));
+        Replay.command(Replay.Op.READ, length, off, len);
+        byte[] b = length < 0 ? null : new byte[length];
+        call(() -> subject.stream().read(b, off, len));
+        Replay.buffer(b, (byte) 0);
     }
 
     void skip(long n) {
+        Replay.command(Replay.Op.SKIP, (int) (n >>> 32), (int) n);
         skipping = n;
-        both("skip(" + n + ")", s -> side(s).stream().skip(n));
+        call(() -> subject.stream().skip(n));
         skipping = 0;
     }
 
     void available() {
-        both("available", s -> side(s).stream().available());
+        Replay.command(Replay.Op.AVAILABLE);
+        call(() -> subject.stream().available());
     }
 
     void close() {
-        both("close", s -> {
-            side(s).stream().close();
+        Replay.command(Replay.Op.CLOSE);
+        call(() -> {
+            subject.stream().close();
             return 0;
         });
     }
 
     void dictionary(byte[] dictionary) {
-        both("setDictionary", s -> {
-            side(s).dictionary(dictionary);
+        Replay.command(Replay.Op.STREAM_DICT);
+        Replay.send(dictionary);
+        call(() -> {
+            subject.dictionary(dictionary);
             return 0;
         });
     }
 
     void marks() {
-        both("markSupported", s -> side(s).stream().markSupported() ? 1 : 0);
-        both("mark", s -> {
-            side(s).stream().mark(10);
+        Replay.command(Replay.Op.MARKS);
+        call(() -> subject.stream().markSupported() ? 1 : 0);
+        call(() -> {
+            subject.stream().mark(10);
             return 0;
         });
-        both("reset", s -> {
-            side(s).stream().reset();
+        call(() -> {
+            subject.stream().reset();
             return 0;
         });
     }
 
-    /** Reads with one size until the end or an exception, then calls once more. */
     void readAll(int size) {
         if (!open()) return;
         for (int steps = 0; ; steps++) {
             read(size, 0, size);
             if (thrown != null || produced < 0) break;
-            if (steps > 20_000_000) fail("no end");
+            if (steps > 20_000_000) throw new Twin.Difference("no end");
         }
         read(size, 0, size);
         available();

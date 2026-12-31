@@ -5,53 +5,28 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.LongAdder;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 
 /** Runs one of the comparisons that README.md lists. Exits 1 on any difference. */
 public class Compare {
-    static final int THREADS = Math.min(Integer.getInteger("threads", 8), Runtime.getRuntime().availableProcessors());
-
-    private static final Map<String, LongAdder> COUNTS = new ConcurrentHashMap<>();
-    private static final ConcurrentLinkedQueue<String> FAILURES = new ConcurrentLinkedQueue<>();
-    private static final AtomicLong FAILED = new AtomicLong();
+    private static final Map<String, Long> COUNTS = new java.util.TreeMap<>();
 
     static void count(String name, long n) {
-        COUNTS.computeIfAbsent(name, k -> new LongAdder()).add(n);
+        COUNTS.merge(name, n, Long::sum);
     }
 
-    private static void failed(String where, Throwable e) {
-        if (FAILED.incrementAndGet() <= 10) {
-            var trace = new java.io.StringWriter();
-            if (!(e instanceof Twin.Difference)) e.printStackTrace(new java.io.PrintWriter(trace));
-            FAILURES.add(where + ": " + e.getMessage() + trace);
+    private static void cases(int cases, IntConsumer body) {
+        for (int i = 0; i < cases; i++) {
+            Replay.startCase(i);
+            body.accept(i);
         }
-    }
-
-    private static void parallel(int cases, IntConsumer body) throws InterruptedException {
-        var next = new AtomicLong();
-        var threads = new Thread[THREADS];
-        for (int t = 0; t < THREADS; t++) {
-            threads[t] = new Thread(() -> {
-                for (long i; (i = next.getAndIncrement()) < cases;) {
-                    try {
-                        body.accept((int) i);
-                    } catch (Throwable e) {
-                        failed("case " + i, e);
-                    }
-                }
-            });
-            threads[t].start();
-        }
-        for (Thread t : threads) t.join();
     }
 
     public static void main(String[] args) throws Exception {
-        long start = System.nanoTime();
+        Replay.start();
+        Runtime.getRuntime().addShutdownHook(new Thread(() ->
+                System.err.println("last case " + Replay.caseNumber + ", commands " + Replay.step)));
         switch (args[0]) {
             case "valid" -> valid(Integer.parseInt(args[1]), Integer.parseInt(args[2]));
             case "damaged" -> damaged(Integer.parseInt(args[1]), Integer.parseInt(args[2]));
@@ -66,11 +41,9 @@ public class Compare {
             case "inputs" -> writeInputs(java.nio.file.Path.of(args[1]));
             default -> throw new IllegalArgumentException(args[0]);
         }
-        COUNTS.entrySet().stream().sorted(Map.Entry.comparingByKey())
-                .forEach(e -> System.out.println(e.getKey() + ": " + e.getValue().sum()));
-        FAILURES.forEach(f -> System.out.println("DIFFERENCE " + f));
-        System.out.println("differences: " + FAILED.get() + "  seconds: " + (System.nanoTime() - start) / 1_000_000_000);
-        System.exit(FAILED.get() == 0 ? 0 : 1);
+        Replay.command(Replay.Op.DONE);
+        Replay.out.flush();
+        COUNTS.forEach((key, value) -> System.err.println(key + ": " + value));
     }
 
     /**
@@ -109,7 +82,7 @@ public class Compare {
         List<Inputs.Input> inputs = Inputs.all();
         List<Inputs.Config> configs = Inputs.configs();
         int total = inputs.size() * configs.size();
-        parallel((total - part + parts - 1) / parts, k -> {
+        cases((total - part + parts - 1) / parts, k -> {
             int number = part + k * parts;
             int i = number / configs.size();
             Inputs.Config c = configs.get(number % configs.size());
@@ -139,7 +112,7 @@ public class Compare {
         for (int s = 0; s < streams.size(); s++) {
             for (int m = 0; m <= 9 * streams.get(s).packed().length; m++) cases.add(new int[] {s, m});
         }
-        parallel((cases.size() - part + parts - 1) / parts, k -> {
+        cases((cases.size() - part + parts - 1) / parts, k -> {
             int[] c = cases.get(part + k * parts);
             var s = streams.get(c[0]);
             byte[] data = Inputs.mutate(s.packed(), c[1]);
@@ -153,9 +126,9 @@ public class Compare {
             drive(one, data, s.dict(), nowrap, () -> 1, () -> 1);
             after(one, data);
 
-            var stream = StreamTwin.inflate(data, nowrap, (n, len) -> len, -1, 512);
+            var stream = StreamTwin.inflate(data, nowrap, StreamTwin.fixed(Integer.MAX_VALUE), -1, 512);
             stream.readAll(4096);
-            var small = StreamTwin.inflate(data, nowrap, (n, len) -> 1, -1, 1);
+            var small = StreamTwin.inflate(data, nowrap, StreamTwin.fixed(1), -1, 1);
             small.readAll(1);
 
             count("damaged zlib and raw cases", 1);
@@ -183,12 +156,12 @@ public class Compare {
         for (int s = 0; s < streams.size(); s++) {
             for (int m = 0; m <= 9 * streams.get(s).packed().length; m++) cases.add(new int[] {s, m});
         }
-        parallel((cases.size() - part + parts - 1) / parts, k -> {
+        cases((cases.size() - part + parts - 1) / parts, k -> {
             int[] c = cases.get(part + k * parts);
             byte[] data = Inputs.mutate(streams.get(c[0]).packed(), c[1]);
-            var whole = StreamTwin.gzip(data, (n, len) -> len, -1, 512);
+            var whole = StreamTwin.gzip(data, StreamTwin.fixed(Integer.MAX_VALUE), -1, 512);
             whole.readAll(4096);
-            var one = StreamTwin.gzip(data, (n, len) -> 1, -1, 1);
+            var one = StreamTwin.gzip(data, StreamTwin.fixed(1), -1, 1);
             one.readAll(1);
             count("damaged gzip cases", 1);
             count("calls", whole.calls + one.calls);
@@ -201,7 +174,7 @@ public class Compare {
      */
     private static void splits(int part, int parts) throws Exception {
         var all = Inputs.small();
-        parallel((all.size() - part + parts - 1) / parts, k -> {
+        cases((all.size() - part + parts - 1) / parts, k -> {
             var s = all.get(part + k * parts);
             byte[] data = s.packed();
             int n = data.length;
@@ -210,12 +183,12 @@ public class Compare {
                 for (int c = 1; c <= n; c++) {
                     int chunk = c;
                     for (int d = 1; d <= m + 1; d++) {
-                        var t = StreamTwin.gzip(data, (i, len) -> chunk, -1, 512);
+                        var t = StreamTwin.gzip(data, StreamTwin.fixed(chunk), -1, 512);
                         t.readAll(d);
                         count("gzip splits: source piece size x read size", 1);
                         count("calls", t.calls);
                     }
-                    var t = StreamTwin.gzip(data, (i, len) -> i == 0 ? chunk : len, -1, chunk);
+                    var t = StreamTwin.gzip(data, StreamTwin.first(chunk), -1, chunk);
                     t.readAll(4096);
                     count("gzip splits: stream buffer size", 1);
                     count("calls", t.calls);
@@ -260,7 +233,7 @@ public class Compare {
 
     /** Streams written bit by bit, valid and not, read whole, a byte at a time and in pieces. */
     private static void crafted(long seed, int cases) throws Exception {
-        parallel(cases, i -> {
+        cases(cases, i -> {
             var s = new Bits.Stream(new Random(seed + i));
             byte[] data = s.build();
             Random r = s.r;
@@ -308,18 +281,18 @@ public class Compare {
         }
         int[] sizes = {1, 2, 3, 7, 8, 9, 10, 11, 17, 18, 19, 25, 26, 27, 28, 29, 64, 129, 512, 4096};
         int[] chunks = {1, 2, 3, 5, 7, 8, 9, 10, 11, 100_000};
-        parallel(files.size(), f -> {
+        cases(files.size(), f -> {
             byte[] file = files.get(f);
             for (int size : sizes) {
                 for (int chunk : chunks) {
-                    var t = StreamTwin.gzip(file, (i, len) -> chunk, -1, size);
+                    var t = StreamTwin.gzip(file, StreamTwin.fixed(chunk), -1, size);
                     t.readAll(f % 3 == 0 ? 1 : f % 3 == 1 ? 50 : 4096);
                     count("gzip files of members x buffer size x source piece size", 1);
                     count("calls", t.calls);
                 }
             }
             for (int failAt = 0; failAt <= file.length && file.length < 200; failAt++) {
-                var t = StreamTwin.gzip(file, (i, len) -> 13, failAt, 16);
+                var t = StreamTwin.gzip(file, StreamTwin.fixed(13), failAt, 16);
                 t.readAll(20);
                 count("gzip files with a source that fails at each position", 1);
                 count("calls", t.calls);
@@ -329,7 +302,7 @@ public class Compare {
         var many = new ByteArrayOutputStream();
         for (int i = 0; i < 1000; i++) many.writeBytes(members[0]);
         many.writeBytes(members[1]);
-        var t = StreamTwin.gzip(many.toByteArray(), (i, len) -> len, -1, 512);
+        var t = StreamTwin.gzip(many.toByteArray(), StreamTwin.fixed(Integer.MAX_VALUE), -1, 512);
         t.readAll(10);
     }
 
@@ -341,27 +314,15 @@ public class Compare {
 
     /** Random cases for {@code minutes}. A failing one is repeated with {@code case SEED}. */
     private static void random(double minutes, long seed) throws Exception {
-        System.out.println("seed " + seed + ", " + minutes + " minutes, " + THREADS + " threads");
+        System.err.println("seed " + seed + ", " + minutes + " minutes");
         long end = System.nanoTime() + (long) (minutes * 60e9);
-        var next = new AtomicLong(seed);
-        var threads = new Thread[THREADS];
-        for (int t = 0; t < THREADS; t++) {
-            threads[t] = new Thread(() -> {
-                while (System.nanoTime() < end && FAILED.get() < 10) {
-                    long s = next.getAndIncrement();
-                    try {
-                        randomCase(s);
-                    } catch (Throwable e) {
-                        failed("case " + s, e);
-                    }
-                }
-            });
-            threads[t].start();
+        for (long s = seed; System.nanoTime() < end; s++) {
+            randomCase(s);
         }
-        for (Thread t : threads) t.join();
     }
 
     private static void randomCase(long seed) {
+        Replay.startCase(seed);
         Random r = new Random(seed);
         switch (r.nextInt(5)) {
             case 0, 1, 2 -> randomCalls(r);
@@ -420,6 +381,7 @@ public class Compare {
                 held = new byte[before + n + r.nextInt(3)];
                 System.arraycopy(data, fed, held, before, n);
                 t.setInput(held, before, n);
+                t.hold();
                 fed += n;
             } else if (what < 800) {
                 if (t.needsDictionary() && r.nextInt(3) != 0) {
@@ -437,7 +399,7 @@ public class Compare {
             } else if (what < 850) {
                 badCall(r, t);
             } else if (what < 865) {
-                if (held != null && held.length > 0) held[r.nextInt(held.length)] ^= (byte) r.nextInt(256);
+                if (held != null && held.length > 0) t.change(r.nextInt(held.length), r.nextInt(256));
             } else if (what < 873) {
                 t.reset();
                 fed = r.nextBoolean() ? 0 : fed;
@@ -505,8 +467,7 @@ public class Compare {
         int most = r.nextInt(3) == 0 ? 1 + r.nextInt(5) : 1 + r.nextInt(2000);
         long chunkSeed = r.nextLong();
         int zeroEvery = r.nextInt(20) == 0 ? 2 + r.nextInt(5) : 0;
-        java.util.function.IntBinaryOperator chunk = (i, len) ->
-                zeroEvery != 0 && i % zeroEvery == 0 ? 0 : 1 + (int) Math.floorMod(chunkSeed * (i + 1) >>> 17, (long) most);
+        var chunk = new StreamTwin.Chunk(most, zeroEvery, chunkSeed);
         int failAt = r.nextInt(8) == 0 ? r.nextInt(data.length + 1) : -1;
         int size = r.nextInt(3) == 0 ? 1 + r.nextInt(30) : 1 + r.nextInt(2000);
         var t = gzip ? StreamTwin.gzip(data, chunk, failAt, size) : StreamTwin.inflate(data, nowrap, chunk, failAt, size);
@@ -593,7 +554,7 @@ public class Compare {
             try (var list = java.nio.file.Files.list(dir)) {
                 files = list.sorted().toList();
             }
-            parallel(files.size(), i -> {
+            cases(files.size(), i -> {
                 try {
                     byte[] data = java.nio.file.Files.readAllBytes(files.get(i));
                     // 7-Zip adds .gz to the name
@@ -612,13 +573,12 @@ public class Compare {
         byte[] out;
         if (kind.equals("gzip")) {
             for (int size : new int[] {512, 1 + i % 29, 65536}) {
-                var t = StreamTwin.gzip(data, (n, len) -> len, -1, size);
+                var t = StreamTwin.gzip(data, StreamTwin.fixed(Integer.MAX_VALUE), -1, size);
                 t.readAll(1000 + i % 4000);
                 count("calls", t.calls);
             }
-            try (var in = new ours.GZIPInputStream(new java.io.ByteArrayInputStream(data))) {
-                out = in.readAllBytes();
-            }
+            Replay.gzipFile(data, want);
+            return;
         } else {
             boolean nowrap = kind.equals("nowrap");
             Random r = new Random(i);

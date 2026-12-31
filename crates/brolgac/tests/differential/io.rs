@@ -3469,6 +3469,38 @@ fn deflater_stream_callback_monitors_match_openjdk() {
 }
 
 #[test]
+fn inflater_reuse_overlap_and_turns_match_openjdk() {
+    assert_fixture_parity_all_modes("InflaterLifetime", &[]);
+}
+
+#[test]
+fn inflater_heap_exhaustion_recovers_and_abandoned_engines_are_collected() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("InflaterLifetime.java")]],
+        workdir.path(),
+    );
+    check_natively_in_all_modes_within(
+        workdir.path(),
+        "InflaterLifetime",
+        &[("INFLATER_PRESSURE", "1"), ("BROLGA_MAX_HEAP", "8m")],
+        None,
+        |label, run| {
+            assert!(
+                run.status.success() && run.stderr.is_empty(),
+                "{label}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        },
+    );
+}
+
+#[test]
+fn inflater_buffer_positions_and_slices_match_openjdk() {
+    assert_fixture_parity_all_modes("InflaterBuffers", &[]);
+}
+
+#[test]
 fn byte_channel_duplex_dispatch_matches_the_jvm() {
     assert_fixture_parity_all_modes("ChannelDuplex", &[]);
 }

@@ -40,7 +40,13 @@ public class InflaterInputStream extends FilterInputStream {
         ownsInflater = true;
     }
 
+    final void awaitInflate() {
+        Inflater current = inf;
+        if (current != null) current.awaitInflate();
+    }
+
     void ensureOpen() throws IOException {
+        awaitInflate();
         if (closed) {
             throw new IOException("Stream closed");
         }
@@ -131,6 +137,7 @@ public class InflaterInputStream extends FilterInputStream {
 
     @Override
     public void close() throws IOException {
+        awaitInflate();
         // Fixture InflaterClose: unlike what Closeable advises, a close in which something throws
         // leaves the stream unmarked, so reads get past the check and the next close does it all
         // again. An inflater of the stream's own has been ended by the time the other stream's

@@ -15,9 +15,7 @@ public final class ZipCompressor {
     public static final int Z_FINISH = CompressionArgs.Z_FINISH;
 
     private static final int[] CONFIG = configuration();
-    private static final Object CACHE_LOCK = new Object();
-    private static WeakReference<ZipCompressor> raw;
-    private static WeakReference<ZipCompressor> wrapped;
+    private static final EngineCache<ZipCompressor> CACHE = new EngineCache<>();
 
     public byte[] input;
     public byte[] output;
@@ -44,32 +42,13 @@ public final class ZipCompressor {
     private static native int dictionary(byte[] storage, byte[] dictionary, int[] args, int originalLength, boolean nowrap);
     private static native int resetEngine(byte[] storage, int[] args, int level, int strategy);
     private static native int endEngine(byte[] storage);
-    private static native void turn();
 
     private static int[] configuration() {
         int[] config = new int[CONFIG_COUNT]; configure(config); return config;
     }
-    private static void giveTurn() { if (Threads.cooperative()) turn(); }
-
-    // Large calls use an eight-millisecond budget, after clearing native borrows.
-    private static long giveTurn(long deadline) {
-        if (Threads.cooperative()) {
-            turn();
-            if (System.nanoTime() >= deadline) {
-                Thread.yield();
-                return System.nanoTime() + 8000000;
-            }
-        }
-        return deadline;
-    }
 
     public static ZipCompressor acquire(int level, int strategy, boolean nowrap) {
-        ZipCompressor found;
-        synchronized (CACHE_LOCK) {
-            WeakReference<ZipCompressor> slot = nowrap ? raw : wrapped;
-            found = slot == null ? null : slot.get();
-            if (nowrap) raw = null; else wrapped = null;
-        }
+        ZipCompressor found = CACHE.take(nowrap);
         if (found == null) return new ZipCompressor(level, strategy, nowrap);
         found.reset(level, strategy);
         return found;
@@ -92,7 +71,7 @@ public final class ZipCompressor {
         clearReferences();
         // An exceptional call is discarded.
         if (!healthy) return;
-        synchronized (CACHE_LOCK) { if (nowrap) raw = idle; else wrapped = idle; }
+        CACHE.put(nowrap, idle);
     }
 
     public void failed() { healthy = false; }
@@ -134,7 +113,7 @@ public final class ZipCompressor {
             for (int at = 0; at < len;) {
                 int n = Math.min(CONFIG[PIECE_BYTES], len - at);
                 check.update(array, off + at, n);
-                at += n; giveTurn();
+                at += n; EngineCache.giveTurn();
             }
             int window = CONFIG[WINDOW_BYTES];
             int tail = Math.min(window, len);
@@ -183,10 +162,7 @@ public final class ZipCompressor {
             int destination = nextOut;
             // Small calls finish without a turn; large calls check after each bounded input piece.
             boolean turns = availIn > 8192 || availOut > 65536;
-            long deadline = 0;
-            if (turns) {
-                if (Threads.cooperative()) deadline = System.nanoTime() + 8000000;
-            }
+            long deadline = turns ? EngineCache.deadline() : 0;
             int result;
             do {
                 int in = Math.min(availIn, CONFIG[PIECE_BYTES]);
@@ -210,7 +186,7 @@ public final class ZipCompressor {
                 totalIn += consumed; totalOut += written;
                 adler = args[ADLER]; last = args[LAST] != 0;
                 finished |= result == Z_STREAM_END;
-                if (turns && (consumed != 0 || written != 0)) deadline = giveTurn(deadline);
+                if (turns && (consumed != 0 || written != 0)) deadline = EngineCache.giveTurn(deadline);
                 if (settings && result == Z_BUF_ERROR && written != 0 && availOut != 0) continue;
                 if (result != Z_OK || consumed == 0 && written == 0 || availOut == 0
                         || finalPiece && args[OUTPUT_REMAINING] != 0) break;
@@ -218,7 +194,7 @@ public final class ZipCompressor {
             if (overlap) for (int i = 0; i < staged.size(); i++) {
                 byte[] chunk = staged.get(i);
                 System.arraycopy(chunk, 0, output, destination, chunk.length);
-                destination += chunk.length; if (turns) deadline = giveTurn(deadline);
+                destination += chunk.length; if (turns) deadline = EngineCache.giveTurn(deadline);
             }
             if (result < 0 && result != Z_BUF_ERROR) healthy = false;
             completed = true;

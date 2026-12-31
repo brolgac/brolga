@@ -803,9 +803,6 @@ java/util/logging/Logger logrb (Ljava/util/logging/Level;Ljava/util/ResourceBund
 java/util/logging/Logger logrb (Ljava/util/logging/Level;Ljava/util/ResourceBundle;Ljava/lang/String;[Ljava/lang/Object;)V virtual public
 java/util/logging/Logger setResourceBundle (Ljava/util/ResourceBundle;)V virtual public
 java/util/logging/StreamHandler setEncoding (Ljava/lang/String;)V virtual public
-java/util/zip/Inflater inflate (Ljava/nio/ByteBuffer;)I virtual public
-java/util/zip/Inflater setDictionary (Ljava/nio/ByteBuffer;)V virtual public
-java/util/zip/Inflater setInput (Ljava/nio/ByteBuffer;)V virtual public
 java/util/zip/ZipInputStream read ()I virtual public
 java/util/zip/ZipInputStream readAllBytes ()[B virtual public
 java/util/zip/ZipInputStream readNBytes (I)[B virtual public

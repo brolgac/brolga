@@ -5536,6 +5536,12 @@ define_rt_spec_builders!(
 /// from their Rust `extern "C" fn` definitions. It is a constant, because test builds read it when
 /// a program has no memory left.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
+    // Derive each engine symbol from its entry point so the two names cannot drift.
+    macro_rules! zip {
+        ($arity:ident, $entry:ident) => {
+            $arity(stringify!($entry), deflate::$entry, MayThrow::No).never_allocates()
+        };
+    }
     static SPECS: &[RuntimeFnSpec] = &[
         // `jrt_exit` diverges (`-> !`), so its return type is declared explicitly as void.
         RuntimeFnSpec {
@@ -7370,43 +7376,37 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         .never_allocates(),
         rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No).never_allocates(),
         rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No).never_allocates(),
+        // Only the scheduling call may switch tasks. All other calls run inside
+        // a single borrow of a Java-owned engine and cannot allocate or throw.
         rt1(
             "jrt_deflater_config",
             deflate::jrt_deflater_config,
             MayThrow::No,
         )
         .never_allocates(),
-        rt4(
-            "jrt_deflater_init",
-            deflate::jrt_deflater_init,
+        zip!(rt4, jrt_deflater_init),
+        zip!(rt5, jrt_deflater_compress),
+        zip!(rt5, jrt_deflater_params),
+        zip!(rt5, jrt_deflater_dictionary),
+        zip!(rt4, jrt_deflater_reset),
+        zip!(rt1, jrt_deflater_end),
+        rt0(
+            "jrt_inflater_size",
+            deflate::jrt_inflater_size,
             MayThrow::No,
         )
         .never_allocates(),
-        rt5(
-            "jrt_deflater_compress",
-            deflate::jrt_deflater_compress,
+        zip!(rt2, jrt_inflater_init),
+        zip!(rt1, jrt_inflater_reset),
+        zip!(rt4, jrt_inflater_expand),
+        zip!(rt4, jrt_inflater_dictionary),
+        rt2(
+            "jrt_inflater_message",
+            deflate::jrt_inflater_message,
             MayThrow::No,
         )
         .never_allocates(),
-        rt5(
-            "jrt_deflater_params",
-            deflate::jrt_deflater_params,
-            MayThrow::No,
-        )
-        .never_allocates(),
-        rt5(
-            "jrt_deflater_dictionary",
-            deflate::jrt_deflater_dictionary,
-            MayThrow::No,
-        )
-        .never_allocates(),
-        rt4(
-            "jrt_deflater_reset",
-            deflate::jrt_deflater_reset,
-            MayThrow::No,
-        )
-        .never_allocates(),
-        rt1("jrt_deflater_end", deflate::jrt_deflater_end, MayThrow::No).never_allocates(),
+        // Shared by both engines, after clearing the stream pointers.
         rt0("jrt_deflater_turn", tasks::jrt_deflater_turn, MayThrow::No)
             .switching()
             .allocates_only_to_throw(),

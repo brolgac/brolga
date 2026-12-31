@@ -1,7 +1,18 @@
 # Decompression against the JDK
 
-The engine in `jstdlib/brolga/internal/Inflate*.java` uses nothing a JVM lacks. These programs run it and the classes on top of it on a JVM beside the JDK's `java.util.zip`, make the same calls on both, and compare the results after every call. `ByteViews.java` here stands in for the library's class of that name, because only brolga's compiler can make its reads and writes.
+The JVM generates each case, including the compressed bytes, and runs it against
+`java.util.zip`. It sends the calls and observations through a pipe to a compiled
+`Replay`, which makes the same calls on brolga's classes. The generator alone chooses
+the next call. Both processes must succeed and the receiver must see the end marker.
 
+Each inflater call checks the result or exception, all nine getters and every byte of
+the output buffer, including untouched bytes and output before a failure. A repeated
+input array keeps its identity, and the trace records edits between calls. Stream calls
+check the source's calls, protected state, exceptions, checksums and output buffers.
+The receiver prints the case and command number of a mismatch. In random mode
+the case number is the seed. Use `case` to replay it.
+
+Build `brolgac` and `brolga-rt` in release mode first. Set `BROLGAC` to select a compiler.
 Run them on a build host with Linux. The JDK on macOS uses Apple's zlib, which reports some errors differently.
 
 ```
@@ -23,15 +34,14 @@ bash tests/inflate-compare/run.sh WORKDIR MODE [ARGS]
 
 One difference is accepted. After a `skip` of more than 512 bytes meets damaged data, one
 stream may read its source again where the other does not, because the JDK's `skip` inflates into
-shorter arrays. `StreamTwin` says what still has to agree, and `random` counts these calls.
+shorter arrays. `StreamTwin` says what still has to agree, and the receiver counts these calls.
 
-`INFLATE_JAVA_OPTS` passes options to `java`. `-Dthreads=N` sets the number of threads.
+`INFLATE_JAVA_OPTS` passes options to `java`. Each run uses one ordered pipe. Use separate work directories for concurrent partitions.
 
 ## Other scripts
 
 | Path | What it does |
 | --- | --- |
 | `compressors/` | A container image and script that compress the inputs with zopfli, libdeflate, 7-Zip and Go |
-| `coverage.py` | Runs the three checked-in fixtures and lists the states, errors and branches of the engine they miss |
 | `mistakes.py` | Plants one mistake at a time and checks that a checked-in test fails |
 | `speed/` | Times `Inflater` and `GZIPInputStream` on 100 MB files (`Gen`), and on 10 MB files of tiny blocks that each build their tables (`Hostile`) |
