@@ -19,10 +19,10 @@ use brolga_frontend::{
         JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
         JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp, JavaDispatchCheckOp,
         JavaEnumLabelOp, JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp,
-        JavaGetStaticOp, JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp, JavaInitClassCheckOp,
-        JavaInitClassOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
-        JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLoadCheckOp,
-        JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp,
+        JavaGetStaticOp, JavaHasClassOp, JavaHeapBaseOp, JavaHeapOnlyOp, JavaICmpOp,
+        JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp,
+        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp,
+        JavaLoadCheckOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp,
         JavaMultiNewArrayOp, JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp,
         JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
@@ -72,8 +72,8 @@ const MAX_CALLER_OPS: usize = 400;
 const MAX_LOOP_CALLER_OPS: usize = MAX_CALLEE_OPS;
 const MAX_INLINES_PER_CALLER: usize = 16;
 /// The size a caller may reach, and the calls it may take, in the round for requested callees.
-const MAX_REQUESTED_CALLER_OPS: usize = 4000;
-const MAX_REQUESTED_INLINES_PER_CALLER: usize = 128;
+pub(super) const MAX_REQUESTED_CALLER_OPS: usize = 4000;
+pub(super) const MAX_REQUESTED_INLINES_PER_CALLER: usize = 128;
 
 /// Which calls a round of inlining takes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1409,6 +1409,8 @@ fn clone_java_op(
             opds[0],
         )
         .get_operation()
+    } else if let Some(op) = Operation::get_op::<JavaHasClassOp>(src_op, ctx) {
+        JavaHasClassOp::new(ctx, opds[0], op.class(ctx)).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaInstanceOfOp>(src_op, ctx) {
         JavaInstanceOfOp::new(ctx, opds[0], op.target(ctx)).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaCheckCastOp>(src_op, ctx) {

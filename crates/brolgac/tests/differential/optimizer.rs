@@ -2071,6 +2071,35 @@ fn a_map_declared_by_its_interface_is_searched_in_the_loop() {
     }
 }
 
+/// Where a call can receive several kinds of map, a `HashMap` gets the lookup in the loop, and
+/// every other kind and null take the call.
+#[test]
+fn a_map_of_unknown_kind_is_tested_for_hash_map_before_the_call() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("GuessedMaps");
+    if !optimizer_runs() {
+        return;
+    }
+    for method in [
+        "_parameter_",
+        "_throughAbstractMap_",
+        "_throughHashMap_",
+        "_component_",
+    ] {
+        let ir = extract_func_ir(opt.jrt_ir(), &format!("jm_GuessedMaps_{method}"));
+        assert!(
+            ir.contains("jrt.instanceof_class"),
+            "{method} tests nothing:\n{ir}"
+        );
+        for call in ["HashMap__get___28", "HashMap__find___28"] {
+            assert!(!ir.contains(call), "{method} calls {call}:\n{ir}");
+        }
+    }
+    // Every test has a copied lookup behind it.
+    let many = extract_func_ir(opt.java_ir(), "jm_GuessedMaps__twenty_");
+    assert_eq!(many.matches("java.has_class").count(), 16, "{many}");
+    assert!(!many.contains("HashMap__get___28"), "{many}");
+}
+
 /// A program with maps that look up in their own way keeps the choice at each call.
 #[test]
 fn a_map_with_a_lookup_of_its_own_is_asked_as_on_openjdk() {

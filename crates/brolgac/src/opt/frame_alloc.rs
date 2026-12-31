@@ -12,8 +12,8 @@ use brolga_frontend::{
     java_dialect::{
         JavaBrOp, JavaCastProofCheckOp, JavaCheckCastOp, JavaCheckReceiverOp, JavaCondBrOp,
         JavaDispatchCheckOp, JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp,
-        JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
-        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLoadCheckOp, JavaNewOp,
+        JavaHasClassOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
+        JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLoadCheckOp, JavaNewOp,
         JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp,
         JavaPutFieldOp, JavaRefCmpOp, JavaSwitchOp, JavaUpcastOp,
     },
@@ -350,6 +350,7 @@ impl<'a> Analysis<'a> {
                 } else if Operation::is_op::<JavaGetFieldOp>(user, ctx)
                     || Operation::is_op::<JavaPutFieldOp>(user, ctx) && operand == 0
                     || Operation::is_op::<JavaInstanceOfOp>(user, ctx)
+                    || Operation::is_op::<JavaHasClassOp>(user, ctx)
                     || Operation::is_op::<JavaRefCmpOp>(user, ctx)
                     || Operation::is_op::<JavaCheckReceiverOp>(user, ctx)
                     || Operation::is_op::<JavaDispatchCheckOp>(user, ctx)

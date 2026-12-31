@@ -21,6 +21,7 @@ pub mod escape;
 pub mod exact_fields;
 pub mod field_facts;
 pub mod frame_alloc;
+mod guess;
 mod if_select;
 pub mod inline;
 pub mod load_elim;
@@ -552,6 +553,20 @@ pub fn optimize_java_module(
             inline::Round::Requested,
             inline::Round::Exposed,
         ] {
+            // The round for callees that ask takes the direct calls this makes.
+            if round == inline::Round::Requested
+                && config.cha_devirt
+                && guess::run_guess(
+                    ctx,
+                    module,
+                    metadata,
+                    &reach.instantiated,
+                    provenance,
+                    &often,
+                ) > 0
+            {
+                verify_pass(ctx, module, config, Pass::Devirtualize)?;
+            }
             let param_facts = (config.proof_checks == ProofChecks::Trap).then_some(&field_facts);
             let n = inline::inline_round(
                 ctx,

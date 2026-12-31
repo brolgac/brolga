@@ -11,11 +11,12 @@ use brolga_frontend::{
         JavaArraySetOp, JavaBinOp, JavaBinOpKind, JavaBrOp, JavaCheckCastOp, JavaCheckReceiverOp,
         JavaCmpPred, JavaCondBrOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp,
         JavaConstLongOp, JavaConstNullOp, JavaDispatchCheckOp, JavaFieldFactCheckOp,
-        JavaFieldValueFactCheckOp, JavaGetFieldOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
-        JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp,
-        JavaLocalStoreOp, JavaNewOp, JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp,
-        JavaParamFactCheckOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaReturnOp,
-        JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnaryOpKind, JavaUpcastOp, jvm_type_to_pliron,
+        JavaFieldValueFactCheckOp, JavaGetFieldOp, JavaHasClassOp, JavaInstanceOfOp,
+        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp,
+        JavaLocalLoadOp, JavaLocalStoreOp, JavaNewOp, JavaNonnullFoldCheckOp,
+        JavaNonnullReturnCheckOp, JavaParamFactCheckOp, JavaPutFieldOp, JavaPutStaticOp,
+        JavaRefCmpOp, JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnaryOpKind,
+        JavaUpcastOp, jvm_type_to_pliron,
     },
     shown,
 };
@@ -474,6 +475,13 @@ fn try_scalar_replace(
             if goes_with_allocation(ctx, user) {
                 if seen_users.insert(user) {
                     nonnull_checks.push(user);
+                }
+                continue;
+            }
+            if let Some(test) = Operation::get_op::<JavaHasClassOp>(user, ctx) {
+                let result = class_name == test.class(ctx);
+                if seen_users.insert(user) {
+                    instanceofs.push((user, result));
                 }
                 continue;
             }
