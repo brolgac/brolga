@@ -271,6 +271,67 @@ judge = "#464 independent reviewer, recalled-464-review.md"
 reason = "ThreadGroup.uncaughtException describes delegation to parent, then default handler, then standard error."
 
 [[verdict]]
+file = "jstdlib/java/net/ServerSocket.java"
+method = "ServerSocket.ServerSocket(int,int,InetAddress)"
+sha256 = "062e39013da1c3b61f926480af3d9389586b6f3e1aaa20f61dfdc19966890bab"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Opens a server socket: checks the port, starts listening, and closes the socket again if that fails. The documentation gives the range of ports and what each parameter means, and a test program on a JVM shows the messages."
+
+[[verdict]]
+file = "jstdlib/java/net/TcpChannels.java"
+method = "TcpChannels.ClientView.getInputStream()"
+sha256 = "c9afe735031ed5ce9c8b777429e1ec121d5abb868f608772be08f426cffa9ea0"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Returns a stream that reads from the channel. It uses our own connection class for the lock, the timeout and the reading. Which error comes first, and what a closed or shut stream answers, comes from test programs on a JVM."
+
+[[verdict]]
+file = "jstdlib/java/net/TcpChannels.java"
+method = "TcpChannels.ClientView.getOutputStream()"
+sha256 = "da0fd18c2473b16087bf00e07d426ca9329209e7caad09c1dbdd20daccce4cf1"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Returns a stream that writes to the channel. The writing is done by our own connection class. The errors for a closed, unconnected or shut socket come from test programs on a JVM."
+
+[[verdict]]
+file = "jstdlib/java/net/TcpChannels.java"
+method = "TcpChannels.ClientView.toString()"
+sha256 = "932d4a555beaa01601134f97a78a75e0be0a8403398240ad5d0977c8db0a0217"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Puts the address and both ports into the text that a JVM prints for a connected socket, or returns the text for an unconnected one. Test programs show both texts."
+
+[[verdict]]
+file = "jstdlib/java/net/TcpChannels.java"
+method = "TcpChannels.Endpoint.release(SocketHandle)"
+sha256 = "8985614cefee8fce15ea7c9f58f5393d2849f6bc635a17da907d208d2933eb7d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Returns the action that closes a socket nobody uses any more. It is a separate static method because the documentation of Cleaner says that the action must not refer to the object it cleans up after."
+
+[[verdict]]
+file = "jstdlib/java/net/TcpChannels.java"
+method = "TcpChannels.internet(SocketAddress)"
+sha256 = "73bb29573b5236efc0054895383d26d381a95f523eebfda5ac01e2466d259d6c"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Accepts an internet address that has been looked up, and refuses every other address. Test programs on a JVM show which of the two errors comes when."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/spi/AbstractInterruptibleChannel.java"
+method = "AbstractInterruptibleChannel.take(long)"
+sha256 = "0b5d96e5a839cb15944ab8edc91d402341a5e04d6b4d98b459798236942929f2"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Removes the current task's entry from a linked list of running operations. The list belongs to our own scheduler, where all tasks share one thread."
+
+[[verdict]]
 file = "jstdlib/java/util/SimpleTimeZone.java"
 method = "SimpleTimeZone.SimpleTimeZone(int,String,int,int,int,int,int,int,int,int,int,int,int)"
 sha256 = "f4ee215ed960e3c9e5e4e415fd43bb7211be26a4de1556fdd0114d85109cf933"
