@@ -2929,6 +2929,34 @@ fn refused_as_on_the_jvm(work: &Path, main: &str, text: &str) {
     assert!(stderr.contains(text), "{main}: {stderr}");
 }
 
+/// Asserts that `main` builds from `cls` and fails with the JVM's output, exit code and error.
+fn fails_as_on_the_jvm(work: &Path, main: &str) {
+    let jvm = oracle::java()
+        .current_dir(work)
+        .args(["-cp", "cls", main])
+        .output()
+        .expect("failed to run java");
+    assert!(!jvm.status.success(), "the JVM runs {main}");
+    let out = brolgac_in(work, &["-cp", "cls", "--main", main, "-o", "prog"]);
+    assert!(
+        out.status.success(),
+        "{main}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(work.join("prog")).output().expect("run");
+    assert_eq!(run.status.code(), jvm.status.code(), "{main}");
+    assert_eq!(run.stdout, jvm.stdout, "{main}");
+    // The JVM's trace also has the frames of its class loaders.
+    let errors = |stderr: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .filter(|line| !line.starts_with('\t'))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(errors(&run.stderr), errors(&jvm.stderr), "{main}");
+}
+
 /// Asserts that `main` builds from `cls` and prints what it prints on the JVM.
 fn runs_as_on_the_jvm(work: &Path, main: &str) {
     let out = brolgac_in(work, &["-cp", "cls", "--main", main, "-o", "prog"]);
@@ -2947,7 +2975,7 @@ fn runs_as_on_the_jvm(work: &Path, main: &str) {
 }
 
 #[test]
-fn a_provider_under_a_supertype_that_cannot_load_is_refused() {
+fn a_provider_under_a_supertype_that_cannot_load_fails() {
     for interface in [false, true] {
         for steps in [1, 2] {
             for fits in [false, true] {
@@ -2996,7 +3024,12 @@ fn a_provider_under_a_supertype_that_cannot_load_is_refused() {
                         }
                         _ => {}
                     }
-                    refused_as_on_the_jvm(work, "Main", "Up");
+                    // A file that is not there stops only the program.
+                    if defect == "missing" {
+                        fails_as_on_the_jvm(work, "Main");
+                    } else {
+                        refused_as_on_the_jvm(work, "Main", "Up");
+                    }
                 }
             }
         }
@@ -3384,8 +3417,8 @@ fn bundle_sources(work: &Path, interface: bool, steps: u8) {
     compile_into_cls(work, &sources);
 }
 
-/// A bundle class that cannot be loaded, itself or through a superclass or interface, stops a
-/// build whose lookup nothing else satisfies. With a properties file of its name, the program
+/// A bundle class whose file is damaged, or that of a superclass or interface, stops a build whose
+/// lookup nothing else satisfies. A missing superclass does not. With a properties file of its name, the program
 /// prints what it prints on the JVM, and so does a direct `newBundle` call either way.
 #[test]
 fn a_bundle_that_cannot_load_is_refused_unless_a_properties_file_stands_in() {
@@ -3419,7 +3452,7 @@ fn check_broken_bundle(interface: bool, steps: u8, defect: &str) {
                 &[("Messages.properties", b"k=properties\n".to_vec())],
             );
         }
-        if fallback || absent {
+        if fallback || absent || defect == "missing" {
             runs_as_on_the_jvm(work, "Main");
         } else {
             let out = brolgac_in(work, &["-cp", "cls", "--main", "Main", "-o", "prog"]);
@@ -5562,6 +5595,205 @@ fn jar_option_refusals_say_what_to_write() {
     }
 }
 
+/// Leave the same files off the JVM, native and JIT class paths. Only the JIT command
+/// also prints the compiler's warnings on the program's standard error.
+#[test]
+fn missing_dependencies_throw_at_resolution_like_openjdk() {
+    missing_class_parity("OptionalClasses");
+}
+
+#[test]
+fn missing_catch_types_fail_at_verification_like_openjdk() {
+    missing_class_parity("MissingCatchTypes");
+}
+
+#[test]
+fn several_missing_classes_name_the_first_resolved_like_openjdk() {
+    missing_class_parity("MissingOrder");
+}
+
+fn missing_class_parity(main: &str) {
+    let dir =
+        super::common::javac_class_dir(&[fixtures_dir().join(format!("findings/{main}.java"))]);
+    for file in fs::read_dir(dir.path()).expect("class folder") {
+        let file = file.expect("class");
+        let name = file.file_name();
+        if name.to_string_lossy().starts_with("Gone") || name == "OptionalClasses$Removed.class" {
+            fs::remove_file(file.path()).expect("remove optional class");
+        }
+    }
+    let (plain, optimized) = super::common::assert_class_dir_parity_in_with(
+        dir.path(),
+        main,
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Keep,
+        |_, what, actual, jvm| {
+            let mut program = actual.clone();
+            if what.contains("JIT") {
+                let errors = String::from_utf8(program.stderr).expect("warnings");
+                assert!(
+                    errors
+                        .lines()
+                        .any(|line| line.starts_with("warning[MissingDependency]")),
+                    "{errors}"
+                );
+                program.stderr = errors
+                    .lines()
+                    .filter(|line| !line.starts_with("warning[MissingDependency]"))
+                    .map(|line| format!("{line}\n"))
+                    .collect::<String>()
+                    .into_bytes();
+            }
+            super::common::assert_same_output(what, &program, jvm);
+        },
+    );
+    assert_eq!(plain.warnings, optimized.warnings);
+    assert!(!plain.warnings.is_empty());
+    assert!(!plain.java_ir_before_opt().contains("getDefaultToolkit"));
+}
+
+fn project_output(work: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .current_dir(work)
+        .args(args)
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .expect("run project")
+}
+
+#[test]
+fn missing_dependency_warnings_agree_across_modes() {
+    let tmp = TempDir::new().unwrap();
+    let work = tmp.path();
+    compile_into_cls(
+        work,
+        &[
+            ("a/Dep.java", "package a; public class Dep {}"),
+            ("z/Dep.java", "package z; public class Dep {}"),
+            (
+                "Main.java",
+                "class Main {
+            public static void main(String[] args) {
+                if (args.length > 0) new z.Dep();
+                if (args.length > 1) new a.Dep();
+                if (args.length > 2) new z.Dep();
+            }
+        }",
+            ),
+        ],
+    );
+    for package in ["a", "z"] {
+        fs::remove_dir_all(work.join("cls").join(package)).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let out = brolgac_in(
+            work,
+            &[&["-cp", "cls", "--main", "Main"][..], args].concat(),
+        );
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        out
+    };
+    // The grouped warnings differ only in which option --check replaces.
+    let warnings = |args: &[&str]| {
+        String::from_utf8(run(args).stderr)
+            .unwrap()
+            .replace("in place of --run", "in place of -o")
+    };
+    let plain = warnings(&["--opt-java=off", "-o", "plain"]);
+    assert_eq!(plain.lines().count(), 2, "{plain}");
+    assert_eq!(warnings(&["--opt-java=on", "-o", "opt"]), plain);
+    assert_eq!(warnings(&["--run"]), plain);
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_slice(&run(&[args, &["--format=json"]].concat()).stdout).unwrap()
+    };
+    let check = json(&["--check"]);
+    for (line, dep) in plain
+        .lines()
+        .zip(check["missing_dependencies"].as_array().unwrap())
+    {
+        let name = dep["class"].as_str().unwrap().replace('/', ".");
+        assert!(
+            line.starts_with(&format!("warning[MissingDependency]: {name} ")),
+            "{line}"
+        );
+    }
+    assert_eq!(check["summary"]["missing_dependencies"], 2);
+    let sites: Vec<_> = check["program_classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|class| class["methods"].as_array().unwrap())
+        .flat_map(|method| method["findings"].as_array().unwrap())
+        .collect();
+    assert_eq!(sites.len(), 3);
+    for opt in ["--opt-java=on", "--opt-java=off"] {
+        let build = json(&[opt, "-o", "prog"]);
+        assert_eq!(build["findings"], serde_json::json!(sites));
+    }
+}
+
+#[test]
+fn a_missing_dependency_cannot_hide_a_build_error() {
+    let tmp = TempDir::new().unwrap();
+    let work = tmp.path();
+    compile_into_cls(work, &[("App.java", "
+        class Absent { static void go() {} }
+        class Present { static void removed() {} }
+        class App {
+            static void optional(String[] args) { if (args.length > 0) Absent.go(); }
+            public static void main(String[] args) { optional(args); }
+        }
+        class Member {
+            public static void main(String[] args) { App.optional(args); Present.removed(); }
+        }
+        class Desktop {
+            public static void main(String[] args) { App.optional(args); java.awt.Toolkit.getDefaultToolkit(); }
+        }")]);
+    fs::remove_file(work.join("cls/Absent.class")).unwrap();
+    compile_into_cls(work, &[("Present.java", "class Present {}")]);
+    fs::write(work.join("broken.jar"), b"not a zip").unwrap();
+    for policy in ["warn", "error"] {
+        fs::write(
+            work.join("brolga.toml"),
+            format!("[program]\nmissing-dependencies = \"{policy}\"\n"),
+        )
+        .unwrap();
+        for (main, cp, status, reason) in [
+            ("Member", "cls", 3, "UnresolvedMethod:VersionMismatch"),
+            ("Desktop", "cls", 3, "UnresolvedMethod:Desktop"),
+            ("App", "cls:broken.jar", 1, "broken.jar: refused"),
+            ("Missing", "cls", 1, "no class `Missing`"),
+        ] {
+            for mode in [&["-o", "prog"][..], &["--check"], &["--run"]] {
+                let out = project_output(work, &[&["-cp", cp, "--main", main][..], mode].concat());
+                let text = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                assert_eq!(
+                    out.status.code(),
+                    Some(status),
+                    "{policy} {main} {mode:?}: {text}"
+                );
+                assert!(text.contains(reason), "{text}");
+                // Entry and archive errors occur before any method can be checked.
+                if status == 3 {
+                    assert!(
+                        text.contains("MissingDependency") && text.contains("Absent"),
+                        "{text}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Each kind of finding a forgotten jar causes names the class and says to add it to `-cp`.
 #[test]
 fn a_forgotten_jar_is_named_by_every_finding_it_causes() {
@@ -5603,6 +5835,48 @@ fn a_forgotten_jar_is_named_by_every_finding_it_causes() {
         ],
     );
     fs::remove_dir_all(work.join("cls/lib")).expect("forget the library");
+    let args = ["-cp", "cls", "--main", "app.Main", "-o", "prog"];
+    let (status, warning) = refusal(work, &args);
+    assert_eq!(status, Some(0), "{warning}");
+    assert_eq!(warning.lines().count(), 1);
+    assert!(
+        warning.contains("lib.Base and 2 other classes")
+            && warning.contains("NoClassDefFoundError")
+            && warning.contains("--check"),
+        "{warning}"
+    );
+    let build = brolgac_in(work, &[&args[..], &["--format=json"]].concat());
+    let json: serde_json::Value = serde_json::from_slice(&build.stdout).expect("build JSON");
+    assert_eq!(json["outcome"], "built");
+    let sites = json["findings"].as_array().expect("sites");
+    assert_eq!(sites.len(), 6);
+    assert!(
+        sites
+            .iter()
+            .all(|site| site["category"] == "Ignored" && site["cause"] == "MissingDependency")
+    );
+    let check = brolgac_in(
+        work,
+        &[
+            "-cp",
+            "cls",
+            "--main",
+            "app.Main",
+            "--check",
+            "--perf",
+            "--format=json",
+        ],
+    );
+    assert!(check.status.success(), "{check:?}");
+    let json: serde_json::Value = serde_json::from_slice(&check.stdout).expect("check JSON");
+    assert_eq!(json["summary"]["program_findings"], 6);
+    assert_eq!(json["summary"]["missing_dependencies"], 3);
+    assert_eq!(json["performance"]["status"], "analyzed");
+    fs::write(
+        work.join("brolga.toml"),
+        "[program]\nmain = \"app.Main\"\nclasspath = [\"cls\"]\nmissing-dependencies = \"error\"\n",
+    )
+    .expect("strict project");
     let finding = |name: &str, place: &str, message: &str, class: &str| {
         format!(
             "error[{name}:MissingDependency]: app.Main.{place}: {message}\n  \
@@ -5642,12 +5916,6 @@ fn a_forgotten_jar_is_named_by_every_finding_it_causes() {
             "lib.Dep",
         ),
         finding(
-            "UnresolvedMethod",
-            "make, line 6",
-            "class lib.Dep was not found (called new Dep(int))",
-            "lib.Dep",
-        ),
-        finding(
             "MissingSupertype",
             "sup, line 8",
             "class lib.Base was not found (superclass of app.Sub)",
@@ -5657,10 +5925,24 @@ fn a_forgotten_jar_is_named_by_every_finding_it_causes() {
     .concat()
         + "brolgac: --check in place of -o lists everything in the program that does not \
            compile\n";
-    assert_eq!(
-        refusal(work, &["-cp", "cls", "--main", "app.Main", "-o", "prog"]),
-        (Some(3), expected)
-    );
+    let strict = project_output(work, &args);
+    assert_eq!(strict.status.code(), Some(3));
+    assert_eq!(String::from_utf8_lossy(&strict.stderr), expected);
+    for mode in ["--check", "--run"] {
+        let result = project_output(work, &["-cp", "cls", "--main", "app.Main", mode]);
+        assert_eq!(result.status.code(), Some(3), "{result:?}");
+        let output = format!(
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        for line in expected.lines().filter(|line| line.starts_with("error[")) {
+            assert!(
+                output.contains(line),
+                "{mode}: {line} missing from {output}"
+            );
+        }
+    }
 }
 
 /// A folder, or a jar's folder entry, with a class's name is refused, since `java` takes it for

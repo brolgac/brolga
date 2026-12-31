@@ -9,6 +9,7 @@ Below, sources are in `src`, classes in `classes` (with Maven, `target/classes`)
 - Run it without writing a binary: `brolgac -cp classes --main App --run`
 - Make the executable: `brolgac -cp classes --main App -o app`
 - Will a jar work? Call it, `javac --release 25 -cp lib.jar -d classes src/App.java`, then `brolgac -cp classes:lib.jar --main App --check` (only what the program reaches is judged, and only a class it needs must load; on failure, read stderr)
+- Missing jar? See `brolgac --explain MissingDependency`. To make these warnings errors, set `missing-dependencies = "error"` in `[program]`.
 
 ## A refused build
 - Why, and what to write instead? `brolgac --explain <name>`, with the name in `error[<name>]`

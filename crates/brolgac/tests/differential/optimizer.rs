@@ -341,7 +341,7 @@ fn a_use_of_a_missing_class_named_like_a_lambda_class_is_a_finding() {
             format!("{zero}.cast"),
             format!("{zero}.literal"),
             format!("{zero}.typeTest"),
-            "ShapeMissingUses$$Lambda$1 Catching.run".to_owned(),
+            "ShapeMissingUses$$Lambda$1 ShapeMissingUses.catchType".to_owned(),
         ],
         "{report}"
     );
@@ -356,9 +356,11 @@ fn a_use_of_a_missing_class_named_like_a_lambda_class_is_a_finding() {
         );
         let stderr = String::from_utf8_lossy(&build.stderr);
         assert!(
-            !build.status.success() && stderr.contains("UnresolvedClass:MissingDependency"),
+            build.status.success() && stderr.contains("warning[MissingDependency]"),
             "{stderr}"
         );
+        let native = Command::new(out).output().expect("compiled program");
+        super::common::assert_same_output("missing lambda names", &native, &jvm);
     }
 }
 

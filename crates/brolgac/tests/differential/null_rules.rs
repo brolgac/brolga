@@ -597,8 +597,11 @@ fn guavas_tests_for_null_are_tests_of_their_first_argument() {
         "Main.before",
     ]);
     assert_eq!(reported_in(&sources, false), reported);
-    // Guava isn't always there to look at.
-    assert_eq!(reported_in(&sources, true), reported);
+    // Without Guava each call of it throws, so only what doesn't come after one can run.
+    assert_eq!(
+        reported_in(&sources, true),
+        names(&["Main.ownClass", "Main.ownResult", "Main.before"])
+    );
 }
 
 /// Compiles `sources` into `classes`, a folder.

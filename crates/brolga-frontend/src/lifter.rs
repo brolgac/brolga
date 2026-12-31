@@ -85,7 +85,9 @@ use crate::{
     spliterator_streams,
 };
 
+mod dependencies;
 mod method_handle;
+use dependencies::Dependencies;
 
 /// The library's classes whose `COMPOSED_NAME` works with file names in Normalization Form C and
 /// whose `STORED_NAME` does the same with the names as they are.
@@ -125,6 +127,8 @@ pub struct LiftedProgram<'c> {
     /// Findings of lifted methods, in class file order. A method whose lifting stopped at one
     /// has no `FuncOp`. A finding blocks compilation only if the program can reach its method.
     pub lift_failures: Vec<LiftFailure>,
+    /// Resolution failures replaced with a throw, in the bodies lifted so far.
+    pub dependency_warnings: Vec<Finding>,
     /// Catalog of input classes and their concrete methods examined by the frontend. Empty when
     /// bodies are lifted on demand.
     pub checked_classes: Vec<CheckedClassInfo>,
@@ -202,6 +206,7 @@ enum ClassSlot<'c> {
 
 /// The class files and synthesized lambda classes that method bodies are lifted from.
 struct MethodBodies<'c> {
+    dependencies: Dependencies,
     /// Library classes first, then program classes, in class path order.
     class_files: Option<Vec<ClassSlot<'c>>>,
     /// How many of the first class files are inputs; generated ones follow.
@@ -460,6 +465,16 @@ impl<'c> LiftedProgram<'c> {
         let collections =
             crate::collection_facts::collections(&self.metadata, &files, &generated, writes.shared);
         let mut accessors = crate::null_flow::accessors(&self.metadata, &files);
+        let mut missing = FxHashMap::<String, FxHashSet<u32>>::default();
+        for finding in &self.dependency_warnings {
+            let site = &finding.location;
+            let symbol =
+                mangle_method_symbol(&site.class, &site.method_name, &site.method_descriptor);
+            missing.entry(symbol).or_default().insert(
+                site.bytecode_offset
+                    .expect("a missing dependency has a resolution instruction"),
+            );
+        }
         let mut effective = tables.clone();
         let failed: FxHashSet<&str> = self
             .lift_failures
@@ -654,9 +669,8 @@ impl<'c> LiftedProgram<'c> {
                         .try_get_utf8(method.descriptor_index)
                         .expect("method descriptor")
                         .to_rust_string();
-                    if crate::null_flow::can_capture(cf, method, &files)
-                        && reached(&mangle_method_symbol(name, &n, &d))
-                    {
+                    let symbol = mangle_method_symbol(name, &n, &d);
+                    if crate::null_flow::can_capture(cf, method, &files) && reached(&symbol) {
                         crate::null_flow::check(
                             cf,
                             method,
@@ -669,6 +683,7 @@ impl<'c> LiftedProgram<'c> {
                             writes,
                             &collections,
                             &mut accessors,
+                            missing.get(&symbol),
                             None,
                         );
                     }
@@ -731,6 +746,7 @@ impl<'c> LiftedProgram<'c> {
                         writes,
                         &collections,
                         &mut accessors,
+                        missing.get(&symbol),
                         nonnull_stores.is_some().then_some(&mut stores),
                     ));
                     if let Some(found) = nonnull_stores.as_deref_mut()
@@ -771,6 +787,7 @@ impl<'c> LiftedProgram<'c> {
                 func_methods: &mut self.func_methods,
                 op_locations: &mut self.op_locations,
                 lift_failures: &mut self.lift_failures,
+                dependency_warnings: &mut self.dependency_warnings,
                 op_methods: &mut self.op_methods,
                 op_frames: &mut self.op_frames,
                 empty_slot_stubs: &mut self.empty_slot_stubs,
@@ -1024,6 +1041,7 @@ pub struct BodyLifter<'a, 'c> {
     func_methods: &'a mut FxHashMap<String, MethodId>,
     op_locations: &'a mut FxHashMap<Ptr<Operation>, BytecodeSite>,
     lift_failures: &'a mut Vec<LiftFailure>,
+    dependency_warnings: &'a mut Vec<Finding>,
     op_methods: &'a mut FxHashMap<Ptr<Operation>, MethodId>,
     op_frames: &'a mut OpFrames,
     empty_slot_stubs: &'a mut BTreeSet<String>,
@@ -1087,6 +1105,20 @@ impl<'a> BodyLifter<'a, '_> {
                     .map(|failure| (lambda, failure.clone()))
             }
         };
+        if symbol == self.metadata.entry_symbol
+            && let Some(kind) = bodies
+                .dependencies
+                .verification
+                .get(&self.metadata.entry_class)
+        {
+            let launch = bodies.launch.as_ref().expect("the entry has a launch");
+            let location = FindingLocation::from_method_site(&launch.main_id(), None);
+            self.lift_failures.push(LiftFailure {
+                symbol: symbol.to_owned(),
+                finding: Finding::unsupported(kind.clone(), location),
+            });
+            return Ok(None);
+        }
         let mut findings = Vec::new();
         let (lifted, method_id) = match source {
             _ if let Some((lambda, failure)) = refused_closure => (
@@ -1129,6 +1161,7 @@ impl<'a> BodyLifter<'a, '_> {
                     &bodies.lambda_sites,
                     &bodies.handle_sites,
                     bodies.upcalls,
+                    &bodies.dependencies,
                     self.metadata,
                     self.op_locations,
                     self.op_methods,
@@ -1166,11 +1199,16 @@ impl<'a> BodyLifter<'a, '_> {
                 (lifted, lambda.host_method.clone())
             }
         };
-        self.lift_failures
-            .extend(findings.into_iter().map(|finding| LiftFailure {
-                symbol: symbol.to_owned(),
-                finding,
-            }));
+        for finding in findings {
+            if finding.category == crate::FindingCategory::Ignored {
+                self.dependency_warnings.push(finding);
+            } else {
+                self.lift_failures.push(LiftFailure {
+                    symbol: symbol.to_owned(),
+                    finding,
+                });
+            }
+        }
         match lifted {
             Ok(func) => {
                 self.module.append_operation(ctx, func.get_operation(), 0);
@@ -1291,6 +1329,7 @@ pub(crate) const REPLACEABLE: [&str; 2] = [services::CLASS_PATH_PROVIDERS, bundl
 /// looked at before the lift is not worked through again.
 #[derive(Default)]
 pub struct KnownFacts {
+    require_dependencies: bool,
     first: usize,
     facts: Vec<ClassFacts>,
     set_aside: FxHashSet<String>,
@@ -1304,11 +1343,18 @@ impl KnownFacts {
     /// `facts` are those of the class files from index `first` on, in their order.
     pub fn new(first: usize, facts: Vec<ClassFacts>) -> Self {
         Self {
+            require_dependencies: false,
             first,
             facts,
             set_aside: FxHashSet::default(),
             module_marked: BTreeSet::new(),
         }
+    }
+
+    /// Whether the project refuses a reference that would throw for a missing class.
+    pub fn require_dependencies(mut self, require: bool) -> Self {
+        self.require_dependencies = require;
+        self
     }
 
     /// With the classes that a `@NullMarked` module marks: those of its folder or jar.
@@ -1428,6 +1474,15 @@ fn lift_every_body(ctx: &mut Context, program: &mut LiftedProgram) -> Result<(),
     }
     let bodies = lifter.bodies;
     for lambda in &bodies.lambdas {
+        // A site that cannot link has no closure body to check.
+        if lambda.classes_named().any(|class| {
+            bodies
+                .dependencies
+                .missing(lifter.metadata, class)
+                .is_some()
+        }) {
+            continue;
+        }
         let init = mangle_method_symbol(&lambda.class_name, "<init>", &lambda.init_descriptor);
         lifter.lift(ctx, &init)?;
         if lambda.is_singleton() {
@@ -1506,6 +1561,7 @@ fn load_program<'c>(
     };
     let library_len = facts.len();
     let mut known = known;
+    let require_dependencies = known.require_dependencies;
     let set_aside = std::mem::take(&mut known.set_aside);
     let module_marked = std::mem::take(&mut known.module_marked);
     let class_files = known.pair_with(class_files)?;
@@ -1577,6 +1633,7 @@ fn load_program<'c>(
         }
     }
     let mut metadata = build_metadata_without(facts, &lambdas, entry_class, &set_aside)?;
+    let dependencies = Dependencies::new(&metadata, &class_files, set_aside, require_dependencies)?;
     metadata.signatures = signatures;
     metadata.declaring_classes = declaring_classes;
     metadata.enclosing_classes = enclosing_classes;
@@ -1715,11 +1772,13 @@ fn load_program<'c>(
             ..OpFrames::default()
         },
         lift_failures: Vec::new(),
+        dependency_warnings: Vec::new(),
         checked_classes: Vec::new(),
         lambda_captures,
         module_marked,
         empty_slot_stubs: BTreeSet::new(),
         bodies: MethodBodies {
+            dependencies,
             class_files: Some({
                 let mut replacements: FxHashMap<usize, ClassFile<'c>> =
                     replacements.into_iter().collect();
@@ -1896,6 +1955,7 @@ fn lift_method(
     lambda_sites: &LambdaSiteMap,
     handle_sites: &handles::Sites,
     upcalls: bool,
+    dependencies: &Dependencies,
     metadata: &ProgramMetadata,
     op_locations: &mut FxHashMap<Ptr<Operation>, BytecodeSite>,
     op_methods: &mut FxHashMap<Ptr<Operation>, MethodId>,
@@ -2001,6 +2061,7 @@ fn lift_method(
     entry_br.get_operation().insert_at_back(prologue_bb, ctx);
 
     let mut lifter = MethodLifter {
+        dependencies,
         ctx,
         cf,
         cp,
@@ -2048,7 +2109,7 @@ fn lift_method(
             lifter.check_loadable()?;
         }
         if !is_library_class(lifter.class_name) {
-            lifter.check_access()?;
+            lifter.check_handler_access()?;
         }
         while let Some(block_pc) = lifter.worklist.pop_front() {
             lifter.lift_block(block_pc)?;
@@ -2157,6 +2218,7 @@ fn check_locking(
 }
 
 struct MethodLifter<'a> {
+    dependencies: &'a Dependencies,
     ctx: &'a mut Context,
     cf: &'a ClassFile<'a>,
     cp: &'a ConstantPool<'a>,
@@ -2443,7 +2505,13 @@ impl<'a> MethodLifter<'a> {
             let prev_tail_op = bb.deref(self.ctx).get_tail();
             let prev_last_bb = self.func_region.deref(self.ctx).get_tail();
             let instr = &self.instructions[pc];
-            if self.describes
+            let missing = if self.describes || !self.metadata.unloadable.is_empty() {
+                self.check_instruction(pc, instr)?
+            } else {
+                None
+            };
+            if missing.is_none()
+                && self.describes
                 && let Some((action, below)) = null_messages::dereference(self.cp, instr)
                 && let Some(&reference) = stack.iter().rev().nth(below)
             {
@@ -2455,7 +2523,10 @@ impl<'a> MethodLifter<'a> {
             {
                 self.receivers.push((pc, receiver));
             }
-            let outcome = self.lift_instruction(&mut bb, &mut stack, pc, instr)?;
+            let outcome = match missing {
+                Some(kind) => self.lift_missing(&mut bb, &mut stack, pc, instr, kind)?,
+                None => self.lift_instruction(&mut bb, &mut stack, pc, instr)?,
+            };
             if self.describes
                 && let Some(&top) = stack.last()
             {
@@ -4159,6 +4230,17 @@ impl<'a> MethodLifter<'a> {
         message: &str,
         pc: usize,
     ) -> Result<StepOutcome, FrontendError> {
+        let object = self.new_exception(bb, error, message, pc)?;
+        self.emit_throw(*bb, object, pc)
+    }
+
+    fn new_exception(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        error: &str,
+        message: &str,
+        pc: usize,
+    ) -> Result<Value, FrontendError> {
         self.emit_init_guard(bb, error, pc)?;
         let new_op = JavaNewOp::new(self.ctx, error);
         new_op.get_operation().insert_at_back(*bb, self.ctx);
@@ -4181,7 +4263,7 @@ impl<'a> MethodLifter<'a> {
                 .extend([new_op.get_operation(), init.get_operation()]);
         }
         self.emit_exception_check_if_guarded(bb, pc)?;
-        self.emit_throw(*bb, object, pc)
+        Ok(object)
     }
 
     /// Lifts a method instruction that contradicts the class it names as what the JVM does
@@ -4265,19 +4347,11 @@ impl<'a> MethodLifter<'a> {
         )))
     }
 
-    /// Refuses the method if its class, or a class that an instruction or an exception handler
-    /// names, cannot be loaded. Resolution, dispatch and type tests take every supertype to be
-    /// present and of the right kind, so this runs before any instruction is lifted. Classes
-    /// that only bootstrap arguments name are refused when their site is.
+    /// A method needs its own class and every type in its handler table.
     fn check_loadable(&self) -> Result<(), FrontendError> {
         if self.metadata.unloadable.contains_key(self.class_name) {
             let location = FindingLocation::from_method_site(self.method_id, None);
             return self.refuse_unloadable(self.class_name, location);
-        }
-        for (pc, instr) in self.instructions.iter().enumerate() {
-            for class in self.classes_named(pc, instr)? {
-                self.refuse_unloadable(&class, self.location_for_pc(pc))?;
-            }
         }
         for handler in &self.handlers {
             if let Some(class) = &handler.catch_class {
@@ -4287,92 +4361,137 @@ impl<'a> MethodLifter<'a> {
         Ok(())
     }
 
-    /// Refuses the method if an instruction or a handler uses a class or member that this class
-    /// may not access (JVMS §5.4.4), and notes the instructions whose receiver decides it. The
-    /// class library is compiled together, and what `javac` lets a program use of the JDK is
-    /// public or protected, so neither is checked.
-    fn check_access(&mut self) -> Result<(), FrontendError> {
-        for (pc, instruction) in self.instructions.iter().enumerate() {
-            if let Instruction::Invokedynamic(index) = instruction {
-                self.check_call_site_access(*index, pc)?;
-                continue;
+    /// Check access only for instructions the lifted body can reach.
+    fn check_instruction(
+        &mut self,
+        pc: usize,
+        instruction: &Instruction,
+    ) -> Result<Option<FindingKind>, FrontendError> {
+        // Method handles link their target before resolving its descriptor. A type
+        // mentioned only in the signature needs to load, not verify.
+        let verification = &self.dependencies.verification;
+        if !verification.is_empty()
+            && matches!(instruction, Instruction::Invokedynamic(_))
+            && let Some(lambda) = self.lambda_sites.get(&IndySite {
+                method: self.method_id.clone(),
+                bytecode_offset: self.offsets.byte_offset(pc),
+            })
+            && let Some(kind) = verification.get(&lambda.impl_owner)
+        {
+            for class in lambda.classes_through_handle() {
+                if let Some(earlier) = self.dependencies.missing(self.metadata, class) {
+                    return Ok(Some(earlier));
+                }
+                self.refuse_unloadable(class, self.location_for_pc(pc))?;
             }
-            for class in self.classes_named(pc, instruction)? {
+            return Ok(Some(kind.clone()));
+        }
+        for class in self.classes_named(pc, instruction)? {
+            if let Some(kind) = self.missing_dependency(&class, instruction)? {
+                return Ok(Some(kind));
+            }
+            if !self.metadata.unloadable.is_empty() {
+                self.refuse_unloadable(&class, self.location_for_pc(pc))?;
+            }
+            if self.describes && !matches!(instruction, Instruction::Invokedynamic(_)) {
                 self.check_class_access(&class, pc)?;
             }
-            match instruction {
-                Instruction::Getfield(index)
-                | Instruction::Putfield(index)
-                | Instruction::Getstatic(index)
-                | Instruction::Putstatic(index) => {
-                    let (class, name_and_type) = self.cp.try_get_field_ref(*index)?;
-                    let owner = self.cp.try_get_class(*class)?.to_str_lossy();
-                    if is_library_class(&owner) {
-                        continue;
-                    }
-                    let (name, descriptor) = self.member_name(*name_and_type)?;
-                    let Some(found) = self.metadata.resolve_field(&owner, &name, &descriptor)
-                    else {
-                        continue;
-                    };
-                    let access = self.member_access(
-                        &owner,
-                        &found.declarer.name,
-                        found.field.visibility,
-                        found.is_static,
-                    );
-                    // A `putfield` has the value above the object.
-                    let above = match instruction {
-                        Instruction::Getfield(_) => Some(0),
-                        Instruction::Putfield(_) => Some(1),
-                        _ => None,
-                    };
-                    let member = (owner.as_ref(), name.as_ref(), descriptor.as_ref());
-                    let private = found.field.visibility == Visibility::Private;
-                    let declarer = &found.declarer.name;
-                    self.apply_access(access, declarer, member, private, above, pc)?;
-                }
-                Instruction::Invokevirtual(index)
-                | Instruction::Invokespecial(index)
-                | Instruction::Invokestatic(index)
-                | Instruction::Invokeinterface(index, _) => {
-                    let (class, name_and_type, interface_ref) = self.either_method_ref(*index)?;
-                    let owner = self.cp.try_get_class(class)?.to_str_lossy();
-                    if self.metadata.wrong_kind(&owner, interface_ref) {
-                        continue;
-                    }
-                    let (name, descriptor) = self.member_name(name_and_type)?;
-                    let found = self.metadata.resolve_method(&owner, &name, &descriptor);
-                    // The JVM resolves the classes of a signature polymorphic call's type.
-                    if found.is_none()
-                        && matches!(
-                            owner.as_ref(),
-                            "java/lang/invoke/MethodHandle" | "java/lang/invoke/VarHandle"
-                        )
-                    {
-                        self.check_method_type_access(&descriptor, pc)?;
-                    }
-                    let Some(found) = found.filter(|_| !is_library_class(&owner)) else {
-                        continue;
-                    };
-                    let access = self.member_access(
-                        &owner,
-                        &found.declarer.name,
-                        found.method.visibility,
-                        found.method.is_static,
-                    );
-                    let above = match instruction {
-                        Instruction::Invokestatic(_) => None,
-                        _ => Some(parse_method_descriptor(&descriptor)?.params.len()),
-                    };
-                    let member = (owner.as_ref(), name.as_ref(), descriptor.as_ref());
-                    let private = found.method.visibility == Visibility::Private;
-                    let declarer = &found.declarer.name;
-                    self.apply_access(access, declarer, member, private, above, pc)?;
-                }
-                _ => {}
-            }
         }
+        if !self.describes {
+            return Ok(None);
+        }
+        // Resolution loads the named owner. Only active use links the declarer
+        // (JVMS 5.5), which can differ for inherited static members.
+        match instruction {
+            Instruction::New(index) if !verification.is_empty() => {
+                let class = self.cp.try_get_class(*index)?.to_str_lossy();
+                return Ok(verification.get(class.as_ref()).cloned());
+            }
+            Instruction::Invokedynamic(index) => self.check_call_site_access(*index, pc)?,
+            Instruction::Getfield(index)
+            | Instruction::Putfield(index)
+            | Instruction::Getstatic(index)
+            | Instruction::Putstatic(index) => {
+                let (class, name_and_type) = self.cp.try_get_field_ref(*index)?;
+                let owner = self.cp.try_get_class(*class)?.to_str_lossy();
+                if is_library_class(&owner) {
+                    return Ok(None);
+                }
+                let (name, descriptor) = self.member_name(*name_and_type)?;
+                let Some(found) = self.metadata.resolve_field(&owner, &name, &descriptor) else {
+                    return Ok(None);
+                };
+                let access = self.member_access(
+                    &owner,
+                    &found.declarer.name,
+                    found.field.visibility,
+                    found.is_static,
+                );
+                // A `putfield` has the value above the object.
+                let above = match instruction {
+                    Instruction::Getfield(_) => Some(0),
+                    Instruction::Putfield(_) => Some(1),
+                    _ => None,
+                };
+                let member = (owner.as_ref(), name.as_ref(), descriptor.as_ref());
+                let private = found.field.visibility == Visibility::Private;
+                let declarer = &found.declarer.name;
+                self.apply_access(access, declarer, member, private, above, pc)?;
+                if matches!(
+                    instruction,
+                    Instruction::Getstatic(_) | Instruction::Putstatic(_)
+                ) && found.is_static
+                {
+                    return Ok(verification.get(declarer).cloned());
+                }
+            }
+            Instruction::Invokevirtual(index)
+            | Instruction::Invokespecial(index)
+            | Instruction::Invokestatic(index)
+            | Instruction::Invokeinterface(index, _) => {
+                let (class, name_and_type, interface_ref) = self.either_method_ref(*index)?;
+                let owner = self.cp.try_get_class(class)?.to_str_lossy();
+                if self.metadata.wrong_kind(&owner, interface_ref) {
+                    return Ok(None);
+                }
+                let (name, descriptor) = self.member_name(name_and_type)?;
+                let found = self.metadata.resolve_method(&owner, &name, &descriptor);
+                // The JVM resolves the classes of a signature polymorphic call's type.
+                if found.is_none()
+                    && matches!(
+                        owner.as_ref(),
+                        "java/lang/invoke/MethodHandle" | "java/lang/invoke/VarHandle"
+                    )
+                {
+                    self.check_method_type_access(&descriptor, pc)?;
+                }
+                let Some(found) = found.filter(|_| !is_library_class(&owner)) else {
+                    return Ok(None);
+                };
+                let access = self.member_access(
+                    &owner,
+                    &found.declarer.name,
+                    found.method.visibility,
+                    found.method.is_static,
+                );
+                let above = match instruction {
+                    Instruction::Invokestatic(_) => None,
+                    _ => Some(parse_method_descriptor(&descriptor)?.params.len()),
+                };
+                let member = (owner.as_ref(), name.as_ref(), descriptor.as_ref());
+                let private = found.method.visibility == Visibility::Private;
+                let declarer = &found.declarer.name;
+                self.apply_access(access, declarer, member, private, above, pc)?;
+                if matches!(instruction, Instruction::Invokestatic(_)) && found.method.is_static {
+                    return Ok(verification.get(declarer).cloned());
+                }
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn check_handler_access(&self) -> Result<(), FrontendError> {
         let catches: Vec<(String, usize)> = self
             .handlers
             .iter()
@@ -4384,7 +4503,7 @@ impl<'a> MethodLifter<'a> {
         Ok(())
     }
 
-    /// [`Self::check_access`] for what linking a call site resolves. The JVM resolves the
+    /// [`Self::check_instruction`] for what linking a call site resolves. The JVM resolves the
     /// classes of a `Class` or `MethodType` argument, and a lambda class names the interfaces
     /// and types of its site. It does not check the classes of the site's own descriptor.
     fn check_call_site_access(&self, index: u16, pc: usize) -> Result<(), FrontendError> {
@@ -4907,6 +5026,9 @@ impl<'a> MethodLifter<'a> {
             &loc,
         )?;
         for class in resolved.tested_classes() {
+            if let Some(kind) = self.dependencies.missing(self.metadata, class) {
+                return self.lift_missing(bb, stack, pc, &Instruction::Invokedynamic(cp_idx), kind);
+            }
             self.refuse_unloadable(class, self.location_for_pc(pc))?;
         }
         match resolved {
@@ -4915,6 +5037,9 @@ impl<'a> MethodLifter<'a> {
                 init_descriptor,
                 captured_count,
             } => {
+                if let Some(kind) = self.dependencies.verification.get(&class_name) {
+                    return self.lift_missing_closure(bb, pc, kind.clone());
+                }
                 if stack.len() < captured_count {
                     return Err(FrontendError::StackUnderflow(format!(
                         "invokedynamic lambda {class_name}"

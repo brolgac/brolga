@@ -35,12 +35,26 @@ pub struct ProgramTable {
     /// Whether `assert` runs in every class outside `java.*`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assertions: Option<bool>,
+    /// What a reachable use of a class missing from the class path does to the build.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_dependencies: Option<MissingDependencies>,
     /// The maximum heap, in `-Xmx` syntax.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_heap: Option<String>,
     /// The stack size, in `-Xss` syntax.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack_size: Option<String>,
+}
+
+/// What the build does about classes that are missing from the class path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MissingDependencies {
+    /// The build stops.
+    Error,
+    /// The build goes on, and the program throws when it needs such a class.
+    #[default]
+    Warn,
 }
 
 /// How the project reports nullable values in its checked code.
@@ -73,7 +87,7 @@ struct FileContents {
     null_safety: NullSafetyTable,
 }
 
-/// One project setting, named by its key in `[program]`.
+/// One setting the command line can override, named by its key in `[program]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProjectSetting {

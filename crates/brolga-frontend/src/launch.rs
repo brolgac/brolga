@@ -135,6 +135,14 @@ impl Launch {
         }
     }
 
+    pub(crate) fn main_id(&self) -> MethodId {
+        MethodId {
+            class: self.owner.clone(),
+            name: MAIN.to_owned(),
+            descriptor: self.descriptor.to_owned(),
+        }
+    }
+
     /// Builds the launcher: for an instance method it constructs the class with its constructor
     /// without parameters, then it calls `main`, passing the argument array if `main` takes one.
     pub(crate) fn emit_launcher(

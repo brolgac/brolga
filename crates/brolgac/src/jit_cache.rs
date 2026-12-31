@@ -111,7 +111,10 @@ pub fn run(
                 steps: recorder.steps,
                 main,
             };
-            store(root, &path, recording, artifacts)?;
+            // A replay cannot reproduce warnings, which the artifacts omit on disk.
+            if artifacts.warnings.is_empty() {
+                store(root, &path, recording, artifacts)?;
+            }
             drop(lock);
             Ok(main)
         },

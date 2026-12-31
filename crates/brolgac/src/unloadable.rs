@@ -253,6 +253,12 @@ impl Unloadable {
             .map(String::as_str)
     }
 
+    /// Both names of a misplaced file must stay distinguishable from an absent dependency.
+    pub fn refused_names(&self) -> impl Iterator<Item = &str> {
+        self.names()
+            .chain(self.by_declared.keys().map(String::as_str))
+    }
+
     /// Every file that would not load if asked for, in name order. A file at another path is
     /// left out: it is a copy, and no name leads to it.
     pub fn defects(&self) -> impl Iterator<Item = &Finding> {

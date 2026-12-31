@@ -27,7 +27,7 @@ use brolgac::{
     check_reachable_program_with_sections, check_throws_with_null_safety,
     compile_program_to_executable_retaining,
     platform::Target,
-    project::{self, ProgramTable, Project},
+    project::{self, MissingDependencies, ProgramTable, Project},
     run_program_jit_with_resources,
 };
 use cli::{Arg, ArgParser, Choice, CliOption};
@@ -109,6 +109,9 @@ A value that starts with `-` needs the `=` form.\n
 Project file:
   Settings that change what the program does live in brolga.toml, under [program]: main,
   classpath, resources, assertions, max-heap and stack-size, each named as its option below.
+  missing-dependencies there is \"warn\" or \"error\". With \"warn\", the default, a class missing
+  from the class path does not stop the build, and the program throws NoClassDefFoundError if
+  it needs the class. With \"error\" the build stops.
   The build reads the nearest brolga.toml from the current directory up, stopping after a
   directory that holds .git. Paths in it are relative to its folder. Each of those options
   overrides the file, and so does what is named: class files, folders and jars replace
@@ -122,6 +125,7 @@ Project file:
       assertions = false
       max-heap = \"512m\"
       stack-size = \"2m\"
+      missing-dependencies = \"warn\"
   --project=<file>     read this project file instead.
   --no-project         read no project file and print nothing about settings.
 
@@ -384,8 +388,24 @@ fn report_warnings(
     warnings: &[brolga_frontend::Finding],
     replaced: &str,
 ) {
+    let mut libraries = BTreeMap::new();
     let mut null_warnings = 0;
     for finding in warnings {
+        if !findings.is_json()
+            && let Some(class) = finding.kind.missing_class()
+        {
+            let package = class.rsplit_once('/').map_or(class, |(package, _)| package);
+            let depth = match package.split('/').next() {
+                Some("com" | "org" | "net" | "io") => 2,
+                _ => 1,
+            };
+            let prefix = package.split('/').take(depth).collect::<Vec<_>>().join(".");
+            libraries
+                .entry(prefix)
+                .or_insert_with(std::collections::BTreeSet::new)
+                .insert(class);
+            continue;
+        }
         if matches!(
             finding.kind,
             FindingKind::NullDereference { .. } | FindingKind::NullForNonNull { .. }
@@ -398,6 +418,20 @@ fn report_warnings(
         findings.report(finding, || {
             brolgac::explain::format_finding(finding, &brolgac::explain::Parents::new())
         });
+    }
+    for (prefix, classes) in libraries {
+        let first = classes
+            .first()
+            .expect("a library has a missing class")
+            .replace('/', ".");
+        let others = match classes.len() {
+            1 => String::new(),
+            2 => " and one other class".to_owned(),
+            n => format!(" and {} other classes", n - 1),
+        };
+        note!(
+            "warning[MissingDependency]: {first}{others} missing from the class path. Add the jar for {prefix}. The program throws NoClassDefFoundError if it needs a missing class. Use --check in place of {replaced} to see each use."
+        );
     }
     let left = null_warnings.saturating_sub(NULL_WARNINGS_SHOWN);
     if left > 0 && !findings.is_json() {
@@ -464,6 +498,20 @@ impl FindingOutput {
             let text = brolgac::explain::format_finding(finding, &self.hierarchy);
             self.report(finding, || text);
         }
+    }
+
+    /// Group warnings on a refused build just as on one that succeeds.
+    fn report_build_failure(&mut self, stopped: &[brolga_frontend::Finding], replaced: &str) {
+        if self.is_json() {
+            self.report_all(stopped);
+            return;
+        }
+        let (warnings, errors): (Vec<_>, Vec<_>) = stopped
+            .iter()
+            .cloned()
+            .partition(|finding| finding.category == brolga_frontend::FindingCategory::Ignored);
+        report_warnings(self, &warnings, replaced);
+        self.report_all(&errors);
     }
 
     /// Prints `finding` as `text` does, or keeps it for the report.
@@ -1166,12 +1214,13 @@ fn main() {
     let known = match &mut loaded {
         Some(cp) => {
             let (unloadable, facts) = Unloadable::take_from(cp);
-            let set_aside: Vec<String> = unloadable.names().map(str::to_owned).collect();
+            let set_aside: Vec<String> = unloadable.refused_names().map(str::to_owned).collect();
             findings.unloadable = unloadable;
             KnownFacts::new(0, facts).without(set_aside)
         }
         None => KnownFacts::default(),
     }
+    .require_dependencies(project.table.missing_dependencies == Some(MissingDependencies::Error))
     .marked_by_module(module_marked.clone());
     let classpath_binaries: Vec<Vec<u8>> = loaded
         .as_ref()
@@ -1298,7 +1347,7 @@ fn main() {
             }
             None => brolgac::check::check_whole_program_with_null_safety(
                 &program_binaries,
-                KnownFacts::default().marked_by_module(module_marked),
+                known,
                 &stdlib_binaries,
                 project.null_safety.packages.as_deref(),
                 project.null_safety.level,
@@ -1387,6 +1436,7 @@ fn main() {
         // The test cache takes programs named without an option, which is how the tests give
         // them theirs.
         let cacheable = named_only
+            && project.table.missing_dependencies != Some(MissingDependencies::Error)
             && !marks_a_module
             && resources.is_none()
             && findings.unloadable.is_empty()
@@ -1432,10 +1482,8 @@ fn main() {
                 if e.finding().is_some() {
                     let mut hierarchy_bytes = binaries.clone();
                     hierarchy_bytes.extend(library_bytes().unwrap_or_default());
-                    let parents = brolgac::explain::hierarchy_from_bytes(&hierarchy_bytes);
-                    for finding in &findings.unloadable.explain(e.findings()) {
-                        note!("{}", brolgac::explain::format_finding(finding, &parents));
-                    }
+                    findings.hierarchy = brolgac::explain::hierarchy_from_bytes(&hierarchy_bytes);
+                    findings.report_build_failure(e.findings(), "--run");
                 } else {
                     note!("JIT execution failed: {e}");
                 }
@@ -1507,7 +1555,7 @@ fn main() {
             };
             match e.finding() {
                 Some(_) => {
-                    findings.report_all(e.findings());
+                    findings.report_build_failure(e.findings(), "-o");
                     findings.finish(BuildOutcome::Refused, None);
                 }
                 None if findings.is_json() => findings.finish(BuildOutcome::Failed, Some(failure)),
@@ -1793,8 +1841,7 @@ mod tests {
         }
     }
 
-    /// The command line can override every setting the project file holds, and nothing else
-    /// counts as a project setting.
+    /// Every overridable project setting has a command line option.
     #[test]
     fn project_options_cover_every_project_setting() {
         for setting in ProjectSetting::ALL {

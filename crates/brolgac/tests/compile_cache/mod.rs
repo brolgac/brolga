@@ -20,7 +20,8 @@
 //! The compiler reads no environment variable and no file but the class bytes it is given.
 //! Codegen targets the host CPU, which one run on one machine cannot change.
 //!
-//! An entry holds the object file and the `CompileArtifacts`. Failed compiles are not stored.
+//! An entry holds the object file and the `CompileArtifacts`. Failed compiles are not stored, and
+//! neither are those with warnings, because the stored artifacts have no room for them.
 //! A lock file per key makes processes that want the same entry at once wait for one compile.
 
 use std::fs::{self, File};
@@ -30,6 +31,7 @@ use std::sync::OnceLock;
 
 use brolgac::{CompileArtifacts, CompilerError, OptConfig, ProgramSettings, Symbols};
 use sha2::{Digest, Sha256};
+use tempfile::TempDir;
 
 /// Whether a compile came from the cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,13 +65,17 @@ pub fn compile_and_link(
     let entry = root.join(key(compiler, program));
     let lock = File::create(entry.with_extension("lock")).expect("compile cache lock file");
     lock.lock().expect("lock the compile cache entry");
-    let (artifacts, source) = match replay(&entry) {
-        Some(artifacts) => (artifacts, Source::Cached),
-        None => (store(root, &entry, program)?, Source::Compiled),
+    let (artifacts, source, unstored) = match replay(&entry) {
+        Some(artifacts) => (artifacts, Source::Cached, None),
+        None => {
+            let (artifacts, unstored) = store(root, &entry, program)?;
+            (artifacts, Source::Compiled, unstored)
+        }
     };
     lock.unlock().expect("unlock the compile cache entry");
+    let folder = unstored.as_ref().map_or(entry.as_path(), TempDir::path);
     brolgac::link_executable(
-        &entry.join("program.o"),
+        &folder.join("program.o"),
         runtime_lib,
         output_exe,
         program.opt_config.symbols,
@@ -121,12 +127,12 @@ fn replay(entry: &Path) -> Option<CompileArtifacts> {
 }
 
 /// Compiles `program` into a staging folder and renames it to `entry`, so a reader sees a whole
-/// entry or none.
+/// entry or none. A compile with warnings stays in its staging folder, which is returned.
 fn store(
     root: &Path,
     entry: &Path,
     program: &Program<'_>,
-) -> Result<CompileArtifacts, CompilerError> {
+) -> Result<(CompileArtifacts, Option<TempDir>), CompilerError> {
     let staging = tempfile::Builder::new()
         .prefix(".staging-")
         .tempdir_in(root)
@@ -138,8 +144,11 @@ fn store(
         program.opt_config.clone(),
         program.settings,
     )?;
+    if !artifacts.warnings.is_empty() {
+        return Ok((artifacts, Some(staging)));
+    }
     let json = serde_json::to_vec(&artifacts).expect("serialize compile artifacts");
     fs::write(staging.path().join("artifacts.json"), json).expect("write compile cache entry");
     fs::rename(staging.keep(), entry).expect("move the compile cache entry into place");
-    Ok(artifacts)
+    Ok((artifacts, None))
 }

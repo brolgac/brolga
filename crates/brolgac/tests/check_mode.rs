@@ -970,7 +970,7 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
             },
         },
         ObservedFinding {
-            category: FindingCategory::Unsupported,
+            category: FindingCategory::Ignored,
             class: "CheckModeGaps".to_owned(),
             method_name: "useMissingDepAndErr".to_owned(),
             method_descriptor: "()Ljava/lang/String;".to_owned(),
@@ -998,7 +998,7 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
             },
         },
         ObservedFinding {
-            category: FindingCategory::Unsupported,
+            category: FindingCategory::Ignored,
             class: "CheckModeGaps$Secondary".to_owned(),
             method_name: "castToMissing".to_owned(),
             method_descriptor: "(Ljava/lang/Object;)Ljava/lang/Object;".to_owned(),
@@ -1526,7 +1526,7 @@ fn check_json_and_text_list_the_same_findings() {
     let from_text: Vec<&str> = program
         .lines()
         .map(str::trim_start)
-        .filter(|line| line.starts_with("error["))
+        .filter(|line| line.starts_with("error[") || line.starts_with("warning["))
         .collect();
 
     let json: serde_json::Value = serde_json::from_str(&check("json")).expect("valid JSON");
@@ -1554,7 +1554,11 @@ fn check_json_and_text_list_the_same_findings() {
                     Some(line) => format!(", line {line}"),
                     None => String::new(),
                 };
-                from_json.push(format!("error[{name}]: {class}.{method}{line}: "));
+                let severity = match f["category"].as_str() {
+                    Some("Ignored") => "warning",
+                    _ => "error",
+                };
+                from_json.push(format!("{severity}[{name}]: {class}.{method}{line}: "));
             }
         }
     }
@@ -2249,6 +2253,9 @@ fn assert_builds_name_what_the_check_lists(program: &FindingProgram) {
                 error.findings().to_vec()
             }
         };
+    let refused = listed
+        .iter()
+        .any(|finding| finding.category != FindingCategory::Ignored);
     let program = with_stdlib(classes);
     let out = TempDir::new().expect("temp dir");
     // With no runtime to link, a build that finds nothing stops at the link.
@@ -2265,7 +2272,7 @@ fn assert_builds_name_what_the_check_lists(program: &FindingProgram) {
             config,
         )
         .expect_err("there is no runtime to link");
-        if listed.is_empty() {
+        if !refused {
             assert!(
                 matches!(error, CompilerError::Linker(_)),
                 "{what}, {build}: the check is clean, and the build stops with {error}"
@@ -2275,7 +2282,7 @@ fn assert_builds_name_what_the_check_lists(program: &FindingProgram) {
         }
     }
     // A JIT run of a program with no findings would run it.
-    if !listed.is_empty() {
+    if refused {
         let error =
             brolgac::run_program_jit_with_opts(&program, entry, brolgac::OptConfig::all_enabled())
                 .expect_err("the program has findings");
@@ -6171,11 +6178,10 @@ fn type_tests_of_absent_types_are_findings() {
         ("Calls", "goneArrayClassTest", "Gone"),
         ("Calls", "goneArrayTest", "Gone"),
         ("Calls", "goneCast", "Gone"),
-        ("Calls", "goneCatching", "GoneError"),
+        ("AbsentTypeTests", "main", "GoneError"),
         ("Calls", "goneClassFirst", "Gone"),
         ("Calls", "goneClassPassed", "Gone"),
         ("Calls", "goneClassTest", "Gone"),
-        ("Calls", "goneSwitchLabel", "Gone"),
         ("Calls", "goneSwitchLabel", "Gone"),
         ("Calls", "goneTypeTest", "Gone"),
         ("Calls", "lambda", listener),
@@ -6195,6 +6201,7 @@ fn type_tests_of_absent_types_are_findings() {
     expected.extend([
         ("Calls", "neverCalled", "java/sql/SQLException"),
         ("CatchOnly", "main", "GoneError"),
+        ("CatchSite", "goneCatching", "GoneError"),
         ("ExactTypeTest", "main", listener),
     ]);
     assert_eq!(unresolved_class_findings(&whole), owned_rows(&expected));
@@ -6271,9 +6278,7 @@ fn owned_rows(rows: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
     rows
 }
 
-/// The JVM throws `NoClassDefFoundError` when it loads a class with a supertype that is not
-/// there. The compiler does not model that, so each reachable use of such a class is a finding
-/// that names the missing class, and so is each of its methods in a whole-input check.
+/// Each reachable use names the missing supertype. Only the JDK gap stops the build.
 #[test]
 fn classes_with_a_missing_supertype_are_findings() {
     let binaries = compile_without_gone("MissingSupertypes");
@@ -6285,7 +6290,7 @@ fn classes_with_a_missing_supertype_are_findings() {
         ("Calls", "arrayOfArrays", "Gone"),
         ("Calls", "arrayTest", "Gone"),
         ("Calls", "cast", "Gone"),
-        ("Calls", "catching", "GoneFailure"),
+        ("MissingSupertypes", "main", "GoneFailure"),
         ("Calls", "fieldRead", "Gone"),
         ("Calls", "fieldWrite", "Gone"),
         ("Calls", "grandchild", "Gone"),
@@ -6339,6 +6344,7 @@ fn classes_with_a_missing_supertype_are_findings() {
         .expect("a missing supertype is a finding, not a failure");
     let mut expected = calls.to_vec();
     expected.extend([
+        ("CatchSite", "catching", "GoneFailure"),
         ("Grandchild", "<init>", "Gone"),
         ("Implementer", "<init>", "GoneMarker"),
         ("Listener", "<init>", listener),
@@ -9439,7 +9445,7 @@ fn a_call_through_a_missing_interface_is_a_finding() {
         ("Declared", "Gone", Some("f")),
         ("Twice", "Gone", Some("f")),
         ("Returned", "Gone", Some("f")),
-        ("Bound", "Gone", Some("f")),
+        ("Bound", "Gone", None),
         ("Implementer", destroyable, Some("isDestroyed")),
         ("SubReference", destroyable, Some("isDestroyed")),
         ("SpecialImpl", destroyable, Some("isDestroyed")),
@@ -9450,6 +9456,19 @@ fn a_call_through_a_missing_interface_is_a_finding() {
         let report = check_reachable_program_bytes_with_stdlib(&binaries, stdlib_classes(), entry)
             .expect("a missing interface is a finding, not a failure");
         let checked = all_program_findings(&report);
+        if missing != destroyable {
+            assert!(!report.refuses_build(), "{entry}: {checked:?}");
+            let [site] = checked[..] else {
+                panic!("{entry}: {checked:?}")
+            };
+            assert_eq!(site.category, FindingCategory::Ignored);
+            assert_eq!(site.kind.missing_class(), Some(missing));
+            if let Some(method) = method {
+                assert!(
+                    matches!(&site.kind, FindingKind::UnresolvedMethod {owner,name,..} if owner == missing && name == method)
+                );
+            }
+        }
         for (build, config) in [
             ("unoptimized", brolgac::OptConfig::disabled()),
             ("optimized", brolgac::OptConfig::all_enabled()),
@@ -9463,6 +9482,13 @@ fn a_call_through_a_missing_interface_is_a_finding() {
             )
             .err()
             .unwrap_or_else(|| panic!("compiling {entry} must fail"));
+            if missing != destroyable {
+                assert!(
+                    matches!(error, CompilerError::Linker(_)),
+                    "{entry} {build}: expected to reach the link, got {error:?}"
+                );
+                continue;
+            }
             let finding = error
                 .finding()
                 .unwrap_or_else(|| panic!("{entry} {build}: expected a finding, got {error:?}"));

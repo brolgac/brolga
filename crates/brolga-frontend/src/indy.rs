@@ -96,23 +96,43 @@ impl SynthesizedLambda {
         mangle_method_symbol(&self.class_name, "<clinit>", "()V")
     }
 
+    /// JVMS 5.4.3.5–6: call site type, then bootstrap arguments in order.
+    /// Linking the implementation handle can fail before loading its parameter types.
+    pub(crate) fn classes_through_handle(&self) -> impl Iterator<Item = &str> {
+        self.captured_types
+            .iter()
+            .filter_map(|(_, ty)| reference(ty))
+            .chain([self.class_name.as_str()])
+            .chain(signature_classes(&self.sam_sig))
+            .chain([self.impl_owner.as_str()])
+    }
+
     /// Every class the site names: the closure class, the implementation's class and the
     /// reference types of its method types. The JVM loads them all when it links the site, and
     /// the closure's methods cast to some of them.
     pub(crate) fn classes_named(&self) -> impl Iterator<Item = &str> {
-        let signatures = [&self.sam_sig, &self.instantiated_sig, &self.impl_sig]
-            .into_iter()
-            .chain(self.bridges.iter().map(|(_, signature)| signature));
-        let types = signatures
-            .flat_map(|s| s.params.iter().chain(&s.return_type))
-            .chain(self.captured_types.iter().map(|(_, ty)| ty));
-        [&self.class_name, &self.impl_owner]
-            .into_iter()
-            .chain(types.filter_map(|ty| match ty {
-                JvmType::Reference(name) => Some(name),
-                _ => None,
-            }))
-            .map(String::as_str)
+        self.classes_through_handle()
+            .chain(signature_classes(&self.impl_sig))
+            .chain(signature_classes(&self.instantiated_sig))
+            .chain(
+                self.bridges
+                    .iter()
+                    .flat_map(|(_, sig)| signature_classes(sig)),
+            )
+    }
+}
+
+fn signature_classes(sig: &MethodSignature) -> impl Iterator<Item = &str> {
+    sig.params
+        .iter()
+        .chain(&sig.return_type)
+        .filter_map(reference)
+}
+
+fn reference(ty: &JvmType) -> Option<&str> {
+    match ty {
+        JvmType::Reference(name) => Some(name),
+        _ => None,
     }
 }
 

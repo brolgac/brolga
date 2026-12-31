@@ -771,6 +771,7 @@ fn check_program(
         }
         _ => None,
     };
+    all_findings.extend(lifted.dependency_warnings.iter().cloned());
     let mut report = build_check_report(scope, &checked_classes, all_findings, |class_name| {
         if is_library(class_name) {
             ClassGroup::Stdlib
@@ -928,8 +929,7 @@ fn missing_member_from_kind(kind: &FindingKind) -> Option<MissingMemberKind> {
 fn finalize_missing_classes(
     map: BTreeMap<String, MissingClassAccumulator>,
 ) -> Vec<MissingClassReport> {
-    let mut reports: Vec<MissingClassReport> = map
-        .into_iter()
+    map.into_iter()
         .map(|(class, mut acc)| {
             acc.referenced_by.sort();
             let mut members: Vec<MissingClassMember> = acc
@@ -958,15 +958,7 @@ fn finalize_missing_classes(
                 referenced_by: acc.referenced_by,
             }
         })
-        .collect();
-    reports.sort_by(|a, b| {
-        b.program_classes
-            .cmp(&a.program_classes)
-            .then_with(|| b.program_methods.cmp(&a.program_methods))
-            .then_with(|| b.referenced_by.len().cmp(&a.referenced_by.len()))
-            .then_with(|| a.class.cmp(&b.class))
-    });
-    reports
+        .collect()
 }
 
 /// The order of one method's findings.
@@ -1187,7 +1179,15 @@ pub fn build_check_report(
             .then_with(|| a.kind.cmp(&b.kind))
     });
 
-    let missing_jdk_classes = finalize_missing_classes(missing_jdk);
+    let mut missing_jdk_classes = finalize_missing_classes(missing_jdk);
+    missing_jdk_classes.sort_by(|a, b| {
+        b.program_classes
+            .cmp(&a.program_classes)
+            .then_with(|| b.program_methods.cmp(&a.program_methods))
+            .then_with(|| b.referenced_by.len().cmp(&a.referenced_by.len()))
+            .then_with(|| a.class.cmp(&b.class))
+    });
+    // Keep dependencies in name order, like the grouped build and run warnings.
     let missing_dependencies = finalize_missing_classes(missing_deps);
 
     let summary = CheckSummary {
@@ -1231,7 +1231,14 @@ impl CheckReport {
     /// Whether this check refuses the program. Without an entry class, only violations of
     /// the project's null policy refuse; other findings describe a whole-input survey.
     pub fn refuses_build(&self) -> bool {
-        (matches!(self.scope, CheckScope::Reachable { .. }) && self.finding_count() > 0)
+        (matches!(self.scope, CheckScope::Reachable { .. })
+            && self
+                .program_classes
+                .iter()
+                .chain(&self.stdlib_issues)
+                .flat_map(|class| &class.methods)
+                .flat_map(|method| &method.findings)
+                .any(|finding| finding.category != FindingCategory::Ignored))
             || self
                 .program_classes
                 .iter()

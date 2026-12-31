@@ -13,6 +13,24 @@ use crate::{
     shown_names::Shown,
 };
 
+/// Whether the JDK package inventory used by the status report includes this class’s package.
+pub fn is_status_jdk_class(name: &str) -> bool {
+    static JDK_PACKAGE_SET: std::sync::OnceLock<std::collections::BTreeSet<&'static str>> =
+        std::sync::OnceLock::new();
+    const JDK_PACKAGES: &str = include_str!("../../../tests/status/jdk-packages.txt");
+    let Some((package, _)) = name.rsplit_once('/') else {
+        return false;
+    };
+    JDK_PACKAGE_SET
+        .get_or_init(|| {
+            JDK_PACKAGES
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .collect()
+        })
+        .contains(package)
+}
+
 /// The packages of Java SE that are outside `java/` and `javax/`. Libraries add packages beside
 /// these, such as `org/w3c/dom/svg`, so each is matched whole.
 const SE_ORG_PACKAGES: &[&str] = &[
@@ -52,7 +70,7 @@ pub enum FindingCategory {
     Unoptimized,
     /// An optimization exists and did not apply at this site.
     MissedHere,
-    /// The build succeeds, and something in the input has no effect on the program.
+    /// A warning that does not prevent the program from building.
     Ignored,
     /// The program does not keep a promise that one of its annotations makes.
     Contract,

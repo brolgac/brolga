@@ -15,6 +15,12 @@ Some stops come before the report exists, and print none: a usage error (status 
 
 Two runs on the same input print the same bytes, except for a linker's message in `error`, which can name a temporary file such as `/proc/<pid>/fd/3`; the text form varies the same way.
 
+## Missing dependencies
+
+A build groups text warnings by the first package component, or the first two under `com`, `org`, `net` and `io`. Each class in the unnamed package stands alone. The prefix is a hint about which jar to add.
+
+A JSON build lists every reachable use separately in `findings`. A check lists the same sites on the methods and groups the classes under `missing_dependencies`. The sites count towards the finding totals. Look for `cause` equal to `MissingDependency`. With the default policy, `category` is `Ignored` and the program throws `NoClassDefFoundError` if it needs that class. With `missing-dependencies = "error"` under `[program]` in `brolga.toml`, these findings are `Unsupported` and stop the build. An unusable file or an entry point that cannot load still stops the build.
+
 ## Exit status of a check
 
 The status is the same for both forms of output.
@@ -22,7 +28,7 @@ The status is the same for both forms of output.
 | Status | A check with `--main`, or of a jar that names a `Main-Class` |
 | --- | --- |
 | 0 | no finding stops a build. There are no findings, or the only gaps are in code that cannot run, which the check does not list. `Ignored` warnings do not change this |
-| 3 | a build would be refused. Either the report lists findings (`summary.program_findings` or `summary.stdlib_findings` is above 0), or a finding stopped the check and the build report's `outcome` is `refused` |
+| 3 | a build would be refused. Either the report lists a finding that is not an `Ignored` warning, or a finding stopped the check and the build report's `outcome` is `refused` |
 | 1 | the class path was refused (a reserved package, a newer class file or an unusable archive), or the check cannot run |
 | 2 | a usage error |
 
@@ -59,7 +65,7 @@ The same in a build report and in every place a check report holds a finding (`p
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `category` | string | who acts on it: `Unsupported` (the compiler cannot compile this), `Ignored` (it has no effect on the program), `InherentlySlow`, `Unoptimized`, `MissedHere`, `Contract` (a marked method does not keep what its mark says; it stops a build) |
+| `category` | string | who acts on it: `Unsupported` (the compiler cannot compile this), `Ignored` (a warning that allows the build to continue), `InherentlySlow`, `Unoptimized`, `MissedHere`, `Contract` (a marked method does not keep what its mark says; it stops a build) |
 | `kind` | object | what the finding is. `kind.type` names it, a stable identifier such as `NativeMethod` or `UnresolvedClass`; the other fields of `kind` are that type's own, such as `owner`, `name` and `descriptor` |
 | `cause` | string, only for `UnresolvedClass`, `UnresolvedMethod`, `UnresolvedField` and `MissingSupertype` | the status feature or the fallback cause `MissingFromLibrary`, `MissingDependency` or `VersionMismatch`; the text form prints it after the kind name |
 | `feature_line` | string, only when a status feature covers the finding | the status and action line printed in text; absent for fallback causes and other findings |

@@ -1,10 +1,6 @@
 //! Status-derived causes and explanations for compiler findings.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
-    sync::OnceLock,
-};
+use std::{collections::BTreeMap, fmt::Write as _, sync::OnceLock};
 
 use brolga_frontend::descriptor::{JvmType, parse_field_descriptor, parse_method_descriptor};
 use brolga_frontend::{
@@ -15,7 +11,6 @@ use ristretto_classfile::ClassFile;
 use serde_json::{Value, to_string_pretty as json_to_string_pretty, to_value as json_to_value};
 
 const FEATURES: &str = include_str!("../../../tests/status/features.toml");
-const JDK_PACKAGES: &str = include_str!("../../../tests/status/jdk-packages.txt");
 const FEATURE_STATUSES: [&str; 4] = ["supported", "partial", "missing", "not planned"];
 const NEW_ISSUE_URL: &str = "https://github.com/brolgac/brolga/issues/new/choose";
 const PAGES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/explain_pages.rs"));
@@ -328,7 +323,6 @@ fn kind_can_have_cause(kind: &str, cause: &str) -> bool {
 }
 
 static CATALOG: OnceLock<Vec<Entry>> = OnceLock::new();
-static JDK_PACKAGE_SET: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
 
 pub type Parents = BTreeMap<String, (Option<String>, Vec<String>)>;
 
@@ -499,19 +493,7 @@ fn catalog() -> &'static [Entry] {
     })
 }
 
-pub(crate) fn is_status_jdk_class(name: &str) -> bool {
-    let Some((package, _)) = name.rsplit_once('/') else {
-        return false;
-    };
-    JDK_PACKAGE_SET
-        .get_or_init(|| {
-            JDK_PACKAGES
-                .lines()
-                .filter(|line| !line.starts_with('#'))
-                .collect()
-        })
-        .contains(package)
-}
+pub(crate) use brolga_frontend::is_status_jdk_class;
 
 fn subject(kind: &FindingKind) -> Option<(&str, Option<&str>, Option<&str>)> {
     match kind {
@@ -785,6 +767,9 @@ pub fn format_finding(finding: &Finding, parents: &Parents) -> String {
         ));
     }
     if let Some(class) = &forgotten {
+        if finding.category == brolga_frontend::FindingCategory::Ignored {
+            out.push_str(". The program throws NoClassDefFoundError if it needs this class.");
+        }
         out.push_str(&format!(
             "\n  Add the jar or folder containing {class} to -cp."
         ));
@@ -1218,6 +1203,7 @@ fn cause_parts(
 #[cfg(test)]
 mod tests {
     use brolga_frontend::{CallKind, Finding, FindingLocation, MissingSupertype, SupertypeEdge};
+    use std::collections::BTreeSet;
 
     use super::*;
 
