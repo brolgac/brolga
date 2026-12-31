@@ -13,18 +13,19 @@ from html import escape
 THEMES = {
     "light": {"ink": "#1f2328", "muted": "#59636e", "grid": "#d1d9e0", "surface": "#ffffff",
               "brolgac": "#257de0", "native-image": "#f59b42",
-              "native-image-oracle": "#d1500a", "native-image-pgo": "#7a2800", "java": "#00b894",
-              "java-100m": "#006b57"},
+              "native-image-oracle": "#d1500a", "java": "#00b894",
+              "go": "#b8399a", "rust": "#9a7300"},
     "dark": {"ink": "#f0f6fc", "muted": "#9198a1", "grid": "#3d444d", "surface": "#0d1117",
              "brolgac": "#338ced", "native-image": "#c2500f",
-             "native-image-oracle": "#f59238", "native-image-pgo": "#ffd0a8", "java": "#00a888",
-             "java-100m": "#0e6e5d"},
+             "native-image-oracle": "#f59238", "java": "#00a888",
+             "go": "#cf57b0", "rust": "#a67c00"},
 }
 NAMES = {"brolgac": "brolga", "native-image": "Native Image", "native-image-oracle": "Native Image (Oracle)",
-         "native-image-pgo": "Native Image (Oracle+PGO)", "java": "OpenJDK",
-         "java-100m": "OpenJDK (-Xmx100m)"}
-# Dashes tell the line from the other OpenJDK line without its color.
-DASHES = {"java-100m": "5 5"}
+         "java": "OpenJDK",
+         "go": "Go", "rust": "Rust"}
+# results.md also has Native Image with PGO and OpenJDK with small heaps.
+JAVA = ["brolgac", "native-image", "native-image-oracle", "java"]
+LANGUAGES = ["brolgac", "go", "rust"]
 WIDTH, LEFT, RIGHT = 720, 64, 16
 PANELS = ["p50 latency", "p90 latency", "p99 latency", "p99.9 latency"]
 
@@ -67,8 +68,7 @@ class Chart:
                 continue
             d += f"{pen}{p[0]:.1f} {p[1]:.1f}"
             pen = "L"
-        dashes = f'stroke-dasharray="{DASHES[series]}" ' if series in DASHES else ""
-        self.body.append(f'<path d="{d}" fill="none" stroke="{self.t[series]}" stroke-width="2" {dashes}'
+        self.body.append(f'<path d="{d}" fill="none" stroke="{self.t[series]}" stroke-width="2" '
                          'stroke-linejoin="round" stroke-linecap="round"/>')
 
     def rates(self, rates, step, y):
@@ -139,73 +139,51 @@ def memory(theme, runs, title):
     return c.render(bottom + 32)
 
 
-def limits(theme, results, title):
-    """The maximum throughput of each server, as bars for one and four cores."""
+def limits(theme, results, title, servers, groups):
+    """Requests a second of each server, as bars for each number of cores. A single group needs no
+    words of its own, so its bars carry the names of the servers."""
     c = Chart(theme, title, 1)
-    groups = [("One core", "one"), ("Four cores", "four")]
-    y = c.legend(NAMES, 20) + 24
-    most = max(max(v) for v in results.values())
+    single = len(groups) == 1
+    y = 8 if single else c.legend(servers, 20) + 24
+    most = max(statistics.median(results[f"{cores}-{series}"]) for _, cores in groups for series in servers)
     left = 110
     for words, cores in groups:
-        c.text(left - 10, y + 9 * len(NAMES) - 4, words, "end")
-        for series in NAMES:
+        if not single:
+            c.text(left - 10, y + 9 * len(servers) - 4, words, "end")
+        for series in servers:
             value = statistics.median(results[f"{cores}-{series}"])
             width = value / most * (WIDTH - left - 80)
             c.body.append(f'<path d="M{left} {y}h{width - 4:.1f}a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-{width - 4:.1f}z" '
                           f'fill="{c.t[series]}"/>')
+            if single:
+                c.text(left - 10, y + 13, NAMES[series], "end")
             c.text(left + width + 8, y + 13, f"{value:,.0f}", ink="muted", size=13)
-            y += 18
+            y += 24 if single else 18
         y += 20
     return c.render(y - 8)
-
-
-# Where a point's label stands: right, left, above or below it.
-SIDES = {("brolgac", ""): "right", ("native-image", ""): "left", ("native-image-pgo", ""): "left",
-         ("java", "default heap"): "above", ("java-100m", "-Xmx48m"): "above", ("java-100m", "-Xmx32m"): "left",
-         ("java-100m", "-Xmx24m"): "right", ("java-100m", "-Xmx100m"): "right"}
-
-
-def full_load(theme, points, title):
-    """Requests a second over peak memory, one point for each server at full load."""
-    c = Chart(theme, title, 1)
-    left, right, top, bottom, memory_end, rate_end = 70, WIDTH - RIGHT, 20, 292, 240, 180000
-    x = lambda mib: left + mib / memory_end * (right - left)
-    y = lambda rate: bottom - rate / rate_end * (bottom - top)
-    for rate in range(0, rate_end + 1, 30000):
-        c.line(left, y(rate), right, y(rate))
-        c.text(left - 8, y(rate) + 4, f"{rate:,}", "end", "muted", 12)
-    for mib in range(0, memory_end + 1, 40):
-        c.text(x(mib), bottom + 18, f"{mib} MiB", "end" if mib == memory_end else "middle", "muted", 12)
-    c.text((left + right) / 2, bottom + 40, "Peak memory (across), requests a second (up)", "middle", "muted", 13)
-    for p in points:
-        at_x, at_y = x(p["peak_mib"]), y(p["rate"])
-        c.body.append(f'<circle cx="{at_x:.1f}" cy="{at_y:.1f}" r="6" fill="{c.t[p["server"]]}" '
-                      f'stroke="{c.t["surface"]}" stroke-width="2"/>')
-        words = {"java": "OpenJDK, default heap", "java-100m": p["options"]}.get(p["server"], NAMES[p["server"]])
-        side = SIDES.get((p["server"], p["options"]), "below")
-        dx, dy, anchor = {"right": (11, 4, "start"), "left": (-11, 4, "end"), "above": (0, -12, "middle"),
-                          "below": (0, 21, "middle")}[side]
-        c.text(at_x + dx, at_y + dy, words, anchor, size=13)
-    return c.render(bottom + 50)
 
 
 def main():
     results = json.loads(pathlib.Path(sys.argv[1]).read_text())
     out = pathlib.Path(sys.argv[2])
     for theme in THEMES:
-        (out / f"http-limit-{theme}.svg").write_text(
-            limits(theme, results["limits"], "Maximum throughput of an HTTP server"))
-        (out / f"http-full-load-four-{theme}.svg").write_text(
-            full_load(theme, results["full_load"]["four"], "Requests a second over memory of an HTTP server on four cores"))
+        (out / f"http-within-{theme}.svg").write_text(
+            limits(theme, results["within"], "The most requests a second that an HTTP server keeps up with", JAVA,
+                   [("One core", "one"), ("Four cores", "four")]))
+        (out / f"http-within-languages-{theme}.svg").write_text(
+            limits(theme, results["within"],
+                   "The most requests a second that an HTTP server in brolga, Go and Rust keeps up with", LANGUAGES,
+                   [("One core", "one")]))
         for cores in ("one", "four"):
-            # On one core the smaller heap changes nothing, and its line would only hide the other.
-            shown = [r for r in NAMES if cores == "four" or r != "java-100m"]
-            runs = {r: results["ramps"][f"{cores}-{r}"] for r in shown}
+            runs = {r: results["ramps"][f"{cores}-{r}"] for r in JAVA}
             words = "one core" if cores == "one" else "four cores"
             (out / f"http-response-{cores}-{theme}.svg").write_text(
                 response(theme, runs, f"End-to-end latency of an HTTP server on {words} as requests rise"))
             (out / f"http-memory-{cores}-{theme}.svg").write_text(
                 memory(theme, runs, f"Memory of an HTTP server on {words} as requests rise"))
+        runs = {r: results["ramps"][f"one-{r}"] for r in LANGUAGES}
+        (out / f"http-response-languages-{theme}.svg").write_text(
+            response(theme, runs, "End-to-end latency of an HTTP server in brolga, Go and Rust as requests rise"))
 
 
 if __name__ == "__main__":

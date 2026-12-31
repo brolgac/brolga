@@ -55,16 +55,34 @@ func newShop() *shop {
 	return &shop{catalogue: catalogue}
 }
 
+// items are the items of one order, which a real shop would read from its database. They are
+// computed from the order's number, so that the shops in Java, Go and Rust answer alike without a
+// database. The numbers come from a linear congruential generator with Knuth's constants for MMIX.
+type items uint64
+
+func (i *items) next() {
+	*i = *i*6364136223846793005 + 1442695040888963407
+}
+
+func (i items) product() int {
+	return int(i>>33) % products
+}
+
+// count is from 1 to 16.
+func (i items) count() int {
+	return int(i>>60) + 1
+}
+
 func (s *shop) lines(number int) []line {
 	found := make([]line, 0, 60)
-	seed := uint64(number)
+	items := items(number)
 	for range 60 {
-		seed = seed*6364136223846793005 + 1442695040888963407
-		p := s.catalogue[int(seed>>33)%products]
+		items.next()
+		p := s.catalogue[items.product()]
 		if p.stock == 0 {
 			continue
 		}
-		count := int(seed>>60) + 1
+		count := items.count()
 		found = append(found, line{ID: p.id, Name: p.name, Shelf: p.shelf, Count: count, Cents: int64(count) * int64(p.cents)})
 	}
 	slices.SortFunc(found, func(a, b line) int {

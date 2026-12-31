@@ -11,11 +11,11 @@ from html import escape
 
 THEMES = {
     "light": {"ink": "#1f2328", "muted": "#59636e", "grid": "#d1d9e0", "surface": "#ffffff",
-              "brolgac": "#257de0", "ni": "#f47230", "java": "#00b894"},
+              "brolgac": "#257de0", "brolgac-previous": "#8fbdf0", "ni": "#f47230", "java": "#00b894"},
     "dark": {"ink": "#f0f6fc", "muted": "#9198a1", "grid": "#3d444d", "surface": "#0d1117",
-             "brolgac": "#338ced", "ni": "#e76624", "java": "#00a888"},
+             "brolgac": "#338ced", "brolgac-previous": "#23609f", "ni": "#e76624", "java": "#00a888"},
 }
-NAMES = {"brolgac": "brolga", "ni": "Native Image", "java": "OpenJDK"}
+NAMES = {"brolgac": "brolga", "brolgac-previous": "brolga, last release", "ni": "Native Image", "java": "OpenJDK"}
 PROGRAMS = [("hello", "Hello world"), ("snakeyaml", "YAML"), ("minimal-json", "JSON"), ("exp4j", "Expressions"),
             ("havlak", "Havlak"), ("storage", "Storage"), ("ablation", "Small objects"), ("nbody", "n-body"),
             ("fannkuchredux", "fannkuch-redux"), ("orbit", "Orbit")]
@@ -115,18 +115,20 @@ def build_scatter(theme, title, growth):
 def main():
     results = json.loads(pathlib.Path(sys.argv[1]).read_text())
     out = pathlib.Path(sys.argv[2])
+    NAMES["brolgac-previous"] = f"brolga {results['previous'].split()[1].split('+')[0]}"
+    ours = ("brolgac", "brolgac-previous", "ni")
     by_name = {p["name"]: p["configs"] for p in results["programs"]}
     run = lambda name, s, field: by_name[name][s]["run"][field]
-    relative = [(label, {s: 100 * run(name, s, "median_ms") / run(name, "java", "median_ms") for s in ("brolgac", "ni")})
+    relative = [(label, {s: 100 * run(name, s, "median_ms") / run(name, "java", "median_ms") for s in ours})
                 for name, label in PROGRAMS]
-    memory = [(label, {s: run(name, s, "peak_mb") for s in ("brolgac", "ni", "java")}) for name, label in PROGRAMS]
+    memory = [(label, {s: run(name, s, "peak_mb") for s in (*ours, "java")}) for name, label in PROGRAMS]
     growth = [g for g in results["growth"] if all("wall_s" in g["configs"].get(s, {}) for s in ("brolgac", "ni"))]
     for theme in THEMES:
         charts = {
-            "run-time": grouped_bars(theme, "Run time as a share of OpenJDK's on one core", relative, ["brolgac", "ni"],
+            "run-time": grouped_bars(theme, "Run time as a share of OpenJDK's on one core", relative, list(ours),
                                      115, [0, 25, 50, 75], lambda v: f"{v}%", lambda v: f"{v:.0f}%", {"brolgac", "ni"},
                                      (100, "OpenJDK = 100%")),
-            "memory": grouped_bars(theme, "Peak memory in MiB", memory, ["brolgac", "ni", "java"], 90,
+            "memory": grouped_bars(theme, "Peak memory in MiB", memory, [*ours, "java"], 90,
                                    [0, 20, 40, 60, 80], lambda v: f"{v} MiB", lambda v: f"{v:.0f}", {"brolgac"}),
             "build-time": build_scatter(theme, f"Build time of {len(growth)} programs against their size", growth),
         }

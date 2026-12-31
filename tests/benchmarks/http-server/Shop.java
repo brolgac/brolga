@@ -16,6 +16,34 @@ public final class Shop {
 
     record Line(Product product, int count, long total) {}
 
+    /**
+     * The items of one order, which a real shop would read from its database. They are computed from
+     * the order's number, so that the shops in Java, Go and Rust answer alike without a database.
+     *
+     * <p>The numbers come from a linear congruential generator with Knuth's constants for MMIX.
+     * {@link java.util.Random} would need a copy of its algorithm in the other two languages.
+     */
+    private static final class Items {
+        private long state;
+
+        Items(int order) {
+            state = order;
+        }
+
+        void next() {
+            state = state * 6364136223846793005L + 1442695040888963407L;
+        }
+
+        int product() {
+            return (int) (state >>> 33) % PRODUCTS;
+        }
+
+        /** From 1 to 16. */
+        int count() {
+            return (int) (state >>> 60) + 1;
+        }
+    }
+
     private static final int PRODUCTS = 20_000;
     private static final Map<Integer, Product> CATALOGUE = new HashMap<>();
 
@@ -45,11 +73,11 @@ public final class Shop {
 
     private static List<Line> lines(int number) {
         List<Line> found = new ArrayList<>();
-        long seed = number;
+        Items items = new Items(number);
         for (int i = 0; i < 60; i++) {
-            seed = seed * 6364136223846793005L + 1442695040888963407L;
-            Product product = CATALOGUE.get((int) (seed >>> 33) % PRODUCTS);
-            int count = (int) (seed >>> 60) + 1;
+            items.next();
+            Product product = CATALOGUE.get(items.product());
+            int count = items.count();
             found.add(new Line(product, count, (long) count * product.cents()));
         }
         return found.stream()

@@ -54,18 +54,39 @@ fn catalogue() -> Catalogue {
         .collect()
 }
 
-fn lines(catalogue: &Catalogue, number: i32) -> Vec<Line<'_>> {
-    let mut found = Vec::with_capacity(60);
-    let mut seed = number as u64;
-    for _ in 0..60 {
-        seed = seed
+/// The items of one order, which a real shop would read from its database. They are computed from
+/// the order's number, so that the shops in Java, Go and Rust answer alike without a database. The
+/// numbers come from a linear congruential generator with Knuth's constants for MMIX.
+struct Items(u64);
+
+impl Items {
+    fn next(&mut self) {
+        self.0 = self
+            .0
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
-        let product = &catalogue[&((seed >> 33) as u32 % PRODUCTS)];
+    }
+
+    fn product(&self) -> u32 {
+        (self.0 >> 33) as u32 % PRODUCTS
+    }
+
+    /// From 1 to 16.
+    fn count(&self) -> u32 {
+        (self.0 >> 60) as u32 + 1
+    }
+}
+
+fn lines(catalogue: &Catalogue, number: i32) -> Vec<Line<'_>> {
+    let mut found = Vec::with_capacity(60);
+    let mut items = Items(number as u64);
+    for _ in 0..60 {
+        items.next();
+        let product = &catalogue[&items.product()];
         if product.stock == 0 {
             continue;
         }
-        let count = (seed >> 60) as u32 + 1;
+        let count = items.count();
         found.push(Line {
             id: product.id,
             name: &product.name,
