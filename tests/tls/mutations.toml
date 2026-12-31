@@ -128,9 +128,37 @@ new = "            return null;"
 noticed-by = "stand-in"
 
 [[mutation]]
+name = "OpenSsl.load removed 2.2"
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+old = "                unavailable = new SSLException(\"Cannot choose system libssl/libcrypto\", missing);"
+new = "                ;"
+reason = "Requires a missing dlopen, dlclose, dlerror or strerror in the system lookup. Supported Linux systems supply all four."
+
+[[mutation]]
+name = "OpenSsl.load no-throw 2.2"
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+old = "                throw unavailable;"
+new = "                ;"
+reason = "Requires a missing dlopen, dlclose, dlerror or strerror in the system lookup. Supported Linux systems supply all four."
+
+[[mutation]]
+name = "OpenSsl.open always 1.2"
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+old = "            String hint = choice.ssl.endsWith(\".dylib\") ? \". Install openssl@4 with Homebrew and restart\" : \"\";"
+new = "            String hint = (choice.ssl.endsWith(\".dylib\")) | true ? \". Install openssl@4 with Homebrew and restart\" : \"\";"
+noticed-by = "TlsLoader major-4-4"
+
+[[mutation]]
+name = "OpenSsl.open never 1.2"
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+old = "            String hint = choice.ssl.endsWith(\".dylib\") ? \". Install openssl@4 with Homebrew and restart\" : \"\";"
+new = "            String hint = (choice.ssl.endsWith(\".dylib\")) & false ? \". Install openssl@4 with Homebrew and restart\" : \"\";"
+noticed-by = "Homebrew"
+
+[[mutation]]
 name = "OpenSsl.open no-throw 1"
 file = "jstdlib/brolga/internal/tls/OpenSsl.java"
-old = "            throw new SSLException(\"Cannot use system libssl/libcrypto: \" + choice.ssl + \" and \" + choice.crypto, missing);"
+old = "            throw new SSLException(\"Cannot use system libssl/libcrypto: \" + choice.ssl + \" and \" + choice.crypto + hint, missing);"
 new = "            return null;"
 noticed-by = "Homebrew"
 
@@ -573,14 +601,14 @@ name = "LibraryChoice.choose never 1"
 file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
 old = "        if (System.mapLibraryName(\"ssl\").equals(\"libssl.dylib\")) {"
 new = "        if ((System.mapLibraryName(\"ssl\").equals(\"libssl.dylib\")) & false) {"
-noticed-by = "LibraryChoice.choose().ssl (macOS, manual JVM probe)"
+reason = "Only changes the macOS path. A Linux sweep never selects dylibs. The Mac TLS tests exercise this branch."
 
 [[mutation]]
 name = "LibraryChoice.choose no-return 1"
 file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "            return homebrew(\"/opt/homebrew/opt\", call(system, \"geteuid\"), call(system, \"issetugid\"));"
+old = "            return homebrew(\"/opt/homebrew/opt\", privileged());"
 new = "            ;"
-noticed-by = "LibraryChoice.choose().ssl (macOS, manual JVM probe)"
+reason = "Only changes the macOS path. A Linux sweep never selects dylibs. The Mac TLS tests exercise this branch."
 
 [[mutation]]
 name = "LibraryChoice.choose no-return 2"
@@ -590,66 +618,17 @@ new = "        return null;"
 noticed-by = "LibraryChoice.choose().ssl (Linux, manual JVM probe)"
 
 [[mutation]]
-name = "LibraryChoice.call no-return 1"
-file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "            return (int) function.invokeExact();"
-new = "            return 0;"
-noticed-by = "LibraryChoice.choose().ssl (macOS, manual JVM probe)"
-
-[[mutation]]
-name = "LibraryChoice.call no-throw 1"
-file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "            throw error;"
-new = "            return 0;"
-reason = "These no-argument downcalls have fixed, matching types. Only a VM failure can reach this catch (principle 14)."
-
-[[mutation]]
-name = "LibraryChoice.call no-throw 2"
-file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "            throw new AssertionError(impossible);"
-new = "            return 0;"
-reason = "A C call cannot throw a checked Java exception."
-
-[[mutation]]
 name = "LibraryChoice.homebrew always 1"
 file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "        if (euid == 0 || tainted != 0) {"
-new = "        if ((euid == 0 || tainted != 0) | true) {"
+old = "        if (privileged) {"
+new = "        if ((privileged) | true) {"
 noticed-by = "Homebrew"
 
 [[mutation]]
 name = "LibraryChoice.homebrew never 1"
 file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "        if (euid == 0 || tainted != 0) {"
-new = "        if ((euid == 0 || tainted != 0) & false) {"
-noticed-by = "Homebrew"
-
-[[mutation]]
-name = "LibraryChoice.homebrew always 2"
-file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "        if (euid == 0 || tainted != 0) {"
-new = "        if ((euid == 0) | true || tainted != 0) {"
-noticed-by = "Homebrew"
-
-[[mutation]]
-name = "LibraryChoice.homebrew never 2"
-file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "        if (euid == 0 || tainted != 0) {"
-new = "        if ((euid == 0) & false || tainted != 0) {"
-noticed-by = "Homebrew"
-
-[[mutation]]
-name = "LibraryChoice.homebrew always 3"
-file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "        if (euid == 0 || tainted != 0) {"
-new = "        if (euid == 0 || (tainted != 0) | true) {"
-noticed-by = "Homebrew"
-
-[[mutation]]
-name = "LibraryChoice.homebrew never 3"
-file = "jstdlib/brolga/internal/tls/LibraryChoice.java"
-old = "        if (euid == 0 || tainted != 0) {"
-new = "        if (euid == 0 || (tainted != 0) & false) {"
+old = "        if (privileged) {"
+new = "        if ((privileged) & false) {"
 noticed-by = "Homebrew"
 
 [[mutation]]

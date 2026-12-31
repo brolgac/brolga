@@ -1637,6 +1637,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "([B)I",
         "jrt_library_search_path",
     ),
+    static_rt(
+        "brolga/internal/tls/LibraryChoice",
+        "privileged",
+        "()Z",
+        "jrt_homebrew_privileged",
+    ),
     static_rt(NATIVE_LIBRARIES, "system", "()I", "jrt_library_system"),
     static_rt(
         CLS_REFERENCE,

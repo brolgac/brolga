@@ -7357,6 +7357,12 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         .never_allocates(),
         rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No).never_allocates(),
         rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No).never_allocates(),
+        rt0(
+            "jrt_homebrew_privileged",
+            privilege::jrt_homebrew_privileged,
+            MayThrow::No,
+        )
+        .never_allocates(),
     ];
     SPECS
 }

@@ -231,7 +231,10 @@ client, which has no setting for them.
 verdict `limbo.py sample` recorded. A case without a key runs against the `unsigned` peer. The
 differential test runs `limbo.py check` on it: the compiled program answers as recorded. The
 ML-DSA cases are left out under an OpenSSL older than 3.5. The verdicts are those of OpenSSL
-3.5.5.
+3.5.5. Homebrew 4.1.1 accepts the exact `notAfter` second, matching the collection.
+Two refusal messages also differ. The check compares the recorded answers separately for
+that build. On macOS the client gets the test clock and loopback resolver through Darwin
+interposition. Python's own OpenSSL can differ from the client's.
 
 ## The alert of a refused or broken connection
 

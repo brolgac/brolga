@@ -27,6 +27,9 @@ final class OpenSsl {
         if (loaded == null) {
             try {
                 loaded = open(LibraryChoice.choose());
+            } catch (NoSuchElementException missing) {
+                unavailable = new SSLException("Cannot choose system libssl/libcrypto", missing);
+                throw unavailable;
             } catch (SSLException failed) {
                 unavailable = failed;
                 throw failed;
@@ -50,7 +53,8 @@ final class OpenSsl {
             kept = true;
             return new OpenSsl();
         } catch (IllegalArgumentException | NoSuchElementException | ExceptionInInitializerError missing) {
-            throw new SSLException("Cannot use system libssl/libcrypto: " + choice.ssl + " and " + choice.crypto, missing);
+            String hint = choice.ssl.endsWith(".dylib") ? ". Install openssl@4 with Homebrew and restart" : "";
+            throw new SSLException("Cannot use system libssl/libcrypto: " + choice.ssl + " and " + choice.crypto + hint, missing);
         } finally {
             if (!kept) {
                 libraries.close();

@@ -12,7 +12,7 @@ The default socket factory has client sockets backed by the machine's OpenSSL 3 
 
 ## The certificate chain
 
-The machine's OpenSSL judges the chain, so a verdict can differ from a JVM's. A chain has to end at a trusted certificate that is self-signed. An expired trusted root is refused, and so is a certificate at the very second of its `notAfter`. Some chains that have a second path are refused.
+The machine's OpenSSL judges the chain, so a verdict can differ from a JVM's. A chain has to end at a trusted certificate that is self-signed. An expired trusted root is refused. At the exact `notAfter` second, OpenSSL 3.5.5 refused the test chain and Homebrew 4.1.1 accepted it. Homebrew 4.1.1 refused the same chain a second later. Some chains that have a second path are refused.
 
 A stream that ends without TLS `close_notify` is an exception, also after application data (RFC 8446, 6.1).
 

@@ -1399,7 +1399,7 @@ def probes():
 PRIVILEGED = own("Privileged")
 RUNTIME_VARIABLES = ("BROLGA_MAX_HEAP", "BROLGA_STACK_SIZE", "JRT_GC_STRESS", "JAVA_TOOL_OPTIONS")
 LINUX_PRIVILEGED = ("PrivilegedVariables", "PrivilegedBacktrace")
-MACOS_PRIVILEGED = ("PrivilegedVariables", "PrivilegedRemoved")
+MACOS_PRIVILEGED = ("PrivilegedVariables", "PrivilegedRemoved", "PrivilegedTLS")
 PRIVILEGED_PROBES = MACOS_PRIVILEGED if MACOS else LINUX_PRIVILEGED
 BACKTRACE = {"RUST_BACKTRACE": "full"}
 # The runtime copies each argument into a string of its own on the Rust heap before `main`. A
@@ -1477,14 +1477,19 @@ def judge_privileged(mechanism, limit, controls, results):
 def macos_cases():
     """(name, variables, arguments) of each run on macOS."""
     return [*((name, {name: "not-a-value"}, []) for name in RUNTIME_VARIABLES),
-            ("removed", REMOVED, list(REMOVED))]
+            ("removed", REMOVED, list(REMOVED)), ("tls", {}, ["--tls"])]
 
 
-def judge_macos(controls, plain, runs, notes=()):
-    """The outcomes of both privileged probes on macOS. `plain` is the unprivileged run of the
+def judge_macos(controls, plain, ordinary_tls, runs, notes=()):
+    """The outcomes of the privileged probes on macOS. `plain` is the unprivileged run of the
     removed variables. `runs` maps each way to raise the privilege to its runs by case."""
     variables = Outcome("IGNORED", "IGNORED", list(controls), [*runs, *notes])
     removed = Outcome("REMOVED", "REMOVED", [], [*runs, *notes])
+    tls = Outcome("REFUSED", "REFUSED", [], [*runs, *notes])
+    # The ordinary process either loaded OpenSSL or tried to open the Homebrew pair.
+    if ordinary_tls.status != 0 or not any(marker in ordinary_tls.text() for marker in
+                                           ("TLS reached transport", "/opt/homebrew/opt/openssl@")):
+        tls.problems.append(f"control: {excerpt(ordinary_tls, 4)}")
     kept = missing([f"{name}={value}" for name, value in REMOVED.items()], plain, "control")
     removed.problems += kept
     for way, results in runs.items():
@@ -1493,10 +1498,13 @@ def judge_macos(controls, plain, runs, notes=()):
                 variables.problems.append(f"{way}: read {name}: {excerpt(results[name], 4)}")
         gone = [f"{name}=null" for name in REMOVED]
         removed.problems += missing(gone, results["removed"], way)
-    for outcome, failed in ((variables, "READ"), (removed, "KEPT")):
+        attempt = results["tls"]
+        if attempt.status != 0 or "Refusing Homebrew OpenSSL with raised privileges" not in attempt.text():
+            tls.problems.append(f"{way}: {excerpt(attempt, 4)}")
+    for outcome, failed in ((variables, "READ"), (removed, "KEPT"), (tls, "NOT REFUSED")):
         if outcome.problems:
             outcome.verdict = failed
-    return dict(zip(MACOS_PRIVILEGED, (variables, removed)))
+    return dict(zip(MACOS_PRIVILEGED, (variables, removed, tls)))
 
 
 def macos_commands(folder, program, copies):
@@ -1529,7 +1537,8 @@ def macos_wrapper(folder):
 
 def macos_controls(ctx, program, folder):
     return (variable_controls(ctx, program, folder),
-            run([str(program), *REMOVED], folder, ctx.env(REMOVED)))
+            run([str(program), *REMOVED], folder, ctx.env(REMOVED)),
+            run([str(program), "--tls"], folder, ctx.env({})))
 
 
 def second_group(gid, groups):
@@ -1604,10 +1613,10 @@ def run_setuid(ctx):
     program = ctx.program(PRIVILEGED)
     folder = ctx.folder("run/privileged")
     if MACOS:
-        controls, plain = macos_controls(ctx, program, folder)
+        controls, plain, ordinary_tls = macos_controls(ctx, program, folder)
         runs = {way: ran_by_root(results)
                 for way, results in sudo_step(program, macos_wrapper(folder)).items()}
-        return judge_macos(controls, plain, runs)
+        return judge_macos(controls, plain, ordinary_tls, runs)
     limit = allocation_failure_limit(ctx, program, folder)
     controls = variable_controls(ctx, program, folder)
     return judge_privileged("set-user-ID", limit, controls, ran_by_root(sudo_step(program, limit)))
@@ -1939,17 +1948,22 @@ def selftest_privileged():
 
     kept = Ran(0, "".join(f"{name}={value}\n" for name, value in REMOVED.items()).encode(), b"")
     gone = Ran(0, "".join(f"{name}=null\n" for name in REMOVED).encode(), b"")
-    fine = {name: quiet for name in RUNTIME_VARIABLES} | {"removed": gone}
+    reached = Ran(0, b"TLS reached transport", b"")
+    refused = Ran(0, b"Refusing Homebrew OpenSSL with raised privileges", b"")
+    fine = {name: quiet for name in RUNTIME_VARIABLES} | {"removed": gone, "tls": refused}
 
-    def macos_verdicts(plain=kept, controls=(), **changed):
-        outcomes = judge_macos(controls, plain, {"copy": fine, "wrapper": fine | changed})
+    def macos_verdicts(plain=kept, controls=(), ordinary_tls=reached, **changed):
+        outcomes = judge_macos(controls, plain, ordinary_tls, {"copy": fine, "wrapper": fine | changed})
         return tuple(outcomes[name].verdict for name in MACOS_PRIVILEGED)
 
-    assert macos_verdicts() == ("IGNORED", "REMOVED")
-    assert macos_verdicts(BROLGA_MAX_HEAP=Ran(134, b"", b"bad value\n")) == ("READ", "REMOVED")
+    assert macos_verdicts() == ("IGNORED", "REMOVED", "REFUSED")
+    assert macos_verdicts(BROLGA_MAX_HEAP=Ran(134, b"", b"bad value\n")) == ("READ", "REMOVED", "REFUSED")
     assert macos_verdicts(controls=("control: the program did not notice a bad X",))[0] == "READ"
-    assert macos_verdicts(removed=kept) == ("IGNORED", "KEPT")
-    assert macos_verdicts(plain=gone) == ("IGNORED", "KEPT"), "the control must show the variables"
+    assert macos_verdicts(removed=kept) == ("IGNORED", "KEPT", "REFUSED")
+    assert macos_verdicts(plain=gone) == ("IGNORED", "KEPT", "REFUSED"), "the control must show the variables"
+
+    assert macos_verdicts(tls=reached)[2] == "NOT REFUSED"
+    assert macos_verdicts(ordinary_tls=refused)[2] == "NOT REFUSED"
 
     assert second_group(1000, [1000]) is None and second_group(1000, []) is None
     assert second_group(1000, [1000, 27, 4]) == 4

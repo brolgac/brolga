@@ -19,6 +19,14 @@ def command(*args):
     return result.stdout
 
 
+def homebrew_411():
+    """Python's ssl can use a different version from the client under test."""
+    if sys.platform != "darwin":
+        return False
+    formula = pathlib.Path("/opt/homebrew/opt/openssl@4")
+    return os.path.lexists(formula) and command(formula / "bin/openssl", "version").split()[1] == b"4.1.1"
+
+
 def certificates(folder):
     folder.mkdir(exist_ok=True)
     (folder / "newcerts").mkdir()

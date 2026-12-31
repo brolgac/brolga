@@ -31,27 +31,16 @@ final class LibraryChoice {
         SymbolLookup system = Linker.nativeLinker().defaultLookup();
         // Use the platform's naming rule, independent of the writable os.name property.
         if (System.mapLibraryName("ssl").equals("libssl.dylib")) {
-            return homebrew("/opt/homebrew/opt", call(system, "geteuid"), call(system, "issetugid"));
+            return homebrew("/opt/homebrew/opt", privileged());
         }
         int major = linuxMajor(system);
         return new LibraryChoice(major, "libcrypto.so." + major, "libssl.so." + major);
     }
 
-    // Darwin unistd.h: uid_t is 32 bits, issetugid returns int.
-    private static int call(SymbolLookup system, String name) {
-        MethodHandle function = Linker.nativeLinker().downcallHandle(system.findOrThrow(name),
-                FunctionDescriptor.of(JAVA_INT));
-        try {
-            return (int) function.invokeExact();
-        } catch (RuntimeException | Error error) {
-            throw error;
-        } catch (Throwable impossible) {
-            throw new AssertionError(impossible);
-        }
-    }
+    private static native boolean privileged();
 
-    static LibraryChoice homebrew(String opt, int euid, int tainted) throws SSLException {
-        if (euid == 0 || tainted != 0) {
+    static LibraryChoice homebrew(String opt, boolean privileged) throws SSLException {
+        if (privileged) {
             throw new SSLException("Refusing Homebrew OpenSSL with raised privileges");
         }
         // Only a missing formula permits 3. A broken symlink, inaccessible directory,

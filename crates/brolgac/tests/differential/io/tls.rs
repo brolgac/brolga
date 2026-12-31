@@ -550,9 +550,6 @@ fn tls_signals_during_a_handshake_and_a_read_run_the_hooks() {
 
 #[test]
 fn tls_never_matches_a_certificate_by_its_common_name() {
-    if !on_linux("needs a macOS port: the test resolver uses LD_PRELOAD") {
-        return;
-    }
     let dir = TempDir::new().expect("a temporary folder");
     let resolver = dir.path().join("resolver.so");
     let built = Command::new("cc")
@@ -578,6 +575,7 @@ fn tls_never_matches_a_certificate_by_its_common_name() {
         more.push(("ASAN_OPTIONS", asan.as_str()));
     }
     more.push(("LD_PRELOAD", preload));
+    more.push(("DYLD_INSERT_LIBRARIES", preload));
     let dir = against_peers_with("TlsCommonName", "common-name-server.py", &more, &[]);
     assert!(
         !dir.path().join("certs/leaked").exists(),
@@ -587,9 +585,6 @@ fn tls_never_matches_a_certificate_by_its_common_name() {
 
 #[test]
 fn tls_checks_chains_names_protocols_and_record_ends() {
-    if !on_linux("needs a macOS port: the test resolver uses LD_PRELOAD") {
-        return;
-    }
     let dir = TempDir::new().unwrap();
     let resolver = dir.path().join("resolver.so");
     let built = Command::new("cc")
@@ -638,6 +633,7 @@ fn tls_checks_chains_names_protocols_and_record_ends() {
         ("TLS_CASES", cases.as_str()),
         ("SSL_CERT_FILE", root.to_str().unwrap()),
         ("LD_PRELOAD", resolver.to_str().unwrap()),
+        ("DYLD_INSERT_LIBRARIES", resolver.to_str().unwrap()),
     ];
     let asan;
     if super::super::common::under_asan() {
@@ -990,9 +986,6 @@ fn an_unusable_newest_tls_library_is_named_and_never_downgraded() {
 /// front of the compiled program, whose answers are the ones the sample records.
 #[test]
 fn tls_accepts_and_refuses_the_certificates_of_the_x509_limbo_sample_as_recorded() {
-    if !on_linux("needs a macOS port: limbo.py uses LD_PRELOAD") {
-        return;
-    }
     let tls = workspace_root().join("tests/tls");
     let found = Command::new("python3")
         .arg("-B")
@@ -1051,9 +1044,6 @@ fn tls_accepts_and_refuses_the_certificates_of_the_x509_limbo_sample_as_recorded
 /// changes no exception and waits for no full socket.
 #[test]
 fn tls_peers_get_the_alert_of_every_handshake_this_side_refuses() {
-    if !on_linux("needs a macOS port: alerts.py uses LD_PRELOAD") {
-        return;
-    }
     let dir = TempDir::new().expect("a temporary folder");
     let tls = workspace_root().join("tests/tls");
     let (_classes, binaries) = javac_with_stdlib(&[tls.join("TlsAlerts.java")]);
