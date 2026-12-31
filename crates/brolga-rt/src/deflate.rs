@@ -40,7 +40,18 @@ unsafe extern "C" fn allocate(opaque: *mut c_void, count: c_uint, size: c_uint) 
 
 unsafe extern "C" fn release(_: *mut c_void, _: *mut c_void) {}
 
-fn required_bytes() -> usize {
+fn compressor_bytes() -> usize {
+    // SAFETY: the probe supplies an initialized descriptor with a refusal-only allocator.
+    required_bytes(|stream| unsafe {
+        deflateInit2_(stream, 6, 8, 15, 8, 0, zlibVersion(), abi_size())
+    })
+}
+
+fn abi_size() -> i32 {
+    i32::try_from(size_of::<z_stream>()).expect("stream ABI size fits i32")
+}
+
+fn required_bytes(init: fn(*mut z_stream) -> i32) -> usize {
     let mut arena = Arena {
         base: ptr::null_mut(),
         capacity: 0,
@@ -54,19 +65,7 @@ fn required_bytes() -> usize {
         opaque: (&raw mut arena).cast(),
         ..z_stream::default()
     };
-    // SAFETY: initialized descriptor, refusal-only allocator, correct ABI version and size.
-    let result = unsafe {
-        deflateInit2_(
-            &raw mut stream,
-            6,
-            8,
-            15,
-            8,
-            0,
-            zlibVersion(),
-            i32::try_from(size_of::<z_stream>()).expect("stream ABI size fits i32"),
-        )
-    };
+    let result = init(&raw mut stream);
     assert_eq!(result, Z_MEM_ERROR);
     assert!(stream.state.is_null());
     assert_eq!(arena.requests, 1);
@@ -74,9 +73,26 @@ fn required_bytes() -> usize {
 }
 
 unsafe fn initialize(array: *mut JrtArrayHeader, level: i32, strategy: i32, nowrap: bool) -> i32 {
+    // SAFETY: initialized descriptor over exclusive Java storage and validated settings.
+    unsafe {
+        deflateInit2_(
+            prepare(array),
+            level,
+            8,
+            if nowrap { -15 } else { 15 },
+            8,
+            strategy,
+            zlibVersion(),
+            abi_size(),
+        )
+    }
+}
+
+unsafe fn prepare(array: *mut JrtArrayHeader) -> *mut z_stream {
     // SAFETY: Java owns an inaccessible byte array of required_bytes bytes, whose payload
     // has Holder's alignment. Calls are serialized and cannot collect or switch tasks.
     unsafe {
+        assert!((*array).length as usize >= size_of::<Holder>());
         let base = array.add(1).cast::<u8>();
         let holder = base.cast::<Holder>();
         ptr::addr_of_mut!((*holder).arena).write(Arena {
@@ -92,16 +108,7 @@ unsafe fn initialize(array: *mut JrtArrayHeader, level: i32, strategy: i32, nowr
             opaque: ptr::addr_of_mut!((*holder).arena).cast(),
             ..z_stream::default()
         });
-        deflateInit2_(
-            ptr::addr_of_mut!((*holder).stream),
-            level,
-            8,
-            if nowrap { -15 } else { 15 },
-            8,
-            strategy,
-            zlibVersion(),
-            i32::try_from(size_of::<z_stream>()).expect("stream ABI size fits i32"),
-        )
+        ptr::addr_of_mut!((*holder).stream)
     }
 }
 
@@ -151,6 +158,9 @@ pub fn java_constants() -> String {
         ("Z_BUF_ERROR", Z_BUF_ERROR),
         ("Z_FINISH", Z_FINISH),
         ("Z_BLOCK", Z_BLOCK),
+        ("Z_NEED_DICT", Z_NEED_DICT),
+        ("Z_DATA_ERROR", Z_DATA_ERROR),
+        ("INFLATE_PIECE", INFLATE_PIECE),
     ] {
         source.push_str(&format!("public static final int {name} = {value};\n"));
     }
@@ -170,7 +180,7 @@ unsafe fn stream_of(storage: *mut JrtArrayHeader) -> *mut z_stream {
     clippy::useless_conversion,
     reason = "the width of the C ABI checksum varies across targets"
 )]
-unsafe fn publish(stream: *mut z_stream, args: &mut [i32]) {
+unsafe fn clear(stream: *mut z_stream, args: &mut [i32]) {
     // SAFETY: live exclusive stream and argument slots. No borrowed pointer leaves this call.
     unsafe {
         (*stream).next_in = ptr::null();
@@ -180,6 +190,13 @@ unsafe fn publish(stream: *mut z_stream, args: &mut [i32]) {
         args[Arg::Adler as usize] = u32::try_from((*stream).adler)
             .expect("Adler-32 fits 32 bits")
             .cast_signed();
+    }
+}
+
+unsafe fn publish(stream: *mut z_stream, args: &mut [i32]) {
+    // SAFETY: live exclusive compressor and argument slots.
+    unsafe {
+        clear(stream, args);
         // The pinned API checks Finish before output capacity; the query changes no state.
         let mut byte = 0u8;
         let msg = (*stream).msg;
@@ -204,7 +221,7 @@ pub unsafe extern "C" fn jrt_deflater_config(config: *mut JrtArrayHeader) {
         let values =
             std::slice::from_raw_parts_mut(config.add(1).cast::<i32>(), Config::Count as usize);
         values[Config::StorageBytes as usize] =
-            i32::try_from(required_bytes()).expect("compressor fits a Java array");
+            i32::try_from(compressor_bytes()).expect("compressor fits a Java array");
         values[Config::Piece as usize] = i32::try_from(PIECE).expect("piece fits i32");
         values[Config::Window as usize] = i32::try_from(WINDOW).expect("window fits i32");
     }
@@ -222,6 +239,37 @@ pub unsafe extern "C" fn jrt_deflater_init(
     // SAFETY: the caller supplies the stated storage and validated public settings.
     unsafe { initialize(storage, level, strategy, nowrap != 0) }
 }
+unsafe fn process_piece(
+    stream: *mut z_stream,
+    input: *const JrtArrayHeader,
+    output: *mut JrtArrayHeader,
+    a: &mut [i32],
+    flush: i32,
+    process: unsafe extern "C" fn(*mut z_stream, i32) -> i32,
+) -> i32 {
+    // SAFETY: callers supply checked disjoint ranges, exclusive stream and argument slots.
+    unsafe {
+        let input_payload = input.add(1).cast::<u8>();
+        (*stream).next_in = input_payload.add(
+            usize::try_from(a[Arg::InputOffset as usize]).expect("input offset is nonnegative"),
+        );
+        (*stream).avail_in =
+            u32::try_from(a[Arg::InputRemaining as usize]).expect("piece fits u32");
+        let output_payload = output.add(1).cast::<u8>();
+        (*stream).next_out = output_payload.add(
+            usize::try_from(a[Arg::OutputOffset as usize]).expect("output offset is nonnegative"),
+        );
+        (*stream).avail_out =
+            u32::try_from(a[Arg::OutputRemaining as usize]).expect("output length is nonnegative");
+        let result = process(stream, flush);
+        a[Arg::InputRemaining as usize] =
+            i32::try_from((*stream).avail_in).expect("remaining input fits i32");
+        a[Arg::OutputRemaining as usize] =
+            i32::try_from((*stream).avail_out).expect("remaining output fits i32");
+        result
+    }
+}
+
 /// Compresses one bounded, disjoint pair of Java array ranges without collecting or switching.
 /// # Safety
 /// The wrapper roots initialized storage and Arg::Count integers; checked input/output ranges
@@ -241,22 +289,7 @@ pub unsafe extern "C" fn jrt_deflater_compress(
         let count =
             usize::try_from(a[Arg::InputRemaining as usize]).expect("input length is nonnegative");
         assert!(count <= PIECE, "Java bounds each compression call");
-        let input_payload = input.add(1).cast::<u8>();
-        (*stream).next_in = input_payload.add(
-            usize::try_from(a[Arg::InputOffset as usize]).expect("input offset is nonnegative"),
-        );
-        (*stream).avail_in = u32::try_from(count).expect("piece fits u32");
-        let output_payload = output.add(1).cast::<u8>();
-        (*stream).next_out = output_payload.add(
-            usize::try_from(a[Arg::OutputOffset as usize]).expect("output offset is nonnegative"),
-        );
-        (*stream).avail_out =
-            u32::try_from(a[Arg::OutputRemaining as usize]).expect("output length is nonnegative");
-        let result = deflate(stream, flush);
-        a[Arg::InputRemaining as usize] =
-            i32::try_from((*stream).avail_in).expect("remaining input fits i32");
-        a[Arg::OutputRemaining as usize] =
-            i32::try_from((*stream).avail_out).expect("remaining output fits i32");
+        let result = process_piece(stream, input, output, a, flush, deflate);
         publish(stream, a);
         result
     }
@@ -385,6 +418,111 @@ pub unsafe extern "C" fn jrt_deflater_end(storage: *mut JrtArrayHeader) -> i32 {
     }
 }
 
+// Match the small-call budget of ZipCompressor, in both directions.
+const INFLATE_PIECE: i32 = 8192;
+
+unsafe fn start_inflater(stream: *mut z_stream, raw: bool) -> i32 {
+    // SAFETY: exclusive stream with initialized allocator and ABI parameters.
+    unsafe {
+        inflateInit2_(
+            stream,
+            if raw { -15 } else { 15 },
+            zlibVersion(),
+            abi_size(),
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_inflater_size() -> i32 {
+    // SAFETY: the probe initializes the allocator fields and refuses the engine allocation.
+    let bytes = required_bytes(|stream| unsafe { start_inflater(stream, false) });
+    i32::try_from(bytes).expect("inflater fits a Java array")
+}
+
+/// # Safety
+/// Private, rooted storage holds the descriptor and arena, aligned as a Java array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_inflater_init(storage: *mut JrtArrayHeader, raw: i32) -> i32 {
+    // SAFETY: exclusive Java storage, no collection or task switch.
+    unsafe { start_inflater(prepare(storage), raw != 0) }
+}
+
+/// # Safety
+/// Storage holds an exclusive initialized inflater. The wrapper roots the two distinct
+/// piece arrays and Arg::Count argument slots until the call returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_inflater_expand(
+    storage: *mut JrtArrayHeader,
+    input: *const JrtArrayHeader,
+    output: *mut JrtArrayHeader,
+    args: *mut JrtArrayHeader,
+) -> i32 {
+    // SAFETY: the wrapper supplies exclusive rooted storage and checked piece lengths.
+    unsafe {
+        let stream = stream_of(storage);
+        let a = arguments(args);
+        assert!(
+            a[Arg::InputRemaining as usize] <= INFLATE_PIECE
+                && a[Arg::OutputRemaining as usize] <= INFLATE_PIECE,
+            "Java bounds each decompression call"
+        );
+        let result = process_piece(stream, input, output, a, Z_NO_FLUSH, inflate);
+        clear(stream, a);
+        result
+    }
+}
+
+/// # Safety
+/// Storage holds an exclusive initialized inflater. The validated dictionary range
+/// remains live throughout this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_inflater_dictionary(
+    storage: *mut JrtArrayHeader,
+    dict: *const JrtArrayHeader,
+    offset: i32,
+    length: i32,
+) -> i32 {
+    // SAFETY: the checked dictionary range is disjoint from storage and never retained.
+    unsafe {
+        let base = dict.add(1).cast::<u8>();
+        inflateSetDictionary(
+            stream_of(storage),
+            base.add(usize::try_from(offset).expect("nonnegative offset")),
+            u32::try_from(length).expect("nonnegative length"),
+        )
+    }
+}
+
+/// # Safety
+/// Storage holds an exclusive initialized inflater and output is an exclusive piece array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_inflater_message(
+    storage: *mut JrtArrayHeader,
+    output: *mut JrtArrayHeader,
+) -> i32 {
+    // SAFETY: the library's non-null messages are static, NUL-terminated ASCII.
+    unsafe {
+        let msg = (*stream_of(storage)).msg;
+        if msg.is_null() {
+            return 0;
+        }
+        let bytes = std::ffi::CStr::from_ptr(msg).to_bytes();
+        let len = i32::try_from(bytes.len()).expect("inflate error fits i32");
+        assert!(len <= (*output).length);
+        ptr::copy_nonoverlapping(bytes.as_ptr(), output.add(1).cast(), bytes.len());
+        len
+    }
+}
+
+/// # Safety
+/// Storage holds an exclusive initialized inflater, rooted until reset returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_inflater_reset(storage: *mut JrtArrayHeader) -> i32 {
+    // SAFETY: reset preserves the live internal arena and takes no array borrows.
+    unsafe { inflateReset(stream_of(storage)) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,7 +554,7 @@ mod tests {
         gc::set_stress_interval(1);
         // SAFETY: the static metadata describes a byte array and the computed length fits i32.
         let array = unsafe {
-            gc::jrt_alloc_array(&BYTE_ARRAY_META, i32::try_from(required_bytes()).unwrap())
+            gc::jrt_alloc_array(&BYTE_ARRAY_META, i32::try_from(compressor_bytes()).unwrap())
         };
         assert!(!array.is_null());
         gc::with_gc_roots([array.cast::<JrtObjectHeader>()], |_| {
@@ -471,14 +609,16 @@ mod tests {
                 jrt_deflater_config(args);
                 assert_eq!(
                     *a.add(Config::StorageBytes as usize),
-                    i32::try_from(required_bytes()).unwrap()
+                    i32::try_from(compressor_bytes()).unwrap()
                 );
                 assert_eq!(*a.add(Config::Piece as usize), PIECE as i32);
                 assert_eq!(*a.add(Config::Window as usize), WINDOW as i32);
                 ptr::write_bytes(a, 0, Arg::Count as usize);
-                let storage =
-                    gc::jrt_alloc_array(&BYTE_ARRAY_META, i32::try_from(required_bytes()).unwrap())
-                        .cast::<JrtArrayHeader>();
+                let storage = gc::jrt_alloc_array(
+                    &BYTE_ARRAY_META,
+                    i32::try_from(compressor_bytes()).unwrap(),
+                )
+                .cast::<JrtArrayHeader>();
                 roots.set(1, storage.cast());
                 let input = gc::jrt_alloc_array(&BYTE_ARRAY_META, 1024).cast::<JrtArrayHeader>();
                 roots.set(2, input.cast());
@@ -595,7 +735,13 @@ mod tests {
     #[cfg_attr(miri, ignore = "Miri cannot run the abort-check subprocess")]
     fn an_internal_compressor_panic_aborts() {
         const KEY: &str = "JRT_TEST_DEFLATER_ASSERT";
-        if crate::privilege::own_variable(KEY).is_some() {
+        if let Some(engine) = crate::privilege::own_variable(KEY) {
+            let expanding = engine == "inflate";
+            let length = if expanding {
+                INFLATE_PIECE + 1
+            } else {
+                (PIECE + 1) as i32
+            };
             let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             crate::reset_runtime();
             gc::with_gc_roots([ptr::null_mut(); 4], |roots| {
@@ -607,42 +753,144 @@ mod tests {
                     roots.set(0, args.cast());
                     let storage = gc::jrt_alloc_array(
                         &BYTE_ARRAY_META,
-                        i32::try_from(required_bytes()).unwrap(),
+                        i32::try_from(compressor_bytes()).unwrap(),
                     )
                     .cast::<JrtArrayHeader>();
                     roots.set(1, storage.cast());
-                    let input = gc::jrt_alloc_array(&BYTE_ARRAY_META, (PIECE + 1) as i32)
-                        .cast::<JrtArrayHeader>();
+                    let input =
+                        gc::jrt_alloc_array(&BYTE_ARRAY_META, length).cast::<JrtArrayHeader>();
                     roots.set(2, input.cast());
                     let output =
                         gc::jrt_alloc_array(&BYTE_ARRAY_META, 4096).cast::<JrtArrayHeader>();
                     roots.set(3, output.cast());
-                    assert_eq!(jrt_deflater_init(storage, 6, 0, 0), Z_OK);
                     let a = args.add(1).cast::<i32>();
-                    *a.add(Arg::InputRemaining as usize) = (PIECE + 1) as i32;
+                    *a.add(Arg::InputRemaining as usize) = length;
                     *a.add(Arg::OutputRemaining as usize) = 4096;
-                    jrt_deflater_compress(storage, input, output, args, Z_NO_FLUSH);
+                    if expanding {
+                        assert_eq!(jrt_inflater_init(storage, 0), Z_OK);
+                        jrt_inflater_expand(storage, input, output, args);
+                    } else {
+                        assert_eq!(jrt_deflater_init(storage, 6, 0, 0), Z_OK);
+                        jrt_deflater_compress(storage, input, output, args, Z_NO_FLUSH);
+                    }
                 }
             });
             panic!("the C ABI boundary must abort before returning");
         }
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "deflate::tests::an_internal_compressor_panic_aborts",
-                "--nocapture",
-            ])
-            .env(KEY, "1")
-            .output()
-            .unwrap();
-        assert!(!result.status.success());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::ExitStatusExt;
-            assert_eq!(result.status.signal(), Some(libc::SIGABRT));
+        for (engine, message) in [
+            ("deflate", "Java bounds each compression call"),
+            ("inflate", "Java bounds each decompression call"),
+        ] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "deflate::tests::an_internal_compressor_panic_aborts",
+                    "--nocapture",
+                ])
+                .env(KEY, engine)
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(result.status.signal(), Some(libc::SIGABRT));
+            }
+            assert!(String::from_utf8_lossy(&result.stderr).contains(message));
         }
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains("Java bounds each compression call")
-        );
+    }
+
+    #[test]
+    fn inflater_reset_counts_dictionary_errors_and_borrows_survive_collection() {
+        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::reset_runtime();
+        gc::set_stress_interval(1);
+        gc::with_gc_roots([ptr::null_mut(); 4], |roots| {
+            // SAFETY: rooted nonmoving arrays with aligned payloads and disjoint checked ranges.
+            unsafe {
+                let mut array = |slot, size| {
+                    let p = gc::jrt_alloc_array(&BYTE_ARRAY_META, size);
+                    roots.set(slot, p);
+                    p.cast::<JrtArrayHeader>()
+                };
+                let storage = array(0, jrt_inflater_size());
+                let input = array(1, INFLATE_PIECE);
+                let output = array(2, INFLATE_PIECE);
+                let args = array(3, Arg::Count as i32 * 4);
+                let a = args.add(1).cast::<i32>();
+                let data = input.add(1).cast::<u8>();
+                let dest = output.add(1).cast::<u8>();
+                // InflaterCalls.WITH_DICTIONARY and RAW_WITH_DICTIONARY.
+                let packed =
+                    b"\x78\xbb\x1d\x54\x04\x89\xcb\x00\xb1\x15\x32\x90\x44\x00\x40\x25\x06\xbd";
+                let dictionary = b"hello, world";
+                let plain = b"hello hello, world";
+                let call = |start: usize, count: usize, room: i32| {
+                    *a.add(Arg::InputOffset as usize) = start as i32;
+                    *a.add(Arg::InputRemaining as usize) = count as i32;
+                    *a.add(Arg::OutputRemaining as usize) = room;
+                    let result = jrt_inflater_expand(storage, input, output, args);
+                    let stream = stream_of(storage);
+                    assert!((*stream).next_in.is_null() && (*stream).next_out.is_null());
+                    assert_eq!(((*stream).avail_in, (*stream).avail_out), (0, 0));
+                    gc::jrt_gc_collect();
+                    result
+                };
+                for raw in [0, 1] {
+                    assert_eq!(jrt_inflater_init(storage, raw), Z_OK);
+                    for _ in 0..2 {
+                        ptr::copy_nonoverlapping(packed.as_ptr(), data, packed.len());
+                        if raw == 0 {
+                            assert_eq!(call(0, packed.len(), 0), Z_NEED_DICT);
+                            assert_eq!(
+                                *a.add(Arg::InputRemaining as usize) as usize,
+                                packed.len() - 6
+                            );
+                            assert_eq!(jrt_inflater_dictionary(storage, input, 0, 1), Z_DATA_ERROR);
+                        }
+                        ptr::copy_nonoverlapping(dictionary.as_ptr(), dest, dictionary.len());
+                        assert_eq!(
+                            jrt_inflater_dictionary(storage, output, 0, dictionary.len() as i32),
+                            Z_OK
+                        );
+                        gc::jrt_gc_collect();
+                        let end = if raw == 0 {
+                            packed.len()
+                        } else {
+                            packed.len() - 4
+                        };
+                        assert_eq!(call(6, end - 6 + 1, plain.len() as i32), Z_STREAM_END);
+                        assert_eq!(*a.add(Arg::InputRemaining as usize), 1);
+                        assert_eq!(*a.add(Arg::OutputRemaining as usize), 0);
+                        assert_eq!(std::slice::from_raw_parts(dest, plain.len()), plain);
+                        assert_eq!(jrt_inflater_reset(storage), Z_OK);
+                        assert_eq!((*stream_of(storage)).total_out, 0);
+                        ptr::write_bytes(data, 0xff, 4);
+                        assert_eq!(call(0, 4, 32), Z_DATA_ERROR);
+                        assert!(jrt_inflater_message(storage, output) > 0);
+                        assert_eq!(call(0, 0, 32), Z_DATA_ERROR);
+                        assert_eq!(jrt_inflater_reset(storage), Z_OK);
+                        assert_eq!(jrt_inflater_message(storage, output), 0);
+                    }
+                    assert_eq!((*storage.add(1).cast::<Holder>()).arena.requests, 1);
+                    assert_eq!(inflateEnd(stream_of(storage)), Z_OK);
+                }
+            }
+        });
+        gc::jrt_gc_collect();
+        crate::reset_runtime();
+    }
+
+    #[test]
+    fn inflater_refuses_an_undersized_arena() {
+        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::reset_runtime();
+        // SAFETY: room for the holder, but no engine allocation can succeed.
+        unsafe {
+            let array = gc::jrt_alloc_array(&BYTE_ARRAY_META, size_of::<Holder>() as i32).cast();
+            assert_eq!(jrt_inflater_init(array, 0), Z_MEM_ERROR);
+            assert!((*stream_of(array)).state.is_null());
+        }
+        crate::reset_runtime();
     }
 }

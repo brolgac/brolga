@@ -14,7 +14,7 @@ The engine behind `Deflater` is [zlib-rs](https://github.com/trifectatechfoundat
 - **`end()` leaves the engine for the next `Deflater`.** One raw and one wrapped engine wait behind a weak reference, so a collection can take them. A program that makes a `GZIPOutputStream` for each answer needs this, because a new array has to be cleared first.
 - **The stream classes keep their state under a private lock.** While one thread compresses, another can have its turn, which couldn't happen before.
 
-Decompressing stays with the Java translation (0172) until #1150.
+Decompressing uses it too since decision [0279](0279-decompressing-uses-zlib-rs.md).
 
 ## Context
 

@@ -12,10 +12,6 @@ The history before 0.1 is in a private archive, so this file credits the people,
 
 The class library in `classlib/` comes from [TeaVM](https://www.teavm.org/). Its terms are in [`classlib/LICENSE`](classlib/LICENSE) and [`classlib/NOTICE`](classlib/NOTICE), and the README's [License](README.md#license) section covers the other third-party code.
 
-## zlib
-
-The decompressor in `jstdlib/brolga/internal/` is [zlib](https://zlib.net/) 1.3.1's `inflate` and `inftrees` translated to Java. zlib is by Jean-loup Gailly and Mark Adler. Its notice is at the top of each translated file and in [`jstdlib/NOTICE`](jstdlib/NOTICE).
-
 ## zlib-rs
 
-The runtime compressor uses [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) 0.6.10 through libz-rs-sys 0.6.10, by the Trifecta Tech Foundation, under the Zlib licence. The release's `THIRD-PARTY` and `PROGRAM-NOTICES` carry their notices, generated from the crates' own source by `scripts/third_party.py`.
+The runtime compressor and decompressor use [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) 0.6.10 through libz-rs-sys 0.6.10, by the Trifecta Tech Foundation, under the Zlib licence. The release's `THIRD-PARTY` and `PROGRAM-NOTICES` carry their notices, generated from the crates' own source by `scripts/third_party.py`.

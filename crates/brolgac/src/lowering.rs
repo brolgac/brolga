@@ -1569,7 +1569,7 @@ const fn virtual_rt(
 
 const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(
-        "brolga/internal/ZipCompressor",
+        "brolga/internal/EngineCache",
         "turn",
         "()V",
         "jrt_deflater_turn",
@@ -1615,6 +1615,42 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "endEngine",
         "([B)I",
         "jrt_deflater_end",
+    ),
+    static_rt(
+        "brolga/internal/InflateEngine",
+        "storageBytes",
+        "()I",
+        "jrt_inflater_size",
+    ),
+    static_rt(
+        "brolga/internal/InflateEngine",
+        "initialize",
+        "([BZ)I",
+        "jrt_inflater_init",
+    ),
+    static_rt(
+        "brolga/internal/InflateEngine",
+        "resetEngine",
+        "([B)I",
+        "jrt_inflater_reset",
+    ),
+    static_rt(
+        "brolga/internal/InflateEngine",
+        "expand",
+        "([B[B[B[I)I",
+        "jrt_inflater_expand",
+    ),
+    static_rt(
+        "brolga/internal/InflateEngine",
+        "dictionary",
+        "([B[BII)I",
+        "jrt_inflater_dictionary",
+    ),
+    static_rt(
+        "brolga/internal/InflateEngine",
+        "message",
+        "([B[B)I",
+        "jrt_inflater_message",
     ),
     // Static runtime intrinsics
     static_rt(CLS_SYSTEM, "exit", "(I)V", "jrt_exit"),

@@ -1,6 +1,6 @@
 # 0172: The decompressor is translated from zlib
 
-- Status: adopted; the compressor is in decision 0272; amended 2026-12-26
+- Status: superseded by [0279](0279-decompressing-uses-zlib-rs.md)
 - Date: 2026-12-22
 - Issue: #398
 

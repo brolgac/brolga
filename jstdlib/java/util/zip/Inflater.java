@@ -1,9 +1,13 @@
 package java.util.zip;
 
-import brolga.internal.Inflate;
+import brolga.internal.InflateEngine;
+import java.nio.ByteBuffer;
+import java.nio.ReadOnlyBufferException;
+import java.util.Objects;
+import static brolga.internal.CompressionArgs.*;
 
 /**
- * Decompresses data in the zlib or raw deflate format. {@link Inflate} does all the decoding. This
+ * Decompresses data in the zlib or raw deflate format. {@link InflateEngine} does all the decoding. This
  * class holds the caller's input, counts bytes and reports the outcome as the JDK does.
  */
 public class Inflater implements AutoCloseable {
@@ -12,8 +16,9 @@ public class Inflater implements AutoCloseable {
     // Calls exclude each other without holding the Inflater's own monitor, which is the caller's.
     private final Object lock = new Object();
 
-    private Inflate stream;                 // null once ended
+    private InflateEngine stream;           // null once ended
     private byte[] input = NO_INPUT;        // the caller's array, read in place
+    private ByteBuffer view;                // refilling between calls changes the input range
     private int inputStart;
     private int remaining;
     private boolean finished;
@@ -23,7 +28,7 @@ public class Inflater implements AutoCloseable {
     private long bytesWritten;
 
     public Inflater(boolean nowrap) {
-        stream = new Inflate(nowrap);
+        stream = InflateEngine.acquire(nowrap);
     }
 
     public Inflater() {
@@ -33,6 +38,7 @@ public class Inflater implements AutoCloseable {
     public void setInput(byte[] input, int off, int len) {
         ByteRange.check(input, off, len);
         synchronized (lock) {
+            view = null;
             this.input = input;
             inputStart = off;
             remaining = len;
@@ -43,15 +49,18 @@ public class Inflater implements AutoCloseable {
         setInput(input, 0, input.length);
     }
 
+    public void setInput(ByteBuffer input) {
+        Objects.requireNonNull(input);
+        synchronized (lock) {
+            this.input = ByteBuffer.__jrtArray(input);
+            view = input;
+        }
+    }
+
     public void setDictionary(byte[] dictionary, int off, int len) {
         ByteRange.check(dictionary, off, len);
         synchronized (lock) {
-            Inflate open = open();
-            int result = open.setDictionary(dictionary, off, len);
-            if (result != Inflate.Z_OK) {
-                throw new IllegalArgumentException(open.msg);
-            }
-            needDictionary = false;
+            installDictionary(dictionary, off, len);
         }
     }
 
@@ -59,15 +68,37 @@ public class Inflater implements AutoCloseable {
         setDictionary(dictionary, 0, dictionary.length);
     }
 
+    public void setDictionary(ByteBuffer dictionary) {
+        synchronized (lock) {
+            int start = ByteBuffer.__jrtArrayOffset(dictionary) + dictionary.position();
+            installDictionary(ByteBuffer.__jrtArray(dictionary), start, dictionary.remaining());
+            dictionary.position(dictionary.limit());
+        }
+    }
+
+    private void installDictionary(byte[] dictionary, int off, int len) {
+        InflateEngine engine = open();
+        if (engine.setDictionary(dictionary, off, len) != Z_OK) {
+            throw new IllegalArgumentException(engine.message());
+        }
+        needDictionary = false;
+    }
+
+    // Wait for a call that gave another thread a turn. Streams do this before they
+    // inspect their own fields, without holding a monitor across I/O or user code.
+    final void awaitInflate() {
+        synchronized (lock) { }
+    }
+
     public int getRemaining() {
         synchronized (lock) {
-            return remaining;
+            return view == null ? remaining : view.remaining();
         }
     }
 
     public boolean needsInput() {
         synchronized (lock) {
-            return remaining <= 0;
+            return view == null ? remaining == 0 : !view.hasRemaining();
         }
     }
 
@@ -86,42 +117,56 @@ public class Inflater implements AutoCloseable {
     public int inflate(byte[] output, int off, int len) throws DataFormatException {
         ByteRange.check(output, off, len);
         synchronized (lock) {
-            Inflate open = open();
-            open.input = input;
-            open.nextIn = inputStart;
-            open.availIn = remaining;
-            open.output = output;
-            open.nextOut = off;
-            open.availOut = len;
-            int result = open.inflate();
-            open.input = null;
-            open.output = null;
+            return expand(output, off, len, null, 0);
+        }
+    }
 
-            // Bytes are counted, and output is in place, even when the data then proves damaged.
-            int written = len - open.availOut;
-            bytesRead += remaining - open.availIn;
-            bytesWritten += written;
-            inputStart = open.nextIn;
-            remaining = open.availIn;
+    public int inflate(ByteBuffer output) throws DataFormatException {
+        if (output.isReadOnly()) throw new ReadOnlyBufferException();
+        synchronized (lock) {
+            int position = output.position();
+            return expand(ByteBuffer.__jrtArray(output), ByteBuffer.__jrtArrayOffset(output) + position,
+                    output.remaining(), output, position);
+        }
+    }
 
-            switch (result) {
-                case Inflate.Z_STREAM_END:
-                    finished = true;
-                    outputFilled = false;
-                    return written;
-                case Inflate.Z_NEED_DICT:
-                    needDictionary = true;
-                    outputFilled = written == len;
-                    return written;
-                case Inflate.Z_OK:
-                case Inflate.Z_BUF_ERROR:
-                    outputFilled = written == len;
-                    return written;
-                case Inflate.Z_DATA_ERROR:
-                    throw new DataFormatException(open.msg);
-                default:
-                    throw new IllegalStateException("inflate returned " + result);
-            }
+    private int expand(byte[] output, int off, int len, ByteBuffer destination, int destinationStart)
+            throws DataFormatException {
+        InflateEngine open = open();
+        int position = 0;
+        if (view != null) {
+            position = view.position();
+            inputStart = ByteBuffer.__jrtArrayOffset(view) + position;
+            remaining = view.remaining();
+        }
+        int result = open.inflate(input, inputStart, remaining, output, off, len);
+
+        // Counts include the bytes processed before a DataFormatException.
+        int written = open.written;
+        bytesRead += open.consumed;
+        bytesWritten += written;
+        inputStart += open.consumed;
+        remaining -= open.consumed;
+        if (view != null) view.position(position + open.consumed);
+        if (destination != null) destination.position(destinationStart + written);
+
+        switch (result) {
+            case Z_STREAM_END:
+                finished = true;
+                outputFilled = false;
+                return written;
+            case Z_NEED_DICT:
+                needDictionary = true;
+                outputFilled = written == len;
+                return written;
+            case Z_OK:
+            case Z_BUF_ERROR:
+                outputFilled = written == len;
+                return written;
+            case Z_DATA_ERROR:
+                throw new DataFormatException(open.message());
+            default:
+                throw new IllegalStateException("inflate returned " + result);
         }
     }
 
@@ -172,6 +217,7 @@ public class Inflater implements AutoCloseable {
         synchronized (lock) {
             open().reset();
             input = NO_INPUT;
+            view = null;
             inputStart = 0;
             remaining = 0;
             finished = false;
@@ -185,8 +231,11 @@ public class Inflater implements AutoCloseable {
         synchronized (lock) {
             // a second call leaves alone what was set since the first
             if (stream != null) {
+                InflateEngine ended = stream;
                 stream = null;
+                ended.release();
                 input = NO_INPUT;
+                view = null;
                 remaining = 0;
             }
         }
@@ -196,7 +245,7 @@ public class Inflater implements AutoCloseable {
         end();
     }
 
-    private Inflate open() {
+    private InflateEngine open() {
         if (stream == null) {
             throw new IllegalStateException("Inflater has been closed");
         }

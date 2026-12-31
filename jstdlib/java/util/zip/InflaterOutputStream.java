@@ -99,6 +99,7 @@ public class InflaterOutputStream extends FilterOutputStream {
      */
     @Override
     public void close() throws IOException {
+        inf.awaitInflate();
         if (closed) {
             return;
         }
@@ -119,6 +120,7 @@ public class InflaterOutputStream extends FilterOutputStream {
     }
 
     private void ensureOpen() throws IOException {
+        inf.awaitInflate();
         if (closed) {
             throw new IOException("Stream closed");
         }

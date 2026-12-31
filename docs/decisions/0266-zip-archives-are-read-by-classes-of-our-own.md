@@ -35,7 +35,7 @@ Repairing all of this would have left little of the original. The writer shares 
 
 - An archive whose central directory is larger than 2 GiB can't be opened.
 - A `ZipFile` that the program doesn't close keeps its file open until the program ends, as our `RandomAccessFile` does.
-- Large deflated entries take about 1.6 times as long as on the JVM, because our decompressor is written in Java (decision 0172). Writing takes 1.4 to 1.5 times as long.
+- Large deflated entries take about 1.6 times as long as on the JVM, because our decompressor is written in Java (decision 0172). Since decision [0279](0279-decompressing-uses-zlib-rs.md) they take less. Writing takes 1.4 to 1.5 times as long.
 
 ## What would reopen it
 

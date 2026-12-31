@@ -3203,7 +3203,7 @@ pub extern "C" fn jrt_native_task_guard() {
     });
 }
 
-/// A compressor has cleared all borrowed pointers and committed its counts before this turn.
+/// A zip engine has cleared all borrowed pointers and committed its counts before this turn.
 /// That boundary can handle a signal even though its Java caller is library code.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_deflater_turn() {

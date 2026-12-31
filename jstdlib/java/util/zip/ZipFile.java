@@ -688,6 +688,7 @@ public class ZipFile implements ZipConstants, Closeable {
         // What the entry's size says is left, and 0 once the data has ended or has given more.
         @Override
         public int available() {
+            awaitInflate();
             if (done || isClosed() || inf.finished()) {
                 return 0;
             }
