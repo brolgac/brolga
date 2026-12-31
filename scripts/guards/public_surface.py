@@ -216,7 +216,11 @@ def project_keys(files):
     keys = arms(source, "ProjectSetting", "key")
     if set(keys) != set(variants(source, "ProjectSetting")):
         raise CannotTell(f"{PROJECT}: key does not name each setting once")
-    return [f"program.{public(strings(words), PROJECT)[0]}" for words in keys.values()]
+    at = source.find("struct", "NullSafetyTable")[0]
+    group = next(i for i in range(at, len(source.words)) if source.words[i] == "{")
+    fields = [source.words[start:end] for _, start, end in members(source, group)]
+    nulls = [f"null-safety.{renamed(w[w.index(':') - 1], 'kebab-case', source.at(at))}" for w in fields]
+    return [f"program.{public(strings(words), PROJECT)[0]}" for words in keys.values()] + nulls
 
 
 # ---- environment variables --------------------------------------------------------------------
@@ -680,7 +684,8 @@ def selftest():
     project = '''
         pub enum ProjectSetting { Main, MaxHeap }
         impl ProjectSetting { pub fn key(self) -> &'static str {
-            match self { ProjectSetting::Main => "main", ProjectSetting::MaxHeap => "max-heap" } } }'''
+            match self { ProjectSetting::Main => "main", ProjectSetting::MaxHeap => "max-heap" } } }
+        pub struct NullSafetyTable { #[serde(default)] pub level: NullSafetyLevel, pub run_checks: bool }'''
     report = '''
         pub const FORMAT: &str = "--format";
         #[derive(Debug, Serialize)]
@@ -712,7 +717,7 @@ def selftest():
         }'''
     expected = {
         "option": ["-m", "--main", "--format", "--format=text", "--format=json"],
-        "project-key": ["program.main", "program.max-heap"],
+        "project-key": ["program.main", "program.max-heap", "null-safety.level", "null-safety.run-checks"],
         "environment": ["B_HEAP", "DIRECT", "N_ONE", "N_TWO", "LC_ALL", "LC_ONE", "LC_TWO"],
         "json": ["Report.first", "Report.use", "Part.max-heap", "Scope.kind", "Scope.whole_program", "Scope.reachable",
                  "Scope.reachable.roots", "Scope.wrapped", "Scope.other", "Written.plain", "Written.message", "Plain.x"],
@@ -742,6 +747,7 @@ def selftest():
             ("option --format=xml", CLI, cli.replace('("json", Choice::Json)', '("json", Choice::Json), ("xml", Choice::Xml)')),
             ("project-key program.gc", PROJECT, project.replace("Main,", "Main, Gc,").replace(
                 "match self {", 'match self { ProjectSetting::Gc => "gc",')),
+            ("project-key null-safety.packages", PROJECT, project.replace("pub run_checks", "pub packages: Vec<String>, pub run_checks")),
             ("environment B_NEW", "crates/brolga-rt/src/lib.rs", runtime + 'fn more() { own_variable("B_NEW"); }'),
             ("environment N_THREE", "crates/brolga-rt/src/lib.rs", runtime.replace('"N_TWO"]', '"N_TWO", "N_THREE"]')),
             ("json Part.added", "crates/brolgac/src/report.rs", report.replace("max_heap: usize }", "max_heap: usize, added: u8 }")),

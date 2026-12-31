@@ -28,6 +28,8 @@ mod io;
 mod language;
 #[path = "differential/locale.rs"]
 mod locale;
+#[path = "differential/null_checks.rs"]
+mod null_checks;
 #[path = "differential/null_safety.rs"]
 mod null_safety;
 #[path = "differential/optimizer.rs"]

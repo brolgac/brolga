@@ -122,6 +122,7 @@ Project file:
       assertions = false
       max-heap = \"512m\"
       stack-size = \"2m\"
+  brolga.toml also holds [null-safety]; `brolgac --explain NullDereference` describes it.
   --project=<file>     read this project file instead.
   --no-project         read no project file and print nothing about settings.
 
@@ -1287,6 +1288,7 @@ fn main() {
                     why: why_request.as_ref(),
                     null_safety_packages: project.null_safety.packages.as_deref(),
                     null_safety_level: project.null_safety.level,
+                    runtime_checks: project.null_safety.runtime_checks,
                     resources: resource_source(loaded.as_ref()).map(|cp| brolgac::Resources {
                         provider: cp,
                         selection: resource_selection,

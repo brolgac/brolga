@@ -1,6 +1,7 @@
 //! Bytecode frontend lifting Java 25 class files into the high-level `java` dialect.
 
 mod access;
+mod argument_checks;
 mod bootstrap_check;
 pub mod bundles;
 mod class_version;
@@ -40,6 +41,7 @@ use pliron::context::Context;
 use ristretto_classfile::ClassFile;
 use thiserror::Error;
 
+pub use argument_checks::{ArgumentCheck, MethodArgumentChecks};
 use class_version::parse_program_class;
 pub use class_version::{MAX_CLASS_FILE_MAJOR, java_release, newer_class_finding};
 pub use facts::{ClassFacts, Enclosing, GenericMethod, MethodName, StaticValue};

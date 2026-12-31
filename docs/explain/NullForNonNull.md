@@ -12,4 +12,4 @@ If it isn't, test the value first, or call `Objects.requireNonNull` on it. `asse
 
 The result of a lambda isn't compared with what its interface declares.
 
-[NullDereference](NullDereference.md) says when a test of a field counts, which safe code is refused, which methods are left out, and how `[null-safety]` in `brolga.toml` turns the check on, as warnings or as errors.
+[NullDereference](NullDereference.md) says when a test of a field counts, which safe code is refused, which methods are left out, and how `[null-safety]` in `brolga.toml` turns the check on, as warnings or as errors, and adds runtime null checks.

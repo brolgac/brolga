@@ -62,6 +62,10 @@ pub struct NullSafetyTable {
     /// The project's own packages, each with the packages below it. Left out, the package of
     /// the main class and below.
     pub packages: Option<Vec<String>>,
+    /// Whether a build adds runtime null checks of the parameters of the project's marked
+    /// methods, whatever `level` says.
+    #[serde(default)]
+    pub runtime_checks: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -403,12 +407,19 @@ impl Project {
     pub fn record(&self, main: Option<&str>, target: Target, target_cpu: TargetCpu) -> String {
         #[derive(Serialize)]
         #[serde(rename_all = "kebab-case")]
+        struct RecordedNullSafety {
+            runtime_checks: bool,
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "kebab-case")]
         struct Record<'a> {
             compiler: &'a str,
             project_file: bool,
             target: String,
             target_cpu: &'a str,
             program: ProgramTable,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            null_safety: Option<RecordedNullSafety>,
             #[serde(skip_serializing_if = "<[Override]>::is_empty")]
             overrides: &'a [Override],
         }
@@ -426,6 +437,13 @@ impl Project {
             target: target.name(),
             target_cpu: target_cpu.name(),
             program,
+            // Only what makes the program behave as a JVM does not.
+            null_safety: self
+                .null_safety
+                .runtime_checks
+                .then_some(RecordedNullSafety {
+                    runtime_checks: true,
+                }),
             overrides: &overrides,
         })
         .expect("a settings record serializes")

@@ -115,6 +115,11 @@ names = [
 ]
 
 [[approved]]
+sort = "project-key"
+by = "0255"
+names = ["null-safety.level", "null-safety.packages", "null-safety.runtime-checks"]
+
+[[approved]]
 sort = "environment"
 by = "0017"
 names = [

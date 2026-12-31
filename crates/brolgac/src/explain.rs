@@ -842,8 +842,23 @@ fn format_allocation(what: &Allocates, chain: &[AllocationStep]) -> String {
             "the Class object of {}, made at its first use",
             class.replace('/', ".")
         ),
-        Allocates::CaughtException { exception } => {
-            format!("{} that is caught", with_article(short(exception)))
+        Allocates::CaughtException {
+            exception,
+            tested_argument,
+        } => {
+            let caught = format!("{} that is caught", with_article(short(exception)));
+            match tested_argument {
+                Some(argument) => {
+                    // A name, or without one the position, which is two words.
+                    let parameter = if argument.contains(' ') {
+                        argument.clone()
+                    } else {
+                        format!("the parameter `{argument}`")
+                    };
+                    format!("{caught}, thrown by the test of {parameter} on entry")
+                }
+                None => caught,
+            }
         }
     };
     for (at, step) in chain.iter().enumerate().skip(1) {
@@ -881,6 +896,14 @@ fn format_allocation(what: &Allocates, chain: &[AllocationStep]) -> String {
     }
     let has_step = |names: &[&str]| chain.iter().any(|s| names.contains(&s.method.as_str()));
     let advice = match what {
+        Allocates::CaughtException {
+            tested_argument: Some(_),
+            ..
+        } if cause != "ClassInitialization" => Some(
+            "The source shows no test there: it is a runtime null check, which \
+             `runtime-checks = true` under [null-safety] in brolga.toml adds.\n  Pass a value that is not null, or move the `try` out of the \
+             marked method.",
+        ),
         _ if cause == "ClassInitialization" => {
             Some("This counts even when something else has always initialized the class before.")
         }

@@ -1874,18 +1874,6 @@ fn flow_build_check_and_project_levels_agree_before_optimization() {
             "{value}"
         );
     }
-    fs::write(
-        dir.path().join("brolga.toml"),
-        "[null-safety]\nruntime-checks = true\n",
-    )
-    .expect("project writes");
-    let run = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-        .current_dir(dir.path())
-        .arg("--check")
-        .output()
-        .expect("compiler runs");
-    assert!(!run.status.success());
-    assert!(String::from_utf8_lossy(&run.stderr).contains("runtime-checks"));
 }
 
 #[test]

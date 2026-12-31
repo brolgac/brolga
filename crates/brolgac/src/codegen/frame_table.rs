@@ -523,6 +523,7 @@ impl<'a> TableBuilder<'a> {
             NullAction::ReadField(field) => (NULL_READ_FIELD, field.as_str()),
             NullAction::AssignField(field) => (NULL_ASSIGN_FIELD, field.as_str()),
             NullAction::Fixed(text) => (NULL_FIXED, *text),
+            NullAction::Argument(text) => (NULL_FIXED, text.as_str()),
         };
         let name = self.string(name);
         let (source, text) = match &message.source {

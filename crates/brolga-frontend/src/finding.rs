@@ -521,7 +521,13 @@ pub enum Allocates {
     /// A `Class` object, made the first time it is used.
     ClassObject { class: String },
     /// An exception that the runtime throws and the method catches.
-    CaughtException { exception: String },
+    CaughtException {
+        exception: String,
+        /// The argument whose test on entry throws it, where `runtime-checks` added the test
+        /// and no source shows it. The report's message says so.
+        #[serde(skip)]
+        tested_argument: Option<String>,
+    },
 }
 
 /// One method on the way from a marked method to an allocation.

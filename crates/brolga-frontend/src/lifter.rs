@@ -283,6 +283,27 @@ impl<'c> LiftedProgram<'c> {
         null_marks::tables(&files, reached, own, &self.module_marked)
     }
 
+    /// The parameters to test on entry, for the methods that the build compiles, by symbol.
+    pub fn argument_checks(
+        &self,
+        tables: &NullTables,
+        reached: &dyn Fn(&str) -> bool,
+    ) -> Result<BTreeMap<String, crate::MethodArgumentChecks>, FrontendError> {
+        let is_library = self.library_classes();
+        let mut files = BTreeMap::new();
+        for (index, name) in self.class_names[..self.bodies.input_classes]
+            .iter()
+            .enumerate()
+        {
+            if !is_library(name) {
+                files
+                    .entry(name.clone())
+                    .or_insert(self.bodies.class_file(index)?);
+            }
+        }
+        Ok(crate::argument_checks::plan(&files, tables, reached))
+    }
+
     /// Checks only reached project methods, using their original bytecode.
     /// The methods of the classes `checked` names that aren't the library's, by symbol, each
     /// with the bytecode offsets of its instructions that `wanted` accepts. A `VarHandle` is

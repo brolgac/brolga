@@ -1,6 +1,7 @@
 //! Multi-level Java compiler: `java` dialect -> `jrt` dialect -> Cranelift native code.
 
 pub mod agents;
+mod argument_checks;
 pub mod builtins;
 pub mod bundles;
 pub mod check;
@@ -651,7 +652,8 @@ fn prune_to_reachable(
     wrong_analysis: WrongAnalysis<'_>,
     record_edges: bool,
     platform: &dyn platform::Platform,
-) -> Result<(ProgramLayout, Reachability), CompilerError> {
+    null_safety: Option<&project::NullSafetyTable>,
+) -> Result<(ProgramLayout, Reachability, Vec<argument_checks::Inserted>), CompilerError> {
     opt::domtree::clear_cache();
     lowering::bind_runtime_natives(&mut lifted.metadata);
     let mut layout = ProgramLayout::build_classes(&lifted.metadata);
@@ -691,16 +693,25 @@ fn prune_to_reachable(
     if wrong_analysis.every_method_marked.is_some() {
         lifted.metadata.marked_methods = no_allocation::every_method(ctx, lifted);
     }
+    // Before the walk of `@NoAllocation`, which judges the tests as it judges a test that the
+    // program writes, and before the wrapping, so that a `synchronized` method locks first.
+    let argument_checks = match null_safety.filter(|table| table.runtime_checks) {
+        Some(table) => insert_argument_checks(ctx, lifted, &reach, table.packages.as_deref())?,
+        None => Vec::new(),
+    };
     let mut marks = no_allocation::check(
         ctx,
         lifted,
         &layout,
         &reach,
         no_allocation::NO_ALLOCATION,
-        proof_checks == ProofChecks::Trap,
-        no_allocation::Mistakes {
-            handlers_unreached_in: wrong_analysis.handlers_unreached_in,
-            taken_as_started: wrong_analysis.taken_as_started,
+        no_allocation::Asked {
+            claims: proof_checks == ProofChecks::Trap,
+            mistakes: no_allocation::Mistakes {
+                handlers_unreached_in: wrong_analysis.handlers_unreached_in,
+                taken_as_started: wrong_analysis.taken_as_started,
+            },
+            argument_tests: argument_checks::tests(&argument_checks),
         },
     );
     let claims = marks.take_claims();
@@ -766,7 +777,35 @@ fn prune_to_reachable(
         layout.signature_table = Some(table);
     }
     verify_spliterator_streams(layout.view(&lifted.metadata), &lifted.metadata, &reach);
-    Ok((layout, reach))
+    Ok((layout, reach, argument_checks))
+}
+
+/// Tests on entry the parameters that the project's marked methods declare non-null.
+pub(crate) fn insert_argument_checks(
+    ctx: &mut Context,
+    lifted: &mut LiftedProgram,
+    reach: &Reachability,
+    packages: Option<&[String]>,
+) -> Result<Vec<argument_checks::Inserted>, CompilerError> {
+    let own = null_safety::project_classes(Some(&lifted.metadata.entry_class), packages);
+    let reached = |symbol: &str| reach.methods.contains(symbol);
+    let Some(tables) =
+        lifted.null_tables(Some(&reached), &|c| own.as_ref().is_some_and(|own| own(c)))?
+    else {
+        return Ok(Vec::new());
+    };
+    let plan = lifted.argument_checks(&tables, &reached)?;
+    let statics: FxHashSet<String> = lifted
+        .metadata
+        .classes
+        .iter()
+        .flat_map(|class| &class.methods)
+        .filter(|m| m.is_static && plan.contains_key(&m.symbol))
+        .map(|m| m.symbol.clone())
+        .collect();
+    Ok(argument_checks::insert(ctx, lifted, &plan, &|symbol| {
+        statics.contains(symbol)
+    }))
 }
 
 /// Panics unless the dispatch tables send each instantiated collection's stream through its
@@ -908,7 +947,7 @@ fn prepare<'a>(
         );
         Uncalled::Lower
     };
-    let (layout, reach) = times.time(Phase::Reach, || {
+    let (layout, reach, argument_checks) = times.time(Phase::Reach, || {
         prune_to_reachable(
             ctx,
             lifted,
@@ -916,6 +955,7 @@ fn prepare<'a>(
             wrong_analysis,
             opt_config.why.is_some(),
             platform,
+            Some(&opt_config.null_safety),
         )
     })?;
     let mut null_warnings = Vec::new();
@@ -1039,6 +1079,8 @@ fn prepare<'a>(
         wrong_analysis.checks_proven_in,
         &mut provenance,
     );
+    argument_checks::verify(ctx, lifted.module, &argument_checks)
+        .map_err(|broken| CompilerError::Verification(format!("after optimization: {broken}")))?;
     Ok(Prepared {
         null_warnings,
         layout,
@@ -1106,13 +1148,14 @@ pub(crate) fn exception_findings_report(
 ) -> Result<ExceptionFindingsReport, CompilerError> {
     let ctx = &mut Context::new();
     let mut lifted = lift_program_bytes(ctx, class_binaries, entry_class)?;
-    let (layout, reach) = prune_to_reachable(
+    let (layout, reach, _) = prune_to_reachable(
         ctx,
         &mut lifted,
         ProofChecks::Trust,
         WrongAnalysis::default(),
         false,
         platform::host(),
+        None,
     )?;
     let snapshot = unthrown::LocalSnapshot::build(ctx, &lifted);
     let throws_analysis = if scope == ExceptionCheckScope::WholeProgram {
@@ -1186,6 +1229,7 @@ pub fn check_throws_with_null_safety(
         CheckSections {
             null_safety_packages: null_safety.packages.as_deref(),
             null_safety_level: null_safety.level,
+            runtime_checks: null_safety.runtime_checks,
             ..CheckSections::default()
         },
     )?;
@@ -1207,13 +1251,14 @@ pub fn check_throws_with_null_safety(
 
     let ctx = &mut Context::new();
     let mut lifted = lift_program_bytes(ctx, &binaries, entry_class)?;
-    let (layout, reach) = prune_to_reachable(
+    let (layout, reach, _) = prune_to_reachable(
         ctx,
         &mut lifted,
         ProofChecks::Trust,
         WrongAnalysis::default(),
         false,
         platform::host(),
+        Some(null_safety),
     )?;
     let mut log = DecisionLog::off();
     let mut provenance = OpProvenance {
@@ -1249,13 +1294,14 @@ fn optimize_logged<'c>(
     planted: Planted<'_>,
 ) -> Result<(Vec<perf::RawSite>, DecisionLog, LiftedProgram<'c>, OptStats), CompilerError> {
     let mut lifted = lift_program_bytes(ctx, class_binaries, entry_class)?;
-    let (_, reach) = prune_to_reachable(
+    let (_, reach, _) = prune_to_reachable(
         ctx,
         &mut lifted,
         ProofChecks::Trust,
         WrongAnalysis::default(),
         false,
         platform::host(),
+        None,
     )?;
     let mut sites = perf::written_features(ctx, &lifted);
     let mut log = DecisionLog::on();
@@ -1908,13 +1954,14 @@ pub mod testing {
     ) -> Result<ClassInitOutcome, CompilerError> {
         let ctx = &mut Context::new();
         let mut lifted = lift_program_bytes(ctx, class_binaries, entry_class)?;
-        let (_, reach) = super::prune_to_reachable(
+        let (_, reach, _) = super::prune_to_reachable(
             ctx,
             &mut lifted,
             ProofChecks::Trust,
             wrong_analysis,
             false,
             crate::platform::host(),
+            None,
         )?;
         let mut guards = BTreeMap::new();
         let mut function_guards: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
@@ -1996,13 +2043,14 @@ pub mod testing {
         entry_class: &str,
     ) -> Result<(LiftedProgram<'c>, ProgramLayout, Reachability), CompilerError> {
         let mut lifted = lift_program_bytes(ctx, class_binaries, entry_class)?;
-        let (layout, reach) = super::prune_to_reachable(
+        let (layout, reach, _) = super::prune_to_reachable(
             ctx,
             &mut lifted,
             ProofChecks::Trap,
             WrongAnalysis::default(),
             false,
             crate::platform::host(),
+            None,
         )?;
         assert_eq!(
             reach.java_threads,

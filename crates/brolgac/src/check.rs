@@ -523,6 +523,8 @@ pub struct CheckSections<'a> {
     /// The project's own packages, where `brolga.toml` lists them.
     pub null_safety_packages: Option<&'a [String]>,
     pub null_safety_level: crate::project::NullSafetyLevel,
+    /// Whether marked methods test their arguments, which `@NoAllocation` judges.
+    pub runtime_checks: bool,
 }
 
 /// Checks what can execute from `entry_class`'s `main`, and adds `sections` from the same lifted
@@ -555,6 +557,7 @@ fn check_program(
         resources,
         null_safety_packages,
         null_safety_level,
+        runtime_checks,
     }: CheckSections<'_>,
 ) -> Result<CheckReport, CompilerError> {
     let mut ctx = Context::new();
@@ -598,14 +601,26 @@ fn check_program(
                 )
                 .is_empty()
             {
+                let argument_checks = if runtime_checks {
+                    crate::insert_argument_checks(
+                        &mut ctx,
+                        &mut lifted,
+                        &reach,
+                        null_safety_packages,
+                    )?
+                } else {
+                    Vec::new()
+                };
                 marks = Some(no_allocation::check(
                     &ctx,
                     &lifted,
                     &layout,
                     &reach,
                     no_allocation::NO_ALLOCATION,
-                    false,
-                    no_allocation::Mistakes::default(),
+                    no_allocation::Asked {
+                        argument_tests: crate::argument_checks::tests(&argument_checks),
+                        ..Default::default()
+                    },
                 ));
             }
             resource_plan = resources.map(|resources| {

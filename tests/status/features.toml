@@ -1892,6 +1892,13 @@ page = "java.base/java/util/stream/Collectors.html"
 tests = ["crates/brolgac/tests/differential/collections.rs::values_of_library_factories_are_serializable_as_documented"]
 
 [[difference]]
+row = "JSpecify null checks"
+category = "unsupported"
+decision = "0255"
+text = "With `[null-safety] runtime-checks = true` in `brolga.toml`, which is off by default, a build adds runtime null checks: a method or constructor of the project's `@NullMarked` code that receives null for a parameter that may not be null throws what `Objects.requireNonNull` throws, with the parameter's name or position as the message. A JVM ignores the setting and the annotations, so such a program can stop here and run on there. A `@NoAllocation` method that catches the exception of such a check is refused."
+tests = ["crates/brolgac/tests/differential/null_checks.rs::argument_checks_throw_what_tests_written_by_hand_throw"]
+
+[[difference]]
 row = "Security properties"
 category = "unsupported"
 decision = "0231"

@@ -27,6 +27,8 @@ pub enum NullAction {
     AssignField(String),
     /// A whole text that names nothing from the class file.
     Fixed(&'static str),
+    /// The whole text of a check of a parameter that the project asks for: its name.
+    Argument(String),
 }
 
 /// Where the null came from.

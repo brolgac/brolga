@@ -297,7 +297,10 @@ impl SourceSite {
             descriptor: shown.descriptor,
             file,
             line: site.and_then(|s| s.line),
-            pc: site.map(|s| s.bytecode_offset),
+            // A test that `runtime-checks` added is no instruction of the method.
+            pc: site
+                .map(|s| s.bytecode_offset)
+                .filter(|&pc| pc < crate::argument_checks::FIRST_SITE),
         }
     }
 }

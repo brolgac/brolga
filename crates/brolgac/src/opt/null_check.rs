@@ -75,6 +75,7 @@ use pliron::{
 
 use crate::opt::{
     OpProvenance,
+    check_exception::{drop_covering_check, erase_unreachable_blocks},
     decisions::DecisionLog,
     domtree::DomTree,
     field_facts::{FieldFacts, FieldKey, mark_proven_params},
@@ -191,6 +192,7 @@ pub fn run_null_check_elim<'m>(
     for idx in callees_first(&call_graph(ctx, &funcs, &mut returns)) {
         let func = funcs[idx];
         let unproven = run_in_func(ctx, func, &mut returns, provenance, &mut eliminated);
+        fold_proven_argument_checks(ctx, func, provenance);
         if !returns_reference(ctx, func) {
             continue;
         }
@@ -208,6 +210,33 @@ pub fn run_null_check_elim<'m>(
     returns.facts.end_run();
 
     eliminated
+}
+
+/// A test of a parameter that can't fail becomes a fold check, which raises nothing, so that
+/// neither a handler nor an allocation is kept for it.
+fn fold_proven_argument_checks(ctx: &mut Context, func: FuncOp, provenance: &mut OpProvenance<'_>) {
+    let proven: Vec<Ptr<Operation>> = func
+        .get_region(ctx)
+        .deref(ctx)
+        .iter(ctx)
+        .flat_map(|bb| bb.deref(ctx).iter(ctx))
+        .filter(|&op| {
+            Operation::get_op::<JavaNullCheckOp>(op, ctx)
+                .is_some_and(|check| check.checks_argument(ctx) && check.is_nonnull(ctx))
+        })
+        .collect();
+    let mut dropped = false;
+    for check in proven {
+        let value = check.deref(ctx).get_operand(0);
+        let fold = JavaNonnullFoldCheckOp::new(ctx, value);
+        fold.get_operation().insert_before(ctx, check);
+        provenance.replace(check, fold.get_operation());
+        dropped |= drop_covering_check(ctx, check);
+        Operation::erase(check, ctx);
+    }
+    if dropped {
+        erase_unreachable_blocks(ctx, func);
+    }
 }
 
 fn returns_reference(ctx: &Context, func: FuncOp) -> bool {

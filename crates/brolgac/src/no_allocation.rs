@@ -218,6 +218,16 @@ pub(crate) enum Claim {
     Started { root: String, class: String },
 }
 
+/// What one run of the walk is told beside the program.
+#[derive(Debug, Default)]
+pub(crate) struct Asked<'a> {
+    /// Whether to return the claims that a run can contradict.
+    pub claims: bool,
+    pub mistakes: Mistakes<'a>,
+    /// The tests of arguments that `runtime-checks` put on entry, which no source shows.
+    pub argument_tests: FxHashMap<Ptr<Operation>, &'a str>,
+}
+
 /// Walk facts that a test makes wrong, to show that the checks at run time report them.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Mistakes<'a> {
@@ -395,6 +405,8 @@ struct Walk<'a, 'p> {
     mistakes: Mistakes<'a>,
     /// Whether the walk's claims are to be checked at run time.
     claims_wanted: bool,
+    /// The tests of arguments that `runtime-checks` put on entry, which no source shows.
+    argument_tests: FxHashMap<Ptr<Operation>, &'a str>,
 }
 
 fn blocks(ctx: &Context, func: FuncOp) -> Vec<Ptr<BasicBlock>> {
@@ -1779,7 +1791,11 @@ impl<'a> Walk<'a, '_> {
                     })
                     .flatten()
                 {
-                    let what = Allocates::CaughtException { exception };
+                    let tested_argument = self.argument_tests.get(&action.op);
+                    let what = Allocates::CaughtException {
+                        exception,
+                        tested_argument: tested_argument.map(|&name| name.to_owned()),
+                    };
                     let finding = self.finding(&nodes, at, action.op, what);
                     return (Verdict::Refused, Some(finding));
                 }
@@ -1833,7 +1849,10 @@ impl<'a> Walk<'a, '_> {
                             if let Some(exception) =
                                 self.caught_implicit(&body, action, &caught, made)
                             {
-                                let what = Allocates::CaughtException { exception };
+                                let what = Allocates::CaughtException {
+                                    exception,
+                                    tested_argument: None,
+                                };
                                 let finding = self.finding(&nodes, at, action.op, what);
                                 return (Verdict::Refused, Some(finding));
                             }
@@ -2201,8 +2220,11 @@ pub(crate) fn check<'a>(
     layout: &'a ProgramLayout,
     reach: &'a Reachability,
     rules: Rules,
-    claims: bool,
-    mistakes: Mistakes<'a>,
+    Asked {
+        claims,
+        mistakes,
+        argument_tests,
+    }: Asked<'a>,
 ) -> Checked {
     let metadata = &lifted.metadata;
     let mut checked = Checked::default();
@@ -2265,6 +2287,7 @@ pub(crate) fn check<'a>(
         claims_wanted: claims,
         dropped: BTreeSet::new(),
         mistakes,
+        argument_tests,
     };
     let without_body = marks_without_body(metadata, reach);
     for symbol in &metadata.marked_methods {

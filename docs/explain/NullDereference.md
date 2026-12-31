@@ -174,6 +174,30 @@ ensureLoaded();
 Objects.requireNonNull(this.config).reload();
 ```
 
+## Runtime null checks
+
+The check reads your annotated code. Code without annotations can still pass null to it while the program runs. To stop such a null where it arrives, turn on runtime null checks:
+
+```toml
+[null-safety]
+runtime-checks = true
+```
+
+Each method and constructor of your `@NullMarked` code then tests the parameters that may not be null before it does anything else:
+
+```java
+@NullMarked
+class Greeting {
+    static String of(String name) {   // of(null) throws NullPointerException: name
+        return "Hello, " + name;
+    }
+}
+```
+
+The exception is the one that `Objects.requireNonNull(name, "name")` throws. It names the parameter when you compile with `javac -g` or `javac -parameters` (a lambda's parameter needs `javac -g`), and otherwise gives its position, such as `parameter 1`.
+
+A JVM ignores this setting. So a program can stop with this exception here and keep running on a JVM.
+
 ## Exact rules and limits
 
 ### Which code is checked
@@ -237,6 +261,31 @@ All four conditions must hold for the check to trust the read:
 
 The check assumes that keys and comparators behave as expected, so their `equals`, `hashCode`, and `compare` methods do not change the map. When a key mutates after insertion so that its `equals` or `hashCode` changes, or when a comparator contradicts itself, the `Map` documentation leaves the behavior open and `get` may return null even after `containsKey` returned `true`.
 
+### Exact rules for runtime null checks
+
+The setting works with every `level`, including `"off"`. `brolgac --settings` shows it for a program that was built with it, and `--check --throws` lists the exception.
+
+These parameters get no runtime null check:
+
+- the parameter of `equals(Object)`, because the documentation of `Object.equals` requires `x.equals(null)` to return `false`; declare it `@Nullable`
+- the parameter of an enum's `valueOf(String)`, which throws its own exception
+- any parameter in code annotated `Generated`, which the build's own check skips too
+- a lambda's parameter, unless you wrote `@NonNull` on it
+- any parameter of a `native` or `abstract` method, which has no body
+- a parameter that the method already tests at the start of its body
+
+For the last case, the method must begin with a run of these statements, outside any `try`:
+
+- `if (name == null) throw …;`, also as `a == null || b == null`. Another kind of condition after `||` is fine, but ends the run.
+- `Objects.requireNonNull(name)`, with no message, a literal, or a lambda as the message. The lambda may use `this`, parameters, and literals. The call can stand alone, be assigned back to the parameter, or be stored in a field of `this` or a `static` field of the class.
+- A call to your own `static`, `private`, or `final` method whose whole body is such tests, followed by nothing or by the `return` of a tested parameter. Such a method can call another one, up to four deep.
+
+In a constructor, the run can also contain `super()` of `Object`, `Record`, or `Enum`, and statements that store a parameter, a literal, or a `java.*` object created without arguments in an instance field of the class.
+
+The added checks run in the order of the parameters, and before the tests that you wrote.
+
+A `@NoAllocation` method that catches the exception of a runtime null check is refused, just like one that catches the exception of `Objects.requireNonNull`. Apart from that, the setting does not change whether a program builds, and `--check` without `--throws` reports the same.
+
 ### Checking without a `main` method
 
 When you check classes without a `main` method, the compiler knows only the classes you give it:
@@ -256,7 +305,7 @@ Some unsafe code passes without an error:
 - A method reference such as `x::length` and a pattern `switch` without `case null` count as null tests because `javac` inserts a check there, so they can still throw a `NullPointerException`.
 - A field declared non-null holds null until its constructor stores to it, and an element of a new array holds null until you set it. The check believes the declaration there too.
 
-The compiled program behaves the same as on a JVM in every case. An annotation never removes a null check at run time.
+Without `runtime-checks`, the compiled program behaves the same as on a JVM in every case. An annotation never removes a runtime null check. Only `runtime-checks = true` adds some, as described under [Runtime null checks](#runtime-null-checks).
 
 ### Configuration
 
@@ -266,3 +315,4 @@ In `brolga.toml`, `[null-safety]` controls the check:
 - `level = "warn"` reports these uses and builds anyway. A build prints the first ten in full and says how many more there are; `--check` in place of `-o` lists them all, and so does the JSON report.
 - `level = "error"` fails the build and lists every one.
 - `packages` lists the packages to check. Without `packages`, a build checks the main class's package and the packages below it. Running `--check` without `--main` and without `packages` checks every class you give it.
+- `runtime-checks = true` adds runtime null checks to the program. The default is `false`.

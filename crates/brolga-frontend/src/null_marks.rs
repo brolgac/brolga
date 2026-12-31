@@ -96,6 +96,9 @@ pub struct ClassNullness {
     /// without `@Nullable`.
     pub contents_not_null: BTreeSet<(String, String)>,
     pub methods: BTreeMap<MethodName, MethodNullness>,
+    /// Where the source declares each parameter of a method's descriptor, counted from 0;
+    /// `None` for one that `javac` added.
+    pub positions: BTreeMap<MethodName, Vec<Option<usize>>>,
     /// The annotations that fit nowhere. Synthetic methods other than lambdas are not read.
     pub ignored: usize,
 }
@@ -202,6 +205,7 @@ struct Member {
     /// `None` for a primitive or `void`; otherwise what is written.
     parameters: Vec<Option<Written>>,
     returns: Option<Written>,
+    positions: Vec<Option<usize>>,
     mark: Option<bool>,
     variables: Vec<Variable>,
     synthetic: bool,
@@ -1050,6 +1054,7 @@ impl Class {
                     name: id,
                     parameters: erasure.params.iter().map(undeclared).collect(),
                     returns: erasure.return_type.as_ref().and_then(undeclared),
+                    positions: vec![None; count],
                     mark: None,
                     variables: Vec::new(),
                     synthetic,
@@ -1246,6 +1251,9 @@ impl Class {
                 name: id,
                 parameters,
                 returns,
+                positions: (0..count)
+                    .map(|position| declared.iter().position(|&p| p == position))
+                    .collect(),
                 mark: mark(cf, &method.attributes, &mut ignored),
                 variables: method_variables,
                 synthetic,
@@ -1597,6 +1605,9 @@ pub(crate) fn tables(
             table.contents_not_null = class.contents.iter().cloned().collect();
         }
         for method in &class.methods {
+            table
+                .positions
+                .insert(method.name.clone(), method.positions.clone());
             let marked = program.method_marked(class, method);
             let judged = !method.synthetic || method.lambda;
             let code = match () {

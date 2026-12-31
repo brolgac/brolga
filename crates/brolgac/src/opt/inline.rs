@@ -1435,7 +1435,11 @@ fn clone_java_op(
         JavaWalkClaimOp::new(ctx, &op.one_started(ctx)).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNullCheckOp>(src_op, ctx) {
         let nonnull = op.is_nonnull(ctx);
+        let argument = op.checks_argument(ctx);
         let cloned = JavaNullCheckOp::new(ctx, opds[0]);
+        if argument {
+            cloned.set_checks_argument(ctx);
+        }
         if nonnull {
             cloned.set_nonnull(ctx, true);
         }

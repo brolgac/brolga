@@ -13,6 +13,7 @@ use std::{
 
 use brolgac::{
     Assertions, CompileArtifacts, CompilerError, OptConfig, ProgramSettings, ProofChecks, Symbols,
+    project::{NullSafetyLevel, NullSafetyTable},
 };
 use tempfile::TempDir;
 
@@ -55,7 +56,7 @@ pub(crate) fn test_build(opt: OptConfig) -> OptConfig {
 }
 
 /// `opt` with every optimization pass off, keeping what it says about IR text, IR verification,
-/// CLIF verification, proof checks, the CPU level and symbols.
+/// CLIF verification, proof checks, the CPU level, symbols and the project's null settings.
 pub(crate) fn without_optimizer(opt: &OptConfig) -> OptConfig {
     OptConfig {
         keep_ir_text: opt.keep_ir_text,
@@ -64,6 +65,7 @@ pub(crate) fn without_optimizer(opt: &OptConfig) -> OptConfig {
         proof_checks: opt.proof_checks,
         target_cpu: opt.target_cpu,
         symbols: opt.symbols,
+        null_safety: opt.null_safety.clone(),
         ..OptConfig::disabled()
     }
 }
@@ -926,6 +928,9 @@ pub(crate) struct Invocation<'a> {
     pub(crate) stdin: Option<&'a Path>,
     /// Arguments after the class name, as `java App args` takes them.
     pub(crate) args: &'a [&'a str],
+    /// The `[null-safety]` table of the compiled builds, taken from the first invocation. The
+    /// JVM has no such setting.
+    pub(crate) null_safety: Option<&'a NullSafetyTable>,
 }
 
 /// A fresh working directory for one run, filled by the fixture's setup function. Each run gets
@@ -1178,6 +1183,29 @@ fn assert_class_dir_with_exit_in(
         }
     };
 
+    let null_safety = invocations.first().and_then(|run| run.null_safety);
+    // The JIT reads the table from a project file.
+    let project = null_safety.map(|table| {
+        let folder = exe_dir.path().join("project");
+        fs::create_dir(&folder).expect("failed to create the project folder");
+        let level = match table.level {
+            NullSafetyLevel::Error => "error",
+            NullSafetyLevel::Warn => "warn",
+            NullSafetyLevel::Off => "off",
+        };
+        assert!(table.packages.is_none(), "the file lists no packages");
+        fs::write(
+            folder.join("brolga.toml"),
+            format!(
+                "[null-safety]\nlevel = \"{level}\"\nruntime-checks = {}\n",
+                table.runtime_checks
+            ),
+        )
+        .expect("failed to write the project file");
+        folder
+    });
+    let project = &project;
+
     // The three modes are independent processes, so they run side by side.
     let class_binaries = &class_binaries;
     let jvm_outs = &jvm_outs;
@@ -1196,6 +1224,7 @@ fn assert_class_dir_with_exit_in(
                         keep_ir_text: !matches!(ir, IrText::Drop),
                         drop_uncalled: opt_config.drop_uncalled
                             && !matches!(ir, IrText::KeepWithEveryBody),
+                        null_safety: null_safety.cloned().unwrap_or_default(),
                         ..opt_config
                     },
                     settings,
@@ -1225,6 +1254,10 @@ fn assert_class_dir_with_exit_in(
                 for (run, jvm_out) in invocations.iter().zip(jvm_outs) {
                     let mut jit_cmd = Command::new(env!("CARGO_BIN_EXE_brolgac"));
                     let _dir = in_scratch(&mut jit_cmd);
+                    if let Some(folder) = project {
+                        assert!(_dir.is_none(), "one folder for a run");
+                        jit_cmd.current_dir(folder);
+                    }
                     let jit_out = jit_cmd
                         .args(jit_inputs)
                         .arg("--main")

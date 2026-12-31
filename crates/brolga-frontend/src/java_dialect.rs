@@ -3376,12 +3376,13 @@ impl JavaMultiNewArrayOp {
     }
 }
 
-/// Throws at the original call site when an inlined method's receiver is null.
+/// Throws `NullPointerException` when its operand is null: at the original call site for an
+/// inlined method's receiver, and on entry for a parameter that the project asks to be tested.
 #[pliron_op(
     name = "java.null_check",
     format = "$0",
     interfaces = [NOpdsInterface<1>, NResultsInterface<0>],
-    attributes = (java_null_check_nonnull: IntegerAttr),
+    attributes = (java_null_check_nonnull: IntegerAttr, java_null_check_argument: IntegerAttr),
 )]
 pub struct JavaNullCheckOp;
 
@@ -3413,6 +3414,19 @@ impl JavaNullCheckOp {
     pub fn is_nonnull(&self, ctx: &Context) -> bool {
         self.get_attr_java_null_check_nonnull(ctx)
             .is_some_and(|a| Into::<APInt>::into(a.clone()).to_u32() != 0)
+    }
+
+    /// Whether this is the test of a parameter that the project asks for.
+    pub fn checks_argument(&self, ctx: &Context) -> bool {
+        self.get_attr_java_null_check_argument(ctx).is_some()
+    }
+
+    pub fn set_checks_argument(&self, ctx: &mut Context) {
+        let u32_ty = IntegerType::get(ctx, 32, Signedness::Unsigned);
+        self.set_attr_java_null_check_argument(
+            ctx,
+            IntegerAttr::new(u32_ty, APInt::from_u32(1, bw(32))),
+        );
     }
 
     pub fn set_nonnull(&self, ctx: &mut Context, nonnull: bool) {
