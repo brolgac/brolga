@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import brolga.internal.InlineOften;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
@@ -120,6 +121,7 @@ public class LinkedHashMap<K, V> extends HashMap<K, V> implements SequencedMap<K
     }
 
     @Override
+    @InlineOften
     public V getOrDefault(Object key, V defaultValue) {
         HashEntry<K, V> entry = entryByKey(key);
         if (entry == null) {
@@ -132,6 +134,7 @@ public class LinkedHashMap<K, V> extends HashMap<K, V> implements SequencedMap<K
     }
 
     @Override
+    @InlineOften
     public V get(Object key) {
         return getOrDefault(key, null);
     }
