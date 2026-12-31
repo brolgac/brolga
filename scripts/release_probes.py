@@ -64,7 +64,6 @@ import sys
 import tempfile
 import threading
 import time
-import tomllib
 from dataclasses import dataclass, field
 
 sys.dont_write_bytecode = True
@@ -945,8 +944,8 @@ def install_host(ctx, folder, problems):
 
 def starts(ctx, folder, problems):
     shown = run([ctx.brolgac, "--version"], folder, ctx.env({}))
-    manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
-    version = manifest["workspace"]["package"]["version"]
+    # Not tomllib, which macOS's own Python 3.9 lacks.
+    version = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"$', (ROOT / "Cargo.toml").read_text(), re.M)[1]
     if shown.status != 0 or f"brolgac {version}" not in shown.text():
         problems.append(f"the unpacked compiler did not start: {excerpt(shown)}")
 
