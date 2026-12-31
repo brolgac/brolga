@@ -17,6 +17,28 @@ use crate::{
     poller::{Job, Work, paths},
 };
 
+/// What the leak check at exit leaves out in a sanitizer build.
+///
+/// glibc keeps the name servers' addresses for each thread that looks up a name, and frees them
+/// after the sanitizer has let go of the ending thread. A program that exits in between would be
+/// reported for them. Only allocations inside `__res_context_send` are left out, not what
+/// `getaddrinfo` returns.
+#[cfg(all(jrt_asan, target_os = "linux"))]
+mod leak_check {
+    use std::ffi::c_char;
+
+    #[unsafe(no_mangle)]
+    extern "C" fn __lsan_default_suppressions() -> *const c_char {
+        c"leak:__res_context_send".as_ptr()
+    }
+
+    /// The list of what was left out would be compared with what the JVM prints.
+    #[unsafe(no_mangle)]
+    extern "C" fn __lsan_default_options() -> *const c_char {
+        c"print_suppressions=0".as_ptr()
+    }
+}
+
 thread_local! {
     /// What the last call here found, until Java copies it. No task switches in between.
     static ANSWER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
