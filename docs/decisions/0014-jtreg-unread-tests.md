@@ -113,3 +113,19 @@ At `2c8fa164` (2026-12-29), a branch with the reading and writing of zip archive
 - The filter keeps 29 of 89 zip tests. Most of the others use `junit` or `testng` (37), and none is dropped for using files.
 - `Collections/CheckedNull` passes now (#839).
 - Failing as before: three `BigDecimal` tests and `Collections/EmptyIterator`. `LockSupport/ParkLoops` runs out of time as before, and so does `Collections/RotateHuge`, which passed with the 0.2.0 archive.
+
+## The 0.3.0 archive
+
+With the archive of `052c7a2a` (2026-12-30), same commit pin, all seven groups, on a rented machine without credentials: 267 tests, all with an outcome.
+
+| Outcome | Six older groups, 0.2.0 | Six older groups, 0.3.0 | `zip`, 0.3.0 |
+| --- | ---: | ---: | ---: |
+| pass | 186 | 205 | 23 |
+| unsupported | 44 | 25 | 6 |
+| fail | 6 | 4 | 0 |
+| timeout | 1 | 3 | 0 |
+| javac-fail | 1 | 1 | 0 |
+
+- The outcomes are those of 2026-12-29 with one exception. `longcountedloops/TestAssertWhenOuterStripMinedLoopRemoved` passed then and ran out of its 30 seconds now. A rerun of this one test with 240 seconds on 2026-12-31 passed with both archives, and the optimized program took about 30 seconds with either: 28.0 and 28.5 with 0.2.0, 30.6 and 31.9 with 0.3.0. With twelve runs at once it was 31.2 to 31.9 with 0.2.0 and 30.5 to 31.0 with 0.3.0. So the limit is too close for this test, and 0.3.0 is no slower.
+- The four failures and the other two timeouts are the ones from 2026-12-29.
+- The unoptimized program takes about 22 seconds in that test, and OpenJDK 0.6. Why is not known yet.
