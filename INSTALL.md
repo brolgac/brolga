@@ -43,8 +43,8 @@ Download the archive for your system and `SHA256SUMS` from the same release into
 
 | System | Archive |
 | --- | --- |
-| Linux x86-64 | `brolgac-0.2.0-x86_64-unknown-linux-gnu.tar.gz` |
-| macOS on Apple silicon | `brolgac-0.2.0-aarch64-apple-darwin.tar.gz` |
+| Linux x86-64 | `brolgac-0.3.0-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS on Apple silicon | `brolgac-0.3.0-aarch64-apple-darwin.tar.gz` |
 
 #### On Linux
 
@@ -58,7 +58,7 @@ Continue only if it prints the archive's name and `OK`. Then install the archive
 
 ```bash
 mkdir -p ~/.local/brolgac
-tar -xzf brolgac-0.2.0-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/brolgac --strip-components=1
+tar -xzf brolgac-0.3.0-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/brolgac --strip-components=1
 export PATH="$HOME/.local/brolgac/bin:$PATH"
 brolgac --version
 ```
@@ -76,9 +76,9 @@ shasum -a 256 --ignore-missing -c SHA256SUMS
 Continue only if it prints the archive's name and `OK`. Then install the archive.
 
 ```bash
-xattr -c brolgac-0.2.0-aarch64-apple-darwin.tar.gz
+xattr -c brolgac-0.3.0-aarch64-apple-darwin.tar.gz
 mkdir -p ~/.local/brolgac
-tar -xzf brolgac-0.2.0-aarch64-apple-darwin.tar.gz -C ~/.local/brolgac --strip-components=1
+tar -xzf brolgac-0.3.0-aarch64-apple-darwin.tar.gz -C ~/.local/brolgac --strip-components=1
 export PATH="$HOME/.local/brolgac/bin:$PATH"
 brolgac --version
 ```
@@ -98,7 +98,7 @@ The `export` line changes only the current shell. Add it to `~/.zshrc` to keep i
 [mise](https://mise.jdx.dev/installing-mise.html) can install the same archive from the public repository. Install this exact release:
 
 ```bash
-mise use --pin github:brolgac/brolga@0.2.0
+mise use --pin github:brolgac/brolga@0.3.0
 mise exec -- brolgac --version
 ```
 
@@ -113,7 +113,7 @@ To install the JDK with the compiler, put both in `mise.toml` and run `mise inst
 ```toml
 [tools]
 java = "temurin-25"
-"github:brolgac/brolga" = "0.2.0"
+"github:brolgac/brolga" = "0.3.0"
 ```
 
 In a shell where mise is active you can run the commands below as written. Otherwise put `mise exec --` before `javac` and `brolgac`.
@@ -170,7 +170,7 @@ JAVA_TOOL_OPTIONS="-Dname=value -Xmx512m" ./hello
 
 - The variable is split and quoted as the JVM does, and the program prints the JVM's `Picked up JAVA_TOOL_OPTIONS: ...` line on stderr first.
 - A size built in with `--max-heap` or `--stack-size` (or the project file) wins over the variable, as `java -Xmx` on the command line wins over `JAVA_TOOL_OPTIONS`. `BROLGA_MAX_HEAP` and `BROLGA_STACK_SIZE` win over both, because they are set for one run of one program, where the tool variable is set for every JVM on a host.
-- Without any of these, a program in a container takes its maximum heap from the container's memory limit (cgroup v2): the limit less 16 MiB and a tenth.
+- Without any of these, a program in a container takes its maximum heap from the container's memory limit (cgroup v2): the limit less 16 MiB and a tenth. Without a container's limit, it is 75% of the machine's memory.
 - `-Xmx` and `-Xss` also come as `-XX:MaxHeapSize=` and `-XX:ThreadStackSize=`. `-XX:MaxHeapSize` uses bytes by default; `-XX:ThreadStackSize` uses KiB. Sizes may be hex (`0x4000000`). `-XX:MaxRAM`, `-XX:MaxRAMPercentage` and `-XX:MinRAMPercentage` cannot be honored here, so the program ends naming the option. So does `-xmx64m` with a wrong case.
 - An unmatched quote, a word that is not an option or an unusable `-Xmx` or `-Xss` ends the program with the JVM's message and status 1.
 - Any other option stops the program before `main`, in the JVM's words for that form (`Unrecognized VM option 'Bogus'`, or `Unrecognized option: -bogus`) and with status 1, followed by one line of this runtime's that names `-XX:+IgnoreUnrecognizedVMOptions`. That covers options the JVM itself knows and this runtime does not handle, such as `-XX:+UseG1GC`, `-Xms` and `-ea`, because no list of options passes silently here.
@@ -215,7 +215,14 @@ A build with `-o` and a run with `--run` exit 3 when they refuse a program. Unde
 
 With `--main`, status 3 means a compiler finding blocks the build; status 0 means no such finding was found. Linking can still fail. Without an entry point, a completed check lists problems in every method and returns 0. Input, usage or reporting failures can still return another nonzero status.
 
-This release lacks HTTP, UDP, sockets on macOS, general reflection, loading classes at run time, native methods (JNI), `ForkJoinPool`, scheduled executors and other parts of the class library.
+What is missing falls into two groups.
+
+- **Not supported yet:** HTTPS on macOS (#1179), HTTPS servers (#1103), UDP, starting other programs with `ProcessBuilder` (#424), and other parts of the class library.
+- **Not planned:** general reflection, loading classes at run time, and native methods (JNI). To call native code, use `java.lang.foreign`.
+
+[Differences from the JDK](https://github.com/brolgac/brolga/blob/v0.3.0/docs/jdk-differences.md) has longer lists of both, and what to use instead of a feature that is not planned.
+
+HTTPS on Linux needs OpenSSL 3 or 4 on the machine where the program runs.
 
 brolgac reads class files up to version 69 (Java 25). With a newer `javac`, compile with `javac --release 25`. Use class files that pass JVM verification. Invalid bytecode can cause a compiler panic or a wrong answer.
 
@@ -228,7 +235,7 @@ Some gaps show only when a program runs. A call that needs missing formatting da
 - When a script lacks date data, a call that needs a missing pattern or name throws `UnsupportedOperationException`. Even `UTC` under `z` throws with built-in names. Use ISO numeric dates and offsets.
 - `Locale` keeps valid language-tag extensions and private-use text. A formatter that needs unavailable extension data throws. For British short dates with `java.time`, use `en-GB` instead of `en-US-u-rg-gbzzzz` (#98, #135, #450).
 - US dollars are the only currency. `Currency.getInstance` throws `UnsupportedOperationException` for every other code, including EUR, except `XXX`, which stands for no currency. Print other amounts as a plain number beside the code (#503). For a locale without data, a currency's symbol and display name are its code.
-- To print a date with `String.format`, format it separately with `DateTimeFormatter` and pass the text with `%s`. Date conversions such as `%tB` can throw for valid dates.
+- Date conversions of `String.format`, such as `%tB`, have English names for US English and the root locale. In other languages, including `Locale.UK`, they throw. Format the date with `DateTimeFormatter` there and pass the text with `%s`.
 
 ### Time zone names
 
@@ -250,11 +257,11 @@ Java threads take turns on one OS thread. A thread can give another a turn by sl
 
 The stack trace of another live thread can be empty. Use the deadlock report and the thread's name when diagnosing a wait (#457).
 
-`ThreadPoolExecutor`, `CompletableFuture`, `CountDownLatch`, `Semaphore`, blocking queues such as `ArrayBlockingQueue` and `LinkedBlockingQueue`, and `CopyOnWriteArrayList` are available. Shut down every pool you make, or use a `try`-with-resources statement. An idle worker in a fixed or single-thread pool counts as a waiting thread after `main` returns.
+`ThreadPoolExecutor`, `ForkJoinPool`, scheduled executors, `CompletableFuture`, `CountDownLatch`, `Semaphore`, blocking queues such as `ArrayBlockingQueue` and `LinkedBlockingQueue`, and `CopyOnWriteArrayList` are available. Shut down every pool you make, or use a `try`-with-resources statement. An idle worker in a fixed or single-thread pool counts as a waiting thread after `main` returns.
 
 When all threads wait and none can wake another, the program prints a deadlock report. Without a registered shutdown hook it ends with status 1. With a hook registered and shutdown still to come, it prints the report once and waits for a signal.
 
-During ordinary execution a blocking read or write on a file, pipe or console, or an open that waits for the other end of a FIFO, can stop every thread. Avoid using a pipe between Java threads. Use a blocking queue instead.
+A thread that waits for a socket, a pipe or the console lets the others run. Reading and writing a file on a disk holds up all of them until it is done.
 
 ## Shutdown hooks
 
