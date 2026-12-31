@@ -209,7 +209,8 @@ public class HttpServerFloor {
                 // Given up while it was still sending.
             }
         }
-        for (int i = 0; i < PATIENCE * 10 && refused.get() == 0; i++) {
+        // Reading 60 MB takes minutes when every allocation collects and the machine is busy.
+        for (int i = 0; i < 6000 && refused.get() == 0; i++) {
             Thread.sleep(100);
         }
         System.out.println("trailers count against what all may hold: " + (refused.get() > 0));
