@@ -1075,6 +1075,21 @@ fn package_private_overrides_match_openjdk() {
     assert_class_dir_parity_all_modes(workdir.path(), "PackagePrivateOverrides", &[], None);
 }
 
+/// One object asked for two methods of one name, of which neither overrides the other, by a class
+/// that sees both. The first call must not decide what the second runs.
+#[test]
+fn a_hidden_method_and_its_namesake_match_openjdk() {
+    let root = fixtures_dir().join("packages").join("HiddenMethods");
+    let mut sources = Vec::new();
+    collect_files_with_ext(&root, "java", &mut sources);
+    sources.sort();
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(&[sources], workdir.path());
+    for main in ["p/Main", "p/MainAgain"] {
+        assert_class_dir_parity_all_modes(workdir.path(), main, &[], None);
+    }
+}
+
 /// Package-private methods overridden across two packages and called from each.
 #[test]
 fn cross_package_dispatch_matches_openjdk() {

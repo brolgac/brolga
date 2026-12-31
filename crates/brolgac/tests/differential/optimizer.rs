@@ -2025,6 +2025,58 @@ fn array_store_checks_are_elided_only_where_proven() {
     assert!(store.contains("\"typechecked\""), "{store}");
 }
 
+/// A general method that is copied to where its argument has a more exact type calls that type's
+/// method: of final and open classes, enums, records, arrays, and with null.
+#[test]
+fn a_receiver_declared_with_a_subclass_runs_its_method_as_on_openjdk() {
+    assert_fixture_parity_all_modes("DeclaredReceivers", &[]);
+}
+
+/// A map's lookup goes into a loop that asks for boxed keys, with the key's own `hashCode` and
+/// `equals`. Outside of loops it stays a call.
+#[test]
+fn a_map_is_searched_in_the_loop_that_asks_it() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("MapLookups");
+    if !optimizer_runs() {
+        return;
+    }
+    let in_loop = extract_func_ir(opt.jrt_ir(), "_integers_");
+    let calls = [
+        "HashMap__get___28",
+        "HashMap__find___28",
+        "Integer__hashCode",
+        "Integer__equals",
+    ];
+    for call in calls {
+        assert!(!in_loop.contains(call), "{call} is called:\n{in_loop}");
+    }
+    assert!(!in_loop.contains("vtable_call"), "{in_loop}");
+    let once = extract_func_ir(opt.jrt_ir(), "_once_");
+    assert!(once.contains("HashMap__get___28"), "{once}");
+}
+
+/// A local variable or field declared as `Map` that only ever holds a `HashMap` gets the lookup
+/// too, also in a program with another kind of map.
+#[test]
+fn a_map_declared_by_its_interface_is_searched_in_the_loop() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("DeclaredMaps");
+    if !optimizer_runs() {
+        return;
+    }
+    for method in ["_local_", "_constant_", "_field_", "_replaced_"] {
+        let ir = extract_func_ir(opt.jrt_ir(), &format!("jm_DeclaredMaps_{method}"));
+        for call in ["HashMap__get___28", "HashMap__find___28", "Integer__equals"] {
+            assert!(!ir.contains(call), "{method} calls {call}:\n{ir}");
+        }
+    }
+}
+
+/// A program with maps that look up in their own way keeps the choice at each call.
+#[test]
+fn a_map_with_a_lookup_of_its_own_is_asked_as_on_openjdk() {
+    assert_fixture_parity_all_modes("MapLookupsOverridden", &[]);
+}
+
 /// An object that a loop doesn't change is checked for its interface in the first round only.
 #[test]
 fn a_receiver_from_outside_a_loop_is_checked_once() {

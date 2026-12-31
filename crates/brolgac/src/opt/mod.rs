@@ -48,7 +48,7 @@ use brolga_frontend::{
 };
 use pliron::{
     builtin::{
-        op_interfaces::{OneRegionInterface, SingleBlockRegionInterface},
+        op_interfaces::{OneRegionInterface, SingleBlockRegionInterface, SymbolOpInterface},
         ops::{FuncOp, ModuleOp},
         types::{FP64Type, IntegerType},
     },
@@ -59,7 +59,7 @@ use pliron::{
     r#type::Typed,
     value::Value,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use self::check_exception::{Pass, verify_after, verify_views};
 use crate::{
@@ -486,7 +486,7 @@ pub fn optimize_java_module(
         for func in funcs {
             let _ = slot_webs::split(ctx, func);
         }
-        stats.locals_promoted += run_local_promote_all(ctx, module, metadata);
+        stats.locals_promoted += run_local_promote_all(ctx, module, metadata, None);
         verify_pass(ctx, module, config, Pass::LocalPromote)?;
     }
 
@@ -511,6 +511,7 @@ pub fn optimize_java_module(
             &exact_fields,
             provenance,
             log,
+            None,
         );
         verify_pass(ctx, module, config, Pass::Devirtualize)?;
     }
@@ -525,6 +526,7 @@ pub fn optimize_java_module(
             &mut field_facts,
             provenance,
             log,
+            None,
         );
         verify_pass(ctx, module, config, Pass::NullCheck)?;
         field_facts.log(log);
@@ -541,12 +543,14 @@ pub fn optimize_java_module(
         let often = often::Often::of(ctx, module, metadata, provenance);
         // The second round sees calls exposed by devirtualization after the first.
         // It can also inline checked calls even if the first round did no work.
-        // The last takes the callees that ask, once their bodies have the shape the others
-        // gave them.
+        // The third takes the callees that ask, once their bodies have the shape the others
+        // gave them, and the last what those bodies call.
+        let mut asked = inline::Asked::default();
         for round in [
             inline::Round::Direct,
             inline::Round::Checked,
             inline::Round::Requested,
+            inline::Round::Exposed,
         ] {
             let param_facts = (config.proof_checks == ProofChecks::Trap).then_some(&field_facts);
             let n = inline::inline_round(
@@ -559,14 +563,17 @@ pub fn optimize_java_module(
                 round,
                 marks_entries,
                 &often,
+                &mut asked,
             );
             stats.calls_inlined += n;
             if n == 0 {
                 continue;
             }
             verify_pass(ctx, module, config, Pass::Inline)?;
+            // The late rounds change few functions, and the others stay as the passes left them.
+            let only = round.is_late().then(|| asked.callers());
             if config.local_promote {
-                stats.locals_promoted += run_local_promote_all(ctx, module, metadata);
+                stats.locals_promoted += run_local_promote_all(ctx, module, metadata, only);
                 verify_pass(ctx, module, config, Pass::LocalPromote)?;
             }
             if config.cha_devirt {
@@ -579,6 +586,7 @@ pub fn optimize_java_module(
                     &exact_fields,
                     provenance,
                     log,
+                    only,
                 );
                 verify_pass(ctx, module, config, Pass::Devirtualize)?;
             }
@@ -592,6 +600,7 @@ pub fn optimize_java_module(
                     &mut field_facts,
                     provenance,
                     log,
+                    only,
                 );
                 verify_pass(ctx, module, config, Pass::NullCheck)?;
             }
@@ -740,6 +749,7 @@ pub fn optimize_java_module(
             &mut field_facts,
             provenance,
             log,
+            None,
         );
         verify_pass(ctx, module, config, Pass::NullCheck)?;
     }
@@ -952,11 +962,18 @@ fn verify_pass(
     }
 }
 
-fn run_local_promote_all(ctx: &mut Context, module: ModuleOp, metadata: &ProgramMetadata) -> usize {
+fn run_local_promote_all(
+    ctx: &mut Context,
+    module: ModuleOp,
+    metadata: &ProgramMetadata,
+    only: Option<&FxHashSet<String>>,
+) -> usize {
     let top_ops: Vec<Ptr<Operation>> = module.get_body(ctx, 0).deref(ctx).iter(ctx).collect();
     let mut total = 0;
     for op_ptr in top_ops {
-        if let Some(func) = Operation::get_op::<FuncOp>(op_ptr, ctx) {
+        if let Some(func) = Operation::get_op::<FuncOp>(op_ptr, ctx)
+            && only.is_none_or(|only| only.contains(&func.get_symbol_name(ctx).to_string()))
+        {
             total += local_promote::promote_locals_in_func(ctx, func, metadata);
         }
     }
@@ -1726,6 +1743,7 @@ mod tests {
             &mut field_facts::FieldFacts::new(meta, &[], JavaThreads::One),
             &mut provenance,
             &mut DecisionLog::off(),
+            None,
         )
     }
     fn run_escape(ctx: &mut Context, module: ModuleOp, meta: &ProgramMetadata) -> usize {
@@ -1765,6 +1783,7 @@ mod tests {
             &exact_fields,
             &mut provenance,
             &mut DecisionLog::off(),
+            None,
         );
         verify_op(&module, ctx).unwrap();
         devirt

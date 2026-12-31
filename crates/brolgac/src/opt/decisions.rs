@@ -262,6 +262,11 @@ impl DecisionLog {
         self.devirt.clear();
     }
 
+    /// Drops what was recorded about a call that has since become a direct one.
+    pub(crate) fn forget_devirt(&mut self, op: Ptr<Operation>) {
+        self.devirt.remove(&op);
+    }
+
     pub(crate) fn begin_inline(&mut self) {
         self.inline.clear();
     }

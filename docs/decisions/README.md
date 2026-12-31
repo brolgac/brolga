@@ -306,3 +306,4 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0271](0271-a-type-variable-names-what-declares-it.md) | `TypeVariable.getGenericDeclaration` gives the class, or a `Method` or `Constructor` that answers only for its name, class, type parameters and text (issue 1032) | Adopted |
 | [0275](0275-each-release-gets-a-branch.md) | Each release gets a branch of its own once its changes are merged, and `main` moves on to the next version | Adopted |
 | [0276](0276-no-setting-for-runtime-null-checks.md) | brolgac has no setting for runtime null checks, because a JVM would ignore it; a `javac` plugin is planned instead (issue 1165) | Declined |
+| [0277](0277-a-map-is-searched-inside-the-loop-that-asks-it.md) | A hash map is searched inside the loop that asks it, with the key's own `hashCode` and `equals` (issue 1218) | Adopted |

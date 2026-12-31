@@ -4157,13 +4157,22 @@ impl Verify for JavaCheckExceptionOp {
 /// The attribute on a function whose callers should take in its body.
 const INLINE_REQUEST: &str = "java_inline_requested";
 
-/// Marks `func` as a method that asks to be inlined (`@brolga.internal.Inline`).
-pub fn request_inline(ctx: &mut Context, func: FuncOp) {
+/// Which of its calls a method asks to be inlined at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InlineRequest {
+    /// At all of them (`@brolga.internal.Inline`).
+    Everywhere,
+    /// At those that run often (`@brolga.internal.InlineOften`).
+    WhereOften,
+}
+
+/// Marks `func` as a method that asks to be inlined.
+pub fn request_inline(ctx: &mut Context, func: FuncOp, request: InlineRequest) {
     let key: Identifier = INLINE_REQUEST.try_into().expect("an identifier");
     func.get_operation()
         .deref_mut(ctx)
         .attributes
-        .set(key, BoolAttr::new(true));
+        .set(key, BoolAttr::new(request == InlineRequest::Everywhere));
 }
 
 const COPY_OF: &str = "java_copy_of";
@@ -4187,14 +4196,20 @@ pub fn set_copy_of(ctx: &mut Context, func: FuncOp, symbol: &str) {
         .set(key, StringAttr::new(symbol.to_owned()));
 }
 
-/// Whether `func` asks to be inlined.
-pub fn inline_requested(ctx: &Context, func: FuncOp) -> bool {
+/// Where `func` asks to be inlined, if it does.
+pub fn inline_requested(ctx: &Context, func: FuncOp) -> Option<InlineRequest> {
     let key: Identifier = INLINE_REQUEST.try_into().expect("an identifier");
     func.get_operation()
         .deref(ctx)
         .attributes
         .get::<BoolAttr>(&key)
-        .is_some()
+        .map(|everywhere| {
+            if bool::from(everywhere.clone()) {
+                InlineRequest::Everywhere
+            } else {
+                InlineRequest::WhereOften
+            }
+        })
 }
 
 /// Whether `op` may leave an exception pending: integer division and remainder by zero, and
