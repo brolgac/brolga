@@ -9,7 +9,7 @@ use brolga_frontend::{
     java_dialect::{
         DispatchCall, DispatchKind, JavaCheckExceptionOp, JavaDispatchCheckOp, JavaGetStaticOp,
         JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeVirtualOp, JavaNewOp,
-        JavaNonnullFoldCheckOp,
+        JavaNonnullFoldCheckOp, JavaRefType,
     },
 };
 use pliron::{
@@ -31,18 +31,21 @@ use crate::opt::{
     decisions::{DecisionLog, DevirtBlocker},
     exact_fields::ExactFields,
     singleton_fields::SingletonFields,
+    type_check::verifier_trusts,
     unwrap_upcast,
 };
 
 /// Rewrites monomorphic `java.invoke_virtual` and `java.invoke_interface` sites into direct
 /// `java.invoke_special` calls using closed-world CHA and receivers whose class is known: a new
-/// object, a singleton field's object, or a read of a field that holds one class.
+/// object, a singleton field's object, or a read of a field that holds one class. Else the
+/// receivers are those of the call's type, or of the class the receiver is declared with.
 /// Only classes in `instantiated` can be receivers, so other subtypes do not count. A
 /// `java.dispatch_check` right before each direct call records the dispatch it replaces, so a
 /// test build can check the choice; a private method is selected as resolved and gets none.
 /// Also removes no-op `Object.<init>()V` and `Record.<init>()V` calls on non-null receivers so
 /// constructors become pure field stores eligible for inlining and scalar replacement.
-/// Each call left dispatched is recorded in `log` with the reason.
+/// Each call left dispatched is recorded in `log` with the reason. With `only`, the pass looks at
+/// the functions of these names, and what `log` says about the others stays.
 #[allow(
     clippy::too_many_arguments,
     reason = "The module, the facts about receivers and the logs the pass writes."
@@ -56,15 +59,21 @@ pub fn run_cha_devirt(
     exact_fields: &ExactFields<'_>,
     provenance: &mut OpProvenance<'_>,
     log: &mut DecisionLog,
+    only: Option<&FxHashSet<String>>,
 ) -> usize {
-    log.begin_devirt();
+    if only.is_none() {
+        log.begin_devirt();
+    }
     let top_ops: Vec<Ptr<Operation>> = module.get_body(ctx, 0).deref(ctx).iter(ctx).collect();
     let mut defined_funcs: FxHashSet<String> = FxHashSet::default();
     let mut funcs: Vec<FuncOp> = Vec::new();
     for op_ptr in top_ops {
         if let Some(func) = Operation::get_op::<FuncOp>(op_ptr, ctx) {
-            defined_funcs.insert(func.get_symbol_name(ctx).to_string());
-            funcs.push(func);
+            let sym = func.get_symbol_name(ctx).to_string();
+            if only.is_none_or(|only| only.contains(&sym)) {
+                funcs.push(func);
+            }
+            defined_funcs.insert(sym);
         }
     }
 
@@ -78,10 +87,9 @@ pub fn run_cha_devirt(
         .filter(|c| !c.is_interface && !c.is_abstract && instantiated.contains(&c.name))
         .collect();
 
-    // A dispatched call's target depends only on its owner, name and descriptor within one run:
-    // the hierarchy, the instantiated classes and the compiled functions do not change.
-    let mut dispatch: FxHashMap<(String, String, String), Result<String, DevirtBlocker>> =
-        FxHashMap::default();
+    // A dispatched call's target depends only on this within one run: the hierarchy, the
+    // instantiated classes and the compiled functions do not change.
+    let mut dispatch: FxHashMap<Asked, Result<String, DevirtBlocker>> = FxHashMap::default();
 
     for func in funcs {
         let mut dropped_check = false;
@@ -190,13 +198,22 @@ pub fn run_cha_devirt(
                             }
                         }
                     } else {
+                        let bound = declared_class(ctx, metadata, recv, &owner)
+                            .unwrap_or_else(|| owner.clone());
+                        let asked = Asked {
+                            kind,
+                            owner: owner.clone(),
+                            name: name.clone(),
+                            descriptor: desc.clone(),
+                            bound: bound.clone(),
+                        };
                         let decision = dispatch
-                            .entry((owner.clone(), name.clone(), desc.clone()))
+                            .entry(asked)
                             .or_insert_with(|| {
                                 monomorphic_owner(
                                     metadata,
                                     &receivers,
-                                    &owner,
+                                    &bound,
                                     kind,
                                     resolved,
                                     &defined_funcs,
@@ -212,6 +229,7 @@ pub fn run_cha_devirt(
                         }
                     };
 
+                log.forget_devirt(op_ptr);
                 rewrite_to_direct(
                     ctx,
                     op_ptr,
@@ -236,6 +254,20 @@ pub fn run_cha_devirt(
     }
 
     devirtualized
+}
+
+/// What decides which method a dispatched call runs. The class it names counts beside the
+/// receivers' class: a method that the receivers declare again does not override one it cannot
+/// see, such as a package-private one of another package.
+#[derive(PartialEq, Eq, Hash)]
+struct Asked {
+    kind: DispatchKind,
+    /// The class or interface the call names.
+    owner: String,
+    name: String,
+    descriptor: String,
+    /// The class whose subclasses are the possible receivers.
+    bound: String,
 }
 
 /// A dispatched call and the method it was found to select.
@@ -472,6 +504,24 @@ fn selected_owner(
                 && (kind == DispatchKind::Virtual || s.method.visibility == Visibility::Public)
         })
         .map(|s| s.declarer.name.clone())
+}
+
+/// The class that `receiver` is declared with where that says more than `owner`, the type its
+/// call names. A body copied into a caller calls `Object.hashCode` on what the caller holds as an
+/// `Integer`. Only a type the verifier enforces counts, which an interface is not.
+fn declared_class(
+    ctx: &Context,
+    metadata: &ProgramMetadata,
+    receiver: Value,
+    owner: &str,
+) -> Option<String> {
+    let ty = receiver.get_type(ctx);
+    let ty = ty.deref(ctx);
+    let class = ty.downcast_ref::<JavaRefType>()?.descriptor();
+    // Arrays run `Object`'s methods in the runtime, and have no entry here.
+    metadata.get(class)?;
+    (class != owner && verifier_trusts(metadata, class) && metadata.is_subtype(class, owner))
+        .then(|| class.to_owned())
 }
 
 /// Follows at most 32 aliases, each an upcast or an unconditional single-predecessor argument.
