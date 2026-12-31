@@ -4,12 +4,13 @@ Where `brolgac` matches Java 25, what it leaves out, and where a program can beh
 
 ## Platforms
 
-`brolgac` builds for the system and the CPU architecture it runs on.
+`brolgac` builds for the system and the CPU architecture it runs on. On Linux on x86-64 it also builds for Windows.
 
 | System | Needs |
 | --- | --- |
 | Linux on x86-64 or aarch64 | glibc 2.34 or newer for a built program, and 2.39 for the compiler |
 | macOS on Apple silicon | macOS 15 or newer, on an M1 or newer. There is no support for Intel Macs |
+| Windows on x86-64 | Support is experimental, and no release has a download for it. [Windows](windows.md) says how to build it |
 
 The status page says for each system what has been tested and what is still missing.
 
