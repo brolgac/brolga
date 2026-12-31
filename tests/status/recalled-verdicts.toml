@@ -11038,3 +11038,217 @@ verdict = "ours"
 ground = "ours"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
 reason = "Leftmost done or null and observable dependent counts explain checking before registration. Copying during the check and using target.rivals fit the local Stage design."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/ZipCompressor.java"
+method = "ZipCompressor.run(boolean,int,int,int)"
+sha256 = "4d6053532a4b948bde066efd8ce9f6bd8fe0546ea3ac4a95f1059431a49671d7"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Bounded calls, cooperative scheduling and deferred overlap copies form a project-specific loop."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.closedToStreams()"
+sha256 = "e3dcaca5928ba64aa2bb96fcf40f9a0f179d1d310edafe2aa126c76ff5b22170"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "The stream marker and engine block status answer a local stream question."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.deflate(byte[],int,int,int)"
+sha256 = "a2871338476a8d356c94fa961b007e5ca684052840f5c7924353c6d657034ad4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Range and mode validation followed by one shared compression call is routine."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.ended()"
+sha256 = "597de0220476e68cf9aaeb017736833cc2f29dc9ef1cd90d2ca809c26882d993"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "A locked null test is the natural query for a detachable engine."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.finish()"
+sha256 = "ce5904706c1d6e1d1c7641895208d70d34ca5061c878fb391870c09ae7e32f71"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "A single flag records a request to end compression with current input."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.finished()"
+sha256 = "b64db53d64392f6eea656354e9b403c7fde83ea82506a018dd3cbbfba38fbb5e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Reading one protected completion bit is a standard getter."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.getAdler()"
+sha256 = "e01e636ef3fdbfe05df481b11248e5141c12d388a72fba111699a2b3c6fdfb7c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "The specified checksum and closed exception map directly to a field read through the shared open() check under the class's usual lock."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.getBytesRead()"
+sha256 = "0e75efab4fa69ba987fcb911b117523560644e4983b4899baeeeeea5eca5ae06"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "The compressor already counts input. Reading that field under the usual lock through open() is routine and supplies the required closed exception."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.getBytesWritten()"
+sha256 = "b2d4d141a4fe151be62f5e05dca32a9fc37a460e0d134223c786017461dd0a7d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "The output total lives on the compressor. A checked field read follows the same local locking and lifetime rules as the other queries."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.give(byte[],int,int)"
+sha256 = "9ffdadb52715f2443a1b38dc82dee4d378c9b2daa2f867559fe3fd70a52319e2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Checking availability then translating a dictionary status is ordinary adapter code."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.holdsDeadInput()"
+sha256 = "1e61a538d0b08a9a9af6f04f44ae1bbb8e8d1ffa25bc1c2aa563f9f2ed61dbba"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "This predicate isolates pending input that cannot advance after the last block."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.needsInput()"
+sha256 = "febccb1f919523176ab438464a2a8eb7e6fb47964c46b93e850cdae9f1ff3e77"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "The API defines emptiness and permits buffer refill. Both input forms use a ByteBuffer here, so testing for no remaining bytes directly expresses the contract."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.open()"
+sha256 = "79f7aef5094b61d203b57e3322b6a339bb95ba3ab6d7be7163477257b30ce8f2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "A null check with a closed-state exception and return is a conventional checked accessor."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.reset()"
+sha256 = "bb31c7910a0c3af02c916ee1707c9fde147efd07e1f1030b951eff85e4c5fe5f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Reset must allow fresh input while retaining level and strategy."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.setDictionary(byte[],int,int)"
+sha256 = "0247b5c1f9afeae2be03feaece335455416f0383453d0819f64ec042252984aa"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Checking a slice and calling the same dictionary helper under the state lock is routine."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.setInput(ByteBuffer)"
+sha256 = "6bb28da87d9856c8431b03640a2f498e3cab054db380970049f8e3c773e732c0"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "The API permits refilling the same buffer and requires its position to track consumption."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.setInput(byte[],int,int)"
+sha256 = "d6a62ac80f5be901a39cbb3bd53300aab37780eeae440dc304c4e7bf2e88521d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Wrapping the checked array slice unifies both input forms in one buffer field."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.setLevel(int)"
+sha256 = "bbd9a5c35136f3934a4e008df2a2acc3ae94fc888aa0c8a02aff791cc50fe977"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "A changed level takes effect after the next deflate invocation."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/Deflater.java"
+method = "Deflater.streamFinishes()"
+sha256 = "c109db8b74744edf6ad548138b175349b4d48e014eda93bb22ffa2246e51a6a8"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "A separate stream request bit supports the local distinction between refusing writes and completing compression."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/DeflaterInputStream.java"
+method = "DeflaterInputStream.skip(long)"
+sha256 = "d7370d150944292e15528707115af89c53d690e6c6731b6d6d81ffa98158dadd"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "The implementation note caps skipping at Integer.MAX_VALUE and DeflaterStreams shows 512-byte read buffers even for skip 3."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/DeflaterOutputStream.java"
+method = "DeflaterOutputStream.deflate()"
+sha256 = "544066e46b26dc54c88fc43000843cc6988d7f276a9f2fc3423a58fe6756ff4f"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "The captured receiver and exact-class monitor scope are specific to local scheduling."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/GZIPOutputStream.java"
+method = "GZIPOutputStream.finish()"
+sha256 = "f726d3cd90c9e54f185acd4c7e0c6029e462540a8d6d5a992b17261a5e74667e"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Probes expose the finished guard, trailer grouping, write overloads and failure cleanup. The separate drain and local stream bookkeeping explain the remaining structure."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipOutputStream.java"
+method = "ZipOutputStream.setMethod(int)"
+sha256 = "e64a6db660726c4943adf5d1c6bddfeb43b3c2117078d124b510016475097beb"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Testing membership in a two-value set before assignment is conventional."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipOutputStream.java"
+method = "ZipOutputStream.write(byte[],int,int)"
+sha256 = "7b5774e28ab53d3f523f56ecaac862393818fa0a785bfb3a3560fa2a14620fd8"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "ZipWriteCalls distinguishes closed, bad range, empty and missing-entry cases in the submitted order."
+
