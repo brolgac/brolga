@@ -66,6 +66,7 @@ At public API prices this use would have cost about $8,532, and the lost session
 | 2026-12-25 | AWS | 1 (c7i.8xlarge, 32 vCPU, spot, us-west-2d): OpenJDK's tests against the 0.2.0 archive | 0.15 | $0.523 | $0.08 | Computed from launch and terminate times (18:55:26 to 19:04:10 UTC) and the spot price at launch |
 | 2026-12-28 | AWS | 1 (Graviton c8g.8xlarge, 32 vCPU, spot, us-west-2c): tests of calls to C on Linux AArch64 (#974, #614) and the whole suite there | 0.95 | $0.557 to $0.562 | $0.53 | Computed from launch and terminate times (19:31:43 to 20:28:47 UTC) and the spot price of each hour |
 | 2026-12-29 | AWS | 1 (c7i.8xlarge, 32 vCPU, spot, us-west-2a): OpenJDK's tests, with those for zip archives (#398) | 0.09 | $0.569 | $0.05 | Computed from launch and terminate times (16:19:04 to 16:24:33 UTC) and the spot price at launch |
+| 2026-12-30 | AWS | 1 (c7i.8xlarge, 32 vCPU, spot, us-west-2a): OpenJDK's tests against the 0.3.0 archive | 0.09 | $0.570 | $0.05 | Computed from launch and terminate times (05:35:31 to 05:40:56 UTC on 12-31) and the spot price at launch |
 
 - **Checked against AWS Cost Explorer on 2026-12-12** (read access granted that day; each query costs $0.01). For 2026-12-06 and 12-07 AWS billed $8.83 for instances: $6.41 on-demand and $2.43 spot, where the rows said about $6.35 and $3.5 to $4. The table below replaces this check. It also corrects two figures here: the spot share of 12-07 alone is $1.94, and one base-image snapshot is billed, not two.
 
