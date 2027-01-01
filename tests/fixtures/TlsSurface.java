@@ -595,6 +595,10 @@ class TlsSurfaceRules extends TlsSurface {
             for (boolean checked : new boolean[] {true, false}) {
                 over(autoClose, true, (relay, s) -> {
                     InputStream in = s.getInputStream();
+                    // Read past the peer's TLS 1.3 session tickets before shutting down input.
+                    // On macOS, data arriving after shutdownInput can break the next write.
+                    s.getOutputStream().write(42);
+                    check(in.read() == 42, "echo before input shutdown");
                     relay.reading = () -> {
                         refused(IOException.class, "no close_notify yet",
                                 () -> nothing(s::shutdownInput));
