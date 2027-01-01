@@ -30,6 +30,19 @@ final class NaturalOrder implements Comparator<Object>, Serializable {
         return ((Comparable<Object>) o1).compareTo(o2);
     }
 
+    // compareTo of key on other. A key of one of these classes takes a call the compiler can copy
+    // in, and the other key is cast as compareTo(Object) casts it (fixture TreeMapNaturalOrder).
+    @SuppressWarnings("unchecked")
+    static int between(Object key, Object other) {
+        if (key instanceof Integer number) {
+            return number.compareTo((Integer) other);
+        }
+        if (key instanceof String text) {
+            return text.compareTo((String) other);
+        }
+        return ((Comparable<Object>) key).compareTo(other);
+    }
+
     @SuppressWarnings("unchecked")
     static <T> Comparator<T> instance() {
         return (Comparator<T>) INSTANCE;

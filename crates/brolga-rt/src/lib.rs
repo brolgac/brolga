@@ -3212,28 +3212,76 @@ pub unsafe extern "C" fn jrt_string_compare_to(
     }
     // SAFETY: Both are valid `String`s; nothing allocates while the slices are alive.
     let (a, b) = unsafe { (string_utf16_slice(this), string_utf16_slice(other)) };
-    let shared = a.len().min(b.len());
-    // Strings mostly differ early, and short ones are done here sooner than a call returns.
-    let head = if shared < 2 * COMPARED_IN_PLACE {
-        shared
-    } else {
-        COMPARED_IN_PLACE
-    };
-    for (&x, &y) in a[..head].iter().zip(&b[..head]) {
-        if x != y {
-            return i32::from(x) - i32::from(y);
-        }
-    }
-    if shared > head {
-        compare_tails(a, b, head)
-    } else {
-        a.len() as i32 - b.len() as i32
-    }
+    compare_units(a, b)
 }
 
-/// The units `compareTo` looks at one by one before it compares a block at a time. A string
-/// shorter than twice this is compared that way whole.
+/// The units in the word that `compareTo` compares at once, and in the head it looks at before it
+/// goes further. A string shorter than twice this is compared one unit at a time.
 const COMPARED_IN_PLACE: usize = 4;
+
+/// The most units two strings share that `compareTo` compares a word at a time, without a call.
+const COMPARED_BY_WORD: usize = 24;
+
+/// `compareTo` of two strings' units.
+#[inline(always)]
+fn compare_units(a: &[u16], b: &[u16]) -> i32 {
+    let shared = a.len().min(b.len());
+    // Short strings are done here sooner than a call returns.
+    if shared < 2 * COMPARED_IN_PLACE {
+        return compare_one_by_one(&a[..shared], &b[..shared])
+            .unwrap_or(a.len() as i32 - b.len() as i32);
+    }
+    // Strings mostly differ early, so the first word is looked at before anything else.
+    let (x, y) = (&a[..shared], &b[..shared]);
+    let (Some(p), Some(q)) = (x.first_chunk(), y.first_chunk()) else {
+        unreachable!("both hold two words or more")
+    };
+    if let Some(difference) = compare_words(p, q) {
+        return difference;
+    }
+    if shared > COMPARED_BY_WORD {
+        return compare_tails(a, b, COMPARED_IN_PLACE);
+    }
+    let (x_words, x_rest) = x[COMPARED_IN_PLACE..].as_chunks();
+    let (y_words, y_rest) = y[COMPARED_IN_PLACE..].as_chunks();
+    for (p, q) in x_words.iter().zip(y_words) {
+        if let Some(difference) = compare_words(p, q) {
+            return difference;
+        }
+    }
+    compare_one_by_one(x_rest, y_rest).unwrap_or(a.len() as i32 - b.len() as i32)
+}
+
+/// The difference of the first units that differ, of two runs of one length.
+#[inline(always)]
+fn compare_one_by_one(a: &[u16], b: &[u16]) -> Option<i32> {
+    for (&x, &y) in a.iter().zip(b) {
+        if x != y {
+            return Some(i32::from(x) - i32::from(y));
+        }
+    }
+    None
+}
+
+/// [`compare_one_by_one`] of two words of units, at once.
+#[inline(always)]
+fn compare_words(a: &[u16; COMPARED_IN_PLACE], b: &[u16; COMPARED_IN_PLACE]) -> Option<i32> {
+    let difference = word_of(a) ^ word_of(b);
+    if difference == 0 {
+        return None;
+    }
+    // A set bit is below 64, so the unit is one of the word's.
+    let at = difference.trailing_zeros() as usize / 16 % COMPARED_IN_PLACE;
+    Some(i32::from(a[at]) - i32::from(b[at]))
+}
+
+/// The units as one word, the first in its lowest bits.
+fn word_of(units: &[u16; COMPARED_IN_PLACE]) -> u64 {
+    units
+        .iter()
+        .rev()
+        .fold(0, |word, &unit| word << 16 | u64::from(unit))
+}
 
 /// `compareTo` of two strings that agree before `from`. Out of line, so that the caller saves no
 /// registers for a string that differs early.
@@ -8091,6 +8139,28 @@ mod tests {
                 })
                 .collect();
             assert_eq!(actual, value.to_string().encode_utf16().collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn string_comparison_finds_the_first_difference_at_every_length_and_place() {
+        for len in 0..=2 * COMPARED_BY_WORD {
+            let a: Vec<u16> = (0..len).map(|i| 0x100 * i as u16 + 7).collect();
+            let longer = [a.as_slice(), &[1, 2]].concat();
+            assert_eq!(compare_units(&a, &a), 0);
+            assert_eq!(compare_units(&a, &longer), -2);
+            assert_eq!(compare_units(&longer, &a), 2);
+            for at in 0..len {
+                // A later difference the other way round must not be the one that counts.
+                let mut b = a.clone();
+                b[at] = u16::MAX;
+                if at + 1 < len {
+                    b[at + 1] = 0;
+                }
+                let expected = i32::from(a[at]) - i32::from(u16::MAX);
+                assert_eq!(compare_units(&a, &b), expected, "length {len}, at {at}");
+                assert_eq!(compare_units(&b, &a), -expected, "length {len}, at {at}");
+            }
         }
     }
 
