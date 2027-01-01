@@ -186,19 +186,37 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         if (root == null) {
             order(key, key);
         }
-        int sizeBefore = sizeOf(root);
-        root = getOrCreateNode(root, key);
-        V old = take().setValue(value);
-        // Replacing the value of a present key is not a structural change.
-        if (root.size != sizeBefore) {
-            modCount++;
+        int at = find(key);
+        if (at >= 0) {
+            return take().setValue(value);
         }
-        return old;
+        add(~at, key, value);
+        return null;
+    }
+
+    private void add(int at, K key, V value) {
+        var added = new TreeNode<K, V>(key);
+        added.setValue(value);
+        root = insertAt(root, at, added);
+        modCount++;
+    }
+
+    // search() for a call that writes: a comparison that changed the tree gets the key searched for
+    // once more, and a second change throws (fixtures TreeMapChanging*).
+    private int find(Object key) {
+        int expected = modCount;
+        int at = search(key);
+        if (modCount != expected) {
+            expected = modCount;
+            at = search(key);
+            checkUnchanged(expected);
+        }
+        return at;
     }
 
     @Override
     public V remove(Object key) {
-        int at = search(key);
+        int at = find(key);
         if (at < 0) {
             return null;
         }
@@ -271,8 +289,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     // brolgac: asks the expected value about the stored one, where Map's default asks the stored.
     @Override
     public boolean replace(K key, V oldValue, V newValue) {
-        @SuppressWarnings("unchecked")
-        TreeNode<K, V> node = (TreeNode<K, V>) findExact(key);
+        TreeNode<K, V> node = find(key) >= 0 ? take() : null;
         if (node == null || !Objects.equals(oldValue, node.getValue())) {
             return false;
         }
@@ -287,7 +304,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     // An empty map compares nothing before the callback runs, so a key its ordering rejects throws
     // only if there is a value to store (tests/fixtures/TreeMapCallbackCompare.java).
     private int lookup(K key) {
-        return root == null ? ~0 : search(key);
+        return root == null ? ~0 : find(key);
     }
 
     private void checkUnchanged(int expected) {
@@ -303,10 +320,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         } else if (root == null) {
             insert(key, value);
         } else {
-            var added = new TreeNode<K, V>(key);
-            added.setValue(value);
-            root = insertAt(root, ~at, added);
-            modCount++;
+            add(~at, key, value);
         }
     }
 
@@ -322,9 +336,8 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public V replace(K key, V value) {
-        TreeNode<K, V> node = (TreeNode<K, V>) findExact(key);
+        TreeNode<K, V> node = find(key) >= 0 ? take() : null;
         return node == null ? null : node.setValue(value);
     }
 
@@ -348,7 +361,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     @Override
     public V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
         Objects.requireNonNull(remappingFunction);
-        int at = search(key);
+        int at = find(key);
         TreeNode<K, V> node = at >= 0 ? take() : null;
         if (node == null || node.getValue() == null) {
             return null;
@@ -492,25 +505,6 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         }
         soughtRank = rank;
         return found;
-    }
-
-    private TreeNode<K, V> getOrCreateNode(TreeNode<K, V> root, K key) {
-        if (root == null) {
-            var node = new TreeNode<K, V>(key);
-            reached = node;
-            return node;
-        }
-        int cmp = order(key, root.getKey());
-        if (cmp == 0) {
-            reached = root;
-            return root;
-        } else if (cmp < 0) {
-            root.left = getOrCreateNode(root.left, key);
-        } else {
-            root.right = getOrCreateNode(root.right, key);
-        }
-        root.fix();
-        return root.balance();
     }
 
     private TreeNode<K, V> insertAt(TreeNode<K, V> root, int at, TreeNode<K, V> node) {
@@ -925,8 +919,19 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         }
 
         // Both ends are found when the iterator is made, so stepping and removing compare nothing
-        // (fixture TreeMapComparisons).
+        // (fixture TreeMapComparisons). A comparison that changed the tree gets them found once more.
         private EntryIterator<K, V> range() {
+            int expected = owner.modCount;
+            EntryIterator<K, V> range = findEnds();
+            if (owner.modCount != expected) {
+                expected = owner.modCount;
+                range = findEnds();
+                owner.checkUnchanged(expected);
+            }
+            return range;
+        }
+
+        private EntryIterator<K, V> findEnds() {
             boolean nearChecked = reverse ? toChecked : fromChecked;
             boolean farChecked = reverse ? fromChecked : toChecked;
             int size = sizeOf(owner.root);
@@ -972,7 +977,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
                     || toChecked && owner.isOutside(key, to, toIncluded, true)) {
                 return -1;
             }
-            int at = owner.search(key);
+            int at = owner.find(key);
             if (at < 0) {
                 return -1;
             }
@@ -988,8 +993,8 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
                 return false;
             }
             if (owner.modCount != expected) {
-                // The value's equals changed the map, so the position is searched for again.
-                at = owner.search(((Entry<?, ?>) o).getKey());
+                // The map changed while the entry was looked up, so its position is found again.
+                at = owner.find(((Entry<?, ?>) o).getKey());
                 owner.take();
                 if (at < 0) {
                     return true;
@@ -1316,7 +1321,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             } else {
                 node = owner.firstNode(false);
             }
-            return node == null || beyond(node.getKey(), true) ? null : node;
+            return node == null || beyondFrom(node, true) ? null : node;
         }
 
         private TreeNode<K, V> lastNode() {
@@ -1326,7 +1331,16 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             } else {
                 node = owner.firstNode(true);
             }
-            return node == null || beyond(node.getKey(), false) ? null : node;
+            return node == null || beyondFrom(node, false) ? null : node;
+        }
+
+        // Comparing with the other bound may search this map, which must not lose the position of
+        // the node just found.
+        private boolean beyondFrom(TreeNode<K, V> node, boolean upper) {
+            int rank = owner.soughtRank;
+            boolean outside = beyond(node.getKey(), upper);
+            owner.soughtRank = rank;
+            return outside;
         }
 
         // brolgac: searches the view's range upward or downward from key in the owner's order, which a
@@ -1405,11 +1419,16 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         }
 
         private Entry<K, V> poll(boolean lowest) {
-            int ifUnbounded = lowest ? 0 : sizeOf(owner.root) - 1;
+            int expected = owner.modCount;
             TreeNode<K, V> node = lowest ? firstNode() : lastNode();
+            if (owner.modCount != expected) {
+                expected = owner.modCount;
+                node = lowest ? firstNode() : lastNode();
+                owner.checkUnchanged(expected);
+            }
             if (node != null) {
                 boolean sought = lowest ? fromChecked : toChecked;
-                owner.removeAt(sought ? owner.soughtRank : ifUnbounded);
+                owner.removeAt(sought ? owner.soughtRank : lowest ? 0 : sizeOf(owner.root) - 1);
             }
             return TreeMap.clone(node);
         }

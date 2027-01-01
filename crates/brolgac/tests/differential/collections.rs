@@ -320,6 +320,19 @@ fn reversed_lists_fill_an_array_as_openjdk_does() {
 }
 
 #[test]
+fn a_tree_map_changed_during_a_comparison_answers_as_openjdk_does_in_these_cases() {
+    assert_fixture_parity_all_modes("TreeMapChangingCompare", &[]);
+}
+
+#[test]
+fn a_tree_map_changed_during_a_comparison_searches_once_more_and_stays_whole() {
+    assert_eq!(
+        run_fixture_natively("TreeMapChangingDifferences", &[], &[]),
+        include_str!("../../../../tests/fixtures/TreeMapChangingDifferences.expected")
+    );
+}
+
+#[test]
 fn tree_map_views_clear_as_openjdk_does() {
     assert_fixture_parity_all_modes("TreeMapClearViews", &[]);
 }
