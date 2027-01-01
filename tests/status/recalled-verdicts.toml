@@ -11345,3 +11345,29 @@ verdict = "ours"
 ground = "ours"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
 reason = "Waits until another thread's decompression with the same Inflater has finished. Our scheduler needs this, because threads take turns during a long decompression."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/SecureServer.java"
+method = "SecureServer.setHttpsConfigurator(HttpsConfigurator)"
+sha256 = "55d55e5aad5301e934f6bef9689770d5e837fe0ce231eb9538fb2a33c01fae72"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Sets the HTTPS server's configuration. It refuses null first and a started server second, in the order and with the messages that our test program saw on OpenJDK. The rest is our own: it refuses a key from the system properties, because our server can't use one."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/Server.java"
+method = "Server.isStarted()"
+sha256 = "4983be4ab69cba2dc458bb2c313a8a583d9d03d66fe92d6cde6030b66c5ca2f7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Tells whether the server has been started. It reads one field while holding the lock that protects it, which is routine Java."
+
+[[verdict]]
+file = "jstdlib/java/lang/ModuleLayer.java"
+method = "ModuleLayer.ModuleLayer(String[],List<ModuleLayer>)"
+sha256 = "84881dc50aaebf90b32f42351753addca9960fde593e1bf19c3f43d46d4741e3"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Makes one module for each name in our fixed list and puts it in a map, so that it can be found by name. The list is our own design, and the loop is routine Java."
