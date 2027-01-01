@@ -96,6 +96,11 @@ fn util_arrays_and_objects_match_openjdk() {
 }
 
 #[test]
+fn deep_array_methods_match_openjdk() {
+    assert_fixture_parity_all_modes("DeepArrays", &[]);
+}
+
+#[test]
 fn arrays_compare_overloads_match_openjdk() {
     assert_fixture_parity_all_modes("ArraysCompare", &[]);
 }

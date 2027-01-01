@@ -104,36 +104,22 @@ public final class Objects {
         }
         if (a instanceof boolean[]) {
             return b instanceof boolean[] && Arrays.equals((boolean[]) a, (boolean[]) b);
-        } else if (b instanceof boolean[]) {
-            return false;
         } else if (a instanceof byte[]) {
             return b instanceof byte[] && Arrays.equals((byte[]) a, (byte[]) b);
-        } else if (b instanceof byte[]) {
-            return false;
         } else if (a instanceof short[]) {
             return b instanceof short[] && Arrays.equals((short[]) a, (short[]) b);
-        } else if (b instanceof short[]) {
-            return false;
         } else if (a instanceof int[]) {
             return b instanceof int[] && Arrays.equals((int[]) a, (int[]) b);
-        } else if (b instanceof int[]) {
-            return false;
+        } else if (a instanceof long[]) {
+            return b instanceof long[] && Arrays.equals((long[]) a, (long[]) b);
         } else if (a instanceof char[]) {
             return b instanceof char[] && Arrays.equals((char[]) a, (char[]) b);
-        } else if (b instanceof char[]) {
-            return false;
         } else if (a instanceof float[]) {
             return b instanceof float[] && Arrays.equals((float[]) a, (float[]) b);
-        } else if (b instanceof float[]) {
-            return false;
         } else if (a instanceof double[]) {
             return b instanceof double[] && Arrays.equals((double[]) a, (double[]) b);
-        } else if (b instanceof double[]) {
-            return false;
         } else if (a instanceof Object[]) {
             return b instanceof Object[] && Arrays.deepEquals((Object[]) a, (Object[]) b);
-        } else if (b instanceof Object[]) {
-            return false;
         } else {
             return a.equals(b);
         }
