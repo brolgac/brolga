@@ -43,6 +43,9 @@ public final class Collections {
         @Override public Iterator<Object> iterator() {
             return emptyIterator();
         }
+        @Override public Spliterator<Object> spliterator() {
+            return sharedSpliterator();
+        }
         @Override public int __jrtCharacteristics() {
             return Spliterator.SIZED | Spliterator.SUBSIZED;
         }
@@ -129,6 +132,9 @@ public final class Collections {
         @Override public Object get(int index) {
             throw new IndexOutOfBoundsException("Index: " + index);
         }
+        @Override public Spliterator<Object> spliterator() {
+            return sharedSpliterator();
+        }
         @Override public int __jrtCharacteristics() {
             return Spliterator.SIZED | Spliterator.SUBSIZED;
         }
@@ -143,11 +149,18 @@ public final class Collections {
         public ListIterator<Object> listIterator() {
             return emptyListIterator();
         }
-        // Unlike listIterator(), a cursor of its own, whose exceptions past an end keep what
-        // get() threw (fixture CollectionCalls).
+        // Unlike listIterator(), a cursor whose exceptions past an end keep what get() threw
+        // (fixture CollectionCalls). Every call that would move it throws first, so one serves all.
         @Override
         public ListIterator<Object> listIterator(int index) {
-            return super.listIterator(index);
+            // Any other index is refused by the inherited check.
+            if (index != 0) {
+                return super.listIterator(index);
+            }
+            if (emptyListCursor == null) {
+                emptyListCursor = super.listIterator(0);
+            }
+            return emptyListCursor;
         }
         @Override boolean __jrtKeepsCause(boolean listIterator) {
             return true;
@@ -213,6 +226,19 @@ public final class Collections {
         }
     };
 
+    // Shared like the two iterators above, and never changed by use. Made on first use, so that
+    // loading this class neither allocates them nor links their classes.
+    private static ListIterator<Object> emptyListCursor;
+    private static Spliterator<Object> emptySpliterator;
+    private static Enumeration<Object> emptyEnumeration;
+
+    private static Spliterator<Object> sharedSpliterator() {
+        if (emptySpliterator == null) {
+            emptySpliterator = Spliterators.emptySpliterator();
+        }
+        return emptySpliterator;
+    }
+
     @SuppressWarnings("unchecked")
     public static <T> Iterator<T> emptyIterator() {
         return (Iterator<T>) EMPTY_ITERATOR;
@@ -228,18 +254,22 @@ public final class Collections {
         return (List<T>) EMPTY_LIST;
     }
 
+    @SuppressWarnings("unchecked")
     public static <T> Enumeration<T> emptyEnumeration() {
-        return new Enumeration<>() {
-            @Override public boolean hasMoreElements() {
-                return false;
-            }
-            @Override public T nextElement() {
-                throw new NoSuchElementException();
-            }
-            @Override public Iterator<T> asIterator() {
-                return emptyIterator();
-            }
-        };
+        if (emptyEnumeration == null) {
+            emptyEnumeration = new Enumeration<>() {
+                @Override public boolean hasMoreElements() {
+                    return false;
+                }
+                @Override public Object nextElement() {
+                    throw new NoSuchElementException();
+                }
+                @Override public Iterator<Object> asIterator() {
+                    return emptyIterator();
+                }
+            };
+        }
+        return (Enumeration<T>) emptyEnumeration;
     }
 
     @SuppressWarnings("unchecked")
