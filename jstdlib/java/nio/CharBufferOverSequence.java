@@ -5,8 +5,9 @@ package java.nio;
  * returns. It reads the sequence as it is at each access and has no backing array.
  */
 final class CharBufferOverSequence extends CharBufferImpl {
-    private final CharSequence sequence;
-    private final int start;
+    // CharBuffer.__jrtEncodeRun reads these two.
+    final CharSequence sequence;
+    final int start;
     private final int capacity;
 
     CharBufferOverSequence(CharSequence sequence, int start, int capacity, int position, int limit) {

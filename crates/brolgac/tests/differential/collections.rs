@@ -1519,6 +1519,11 @@ fn properties_store_and_load_match_openjdk() {
 }
 
 #[test]
+fn properties_methods_take_or_refuse_non_strings_as_openjdk_does() {
+    assert_fixture_parity_all_modes("PropertiesNonStrings", &[]);
+}
+
+#[test]
 fn properties_store_calls_match_openjdk() {
     assert_fixture_parity_all_modes("PropertiesStoreCalls", &[]);
 }

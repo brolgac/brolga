@@ -203,7 +203,8 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
         write(buf, 0, buf.length);
     }
 
-    private void writeText(CharBuffer chars, boolean endLine) {
+    // newLine says that chars holds a '\n'. The caller looks, and need not when endLine is set.
+    private void writeText(CharBuffer chars, boolean endLine, boolean newLine) {
         synchronized (this) {
             // Once close has begun the encoder takes no more text, even if close threw.
             if (inClose) {
@@ -215,7 +216,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
                 return;
             }
             try {
-                boolean flush = autoFlush && (endLine || indexOfNewLine(chars));
+                boolean flush = autoFlush && (endLine || newLine);
                 text.encode(chars, this);
                 if (endLine) {
                     text.encode(CharBuffer.wrap("\n"), this);
@@ -230,9 +231,19 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
         }
     }
 
-    private static boolean indexOfNewLine(CharBuffer chars) {
-        for (int i = chars.position(); i < chars.limit(); ++i) {
-            if (chars.get(i) == '\n') {
+    private static boolean indexOfNewLine(char[] chars) {
+        for (char c : chars) {
+            if (c == '\n') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A loop and not indexOf, which would link the runtime's search into every program that prints.
+    private static boolean indexOfNewLine(String text) {
+        for (int i = 0; i < text.length(); ++i) {
+            if (text.charAt(i) == '\n') {
                 return true;
             }
         }
@@ -240,11 +251,11 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     }
 
     private void writeText(String s) {
-        writeText(CharBuffer.wrap(s), false);
+        writeText(CharBuffer.wrap(s), false, autoFlush && indexOfNewLine(s));
     }
 
     private void endLine() {
-        writeText(CharBuffer.wrap("\n"), false);
+        writeText("\n");
     }
 
     /** Whether println may print its value and the newline in one write, as no subclass can tell. */
@@ -277,7 +288,11 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     }
 
     public void print(char[] s) {
-        writeText(CharBuffer.wrap(s), false);
+        CharBuffer chars = CharBuffer.wrap(s);
+        // The array can change, so it is searched under the lock that it is written under.
+        synchronized (this) {
+            writeText(chars, false, autoFlush && indexOfNewLine(s));
+        }
     }
 
     public void print(String s) {
@@ -295,7 +310,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     public void println(boolean x) {
         synchronized (this) {
             if (exact()) {
-                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+                writeText(CharBuffer.wrap(String.valueOf(x)), true, false);
             } else {
                 print(x);
                 endLine();
@@ -306,7 +321,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     public void println(char x) {
         synchronized (this) {
             if (exact()) {
-                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+                writeText(CharBuffer.wrap(String.valueOf(x)), true, false);
             } else {
                 print(x);
                 endLine();
@@ -317,7 +332,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     public void println(int x) {
         synchronized (this) {
             if (exact()) {
-                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+                writeText(CharBuffer.wrap(String.valueOf(x)), true, false);
             } else {
                 print(x);
                 endLine();
@@ -328,7 +343,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     public void println(long x) {
         synchronized (this) {
             if (exact()) {
-                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+                writeText(CharBuffer.wrap(String.valueOf(x)), true, false);
             } else {
                 print(x);
                 endLine();
@@ -339,7 +354,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     public void println(float x) {
         synchronized (this) {
             if (exact()) {
-                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+                writeText(CharBuffer.wrap(String.valueOf(x)), true, false);
             } else {
                 print(x);
                 endLine();
@@ -350,7 +365,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     public void println(double x) {
         synchronized (this) {
             if (exact()) {
-                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+                writeText(CharBuffer.wrap(String.valueOf(x)), true, false);
             } else {
                 print(x);
                 endLine();
@@ -361,7 +376,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     public void println(char[] x) {
         synchronized (this) {
             if (exact()) {
-                writeText(CharBuffer.wrap(x), true);
+                writeText(CharBuffer.wrap(x), true, false);
             } else {
                 print(x);
                 endLine();
@@ -372,7 +387,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     public void println(String x) {
         synchronized (this) {
             if (exact()) {
-                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+                writeText(CharBuffer.wrap(String.valueOf(x)), true, false);
             } else {
                 print(x);
                 endLine();
@@ -385,7 +400,7 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
         synchronized (this) {
             if (exact()) {
                 // A toString() that returns null prints as "null", as print(String) does.
-                writeText(CharBuffer.wrap(String.valueOf(s)), true);
+                writeText(CharBuffer.wrap(String.valueOf(s)), true, false);
             } else {
                 print(s);
                 endLine();

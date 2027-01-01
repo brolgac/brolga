@@ -788,25 +788,19 @@ public class Properties extends Hashtable<Object, Object> {
         return valueEnumeration();
     }
 
+    // Reads the table itself, so a subclass's get is not asked (fixture PropertiesNonStrings).
     public String getProperty(String name) {
-        Object result = get(name);
-        String property = result instanceof String ? (String) result : null;
-        if (property == null && defaults != null) {
-            property = defaults.getProperty(name);
+        Entry<Object, Object> entry = readEntry(name);
+        if (entry != null && entry.value instanceof String property) {
+            return property;
         }
-        return property;
+        return defaults == null ? null : defaults.getProperty(name);
     }
 
+    // Asks the one-argument form, which a subclass may override (fixture PropertiesNonStrings).
     public String getProperty(String name, String defaultValue) {
-        Object result = get(name);
-        String property = result instanceof String ? (String) result : null;
-        if (property == null && defaults != null) {
-            property = defaults.getProperty(name);
-        }
-        if (property == null) {
-            return defaultValue;
-        }
-        return property;
+        String property = getProperty(name);
+        return property == null ? defaultValue : property;
     }
 
     public void list(PrintStream out) {
@@ -1265,11 +1259,15 @@ public class Properties extends Hashtable<Object, Object> {
         return selected.keys();
     }
 
+    // A key is cast before it is hashed, so one that is no String is asked nothing
+    // (fixture PropertiesNonStrings).
     private void selectProperties(Map<Object, Object> selected) {
         if (defaults != null) {
             defaults.selectProperties(selected);
         }
-        selected.putAll(this);
+        for (Map.Entry<Object, Object> entry : entrySet()) {
+            selected.put((String) entry.getKey(), entry.getValue());
+        }
     }
 
     public Object setProperty(String name, String value) {
@@ -1287,12 +1285,11 @@ public class Properties extends Hashtable<Object, Object> {
             defaults.selectPropertyNames(selected);
         }
 
-        Enumeration<Object> e = keys();
-        while (e.hasMoreElements()) {
-            Object key = e.nextElement();
-            // brolgac: a mapping whose value is not a String does not name a property.
-            if (key instanceof String && get(key) instanceof String) {
-                selected.add((String) key);
+        // brolgac: a mapping whose value is not a String does not name a property. The entries
+        // are read, so neither keys nor get is asked (fixture PropertiesNonStrings).
+        for (Map.Entry<Object, Object> entry : entrySet()) {
+            if (entry.getKey() instanceof String key && entry.getValue() instanceof String) {
+                selected.add(key);
             }
         }
     }

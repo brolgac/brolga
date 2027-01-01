@@ -3339,12 +3339,20 @@ pub unsafe extern "C" fn jrt_string_encode_single(
     bulk::narrow_prefix(units, bytes, limit as u16) as i32
 }
 
+// The charset encoders' steps take a `String` where they take a `char[]`: both have their length
+// and their first unit at the same offsets.
+const _: () = assert!(
+    std::mem::offset_of!(JrtStringHeader, length) == std::mem::offset_of!(JrtArrayHeader, length)
+        && STRING_PAYLOAD_OFFSET == ARRAY_PAYLOAD_OFFSET
+);
+
 /// The `count` elements from `from` of the primitive array `src` and the `room` from `to` of
 /// `dst`, for the charset coders' steps. One check for all of them: a program that prints links
 /// these, and each place that can panic adds its source location to the binary.
 ///
 /// # Safety
-/// `src` must be a valid array of `S` and `dst` of `D`, two objects, and nothing may allocate
+/// `src` must be a valid array of `S`, or a `String` where `S` is `u16`, and `dst` an array of
+/// `D`, two objects, and nothing may allocate
 /// while the slices are alive.
 unsafe fn coder_ranges<'a, S, D>(
     src: *const JrtObjectHeader,
@@ -3397,10 +3405,10 @@ pub unsafe extern "C" fn jrt_bytes_widen_prefix(
 
 /// Writes the leading chars below `limit`, 0x80 or 0x100, among the `count` of the `char[]` `src`
 /// from `from`, which `dst` has room for, into the `byte[]` `dst` from `to` as one byte each, and
-/// returns how many there are.
+/// returns how many there are. `src` may be a `String` instead.
 ///
 /// # Safety
-/// `src` must be a valid `char[]` and `dst` a valid `byte[]`.
+/// `src` must be a valid `char[]` or `String` and `dst` a valid `byte[]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_chars_narrow_prefix(
     src: *const JrtObjectHeader,
@@ -3437,9 +3445,10 @@ pub unsafe extern "C" fn jrt_utf8_decode_prefix(
 }
 
 /// [`bulk::encode_utf8_prefix`], with the arguments and result of [`jrt_utf8_decode_prefix`].
+/// `src` may be a `String` instead of a `char[]`.
 ///
 /// # Safety
-/// `src` must be a valid `char[]` and `dst` a valid `byte[]`.
+/// `src` must be a valid `char[]` or `String` and `dst` a valid `byte[]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_utf8_encode_prefix(
     src: *const JrtObjectHeader,

@@ -190,6 +190,11 @@ fn readers_and_writers_code_text_that_arrives_in_pieces_as_openjdk_does() {
     assert_fixture_parity_all_modes("CoderStreams", &[]);
 }
 
+#[test]
+fn every_way_from_a_string_to_bytes_writes_openjdk_s() {
+    assert_fixture_parity_all_modes("Utf8FromStrings", &[]);
+}
+
 /// Looking a charset up by name links no character table.
 #[test]
 fn only_a_program_that_uses_case_or_properties_links_tables_beside_a_charset_name() {
