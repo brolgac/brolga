@@ -11,6 +11,7 @@ static long target;
 // Whether every one after it fails too.
 static int onward;
 static long made;
+static unsigned long version;
 
 static int fails(void) {
     made++;
@@ -44,6 +45,9 @@ void tls_fail_at(long allocation, int and_after) {
 
 long tls_allocations(void) { return made; }
 
+// As OpenSSL_version_num gives it: 0x30500000 is 3.5.0.
+long tls_version(void) { return (long)version; }
+
 __attribute__((constructor)) static void start(void) {
     // The order in which the program looks for the library.
     void *library = dlopen("libcrypto.so.4", RTLD_NOW | RTLD_GLOBAL);
@@ -52,4 +56,7 @@ __attribute__((constructor)) static void start(void) {
     int (*set)(void *(*)(size_t, const char *, int), void *(*)(void *, size_t, const char *, int),
                void (*)(void *, const char *, int)) = dlsym(library, "CRYPTO_set_mem_functions");
     assert(set && set(allocate, resize, release) == 1);
+    unsigned long (*number)(void) = dlsym(library, "OpenSSL_version_num");
+    assert(number);
+    version = number();
 }

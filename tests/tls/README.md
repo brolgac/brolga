@@ -269,7 +269,8 @@ TLS_BYTES=all cargo test -p brolgac --test differential -- io::tls::tls_keeps
 `TlsLowMemory.java` connects to the peers of `servers.py` while one allocation of OpenSSL fails, or
 every one from there on. `low-memory.c` makes them fail through `CRYPTO_set_mem_functions`. The
 connection must give the whole answer or an exception, a peer that is refused must stay refused, and
-the next connection must work. The library's own set-up is not part of it. Compiled only.
+the next connection must work. The library's own set-up is not part of it, and a chain with an
+unknown root is tried with OpenSSL 3.5 and later only. Compiled only.
 
 ## Seeded real-socket sequences
 

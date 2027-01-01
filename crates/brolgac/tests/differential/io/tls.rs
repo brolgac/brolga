@@ -31,10 +31,19 @@ impl Drop for Servers {
 /// Starts one of the loopback peer scripts, which makes its certificates in `certs` and prints
 /// the ports it listens on.
 fn peers(script: &str, certs: &std::path::Path) -> (Servers, BTreeMap<String, u16>) {
+    peers_with(script, certs, &[])
+}
+
+fn peers_with(
+    script: &str,
+    certs: &std::path::Path,
+    env: &[(&str, &str)],
+) -> (Servers, BTreeMap<String, u16>) {
     let mut server = Servers(
         tls_tool("python3")
             .arg(workspace_root().join("tests/tls").join(script))
             .arg(certs)
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -1803,7 +1812,8 @@ fn tls_without_memory_fails_a_connection_and_never_skips_a_check() {
     )
     .expect("the program compiles");
     let certs = dir.path().join("peers");
-    let (_server, ports) = peers("servers.py", &certs);
+    // Tens of thousands of connections: each would keep a port for a minute after its end.
+    let (_server, ports) = peers_with("servers.py", &certs, &[("TLS_PEER_ABORT", "1")]);
     let every = std::env::var("TLS_BYTES").is_ok_and(|value| value == "all");
     let (name, address) = ("localhost", "127.0.0.1");
     std::thread::scope(|scope| {
