@@ -7428,6 +7428,12 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         rt0("jrt_deflater_turn", tasks::jrt_deflater_turn, MayThrow::No)
             .switching()
             .allocates_only_to_throw(),
+        rt0(
+            "jrt_homebrew_privileged",
+            privilege::jrt_homebrew_privileged,
+            MayThrow::No,
+        )
+        .never_allocates(),
     ];
     SPECS
 }

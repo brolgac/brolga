@@ -19,6 +19,44 @@ use super::super::common::{
 };
 use crate::platform::on_linux;
 
+// The system openssl on macOS is LibreSSL. It lacks req -noenc and does not
+// exercise the same configuration as the client in the s_client floor check.
+// Use the client's Homebrew major for both the Python peers and s_client.
+fn tls_tool(program: &str) -> Command {
+    let mut command = Command::new(program);
+    if cfg!(target_os = "macos") {
+        let four = std::path::Path::new("/opt/homebrew/opt/openssl@4");
+        let formula = match four.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::path::Path::new("/opt/homebrew/opt/openssl@3")
+            }
+            _ => four,
+        };
+        let bin = formula.join("bin");
+        let openssl = bin.join("openssl");
+        let version = Command::new(&openssl)
+            .arg("version")
+            .output()
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}: {e}. System LibreSSL lacks req -noenc. Run brew install openssl@4",
+                    openssl.display()
+                )
+            });
+        let found = String::from_utf8_lossy(&version.stdout);
+        assert!(
+            version.status.success() && found.starts_with("OpenSSL "),
+            "TLS tests need Homebrew OpenSSL. {} reported {found}",
+            openssl.display()
+        );
+        let mut path = bin.into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        command.env("PATH", path);
+    }
+    command
+}
+
 struct Servers(Child);
 
 impl Drop for Servers {
@@ -32,7 +70,7 @@ impl Drop for Servers {
 /// the ports it listens on.
 fn peers(script: &str, certs: &std::path::Path) -> (Servers, BTreeMap<String, u16>) {
     let mut server = Servers(
-        Command::new("python3")
+        tls_tool("python3")
             .arg(workspace_root().join("tests/tls").join(script))
             .arg(certs)
             .stdin(Stdio::piped())
@@ -57,7 +95,7 @@ fn trusting(certs: &std::path::Path, store: &str) -> [String; 2] {
 }
 
 /// Runs a fixture against the peers of `script`, with each port as `TLS_<NAME>_PORT`.
-fn against_peers(fixture: &str, script: &str) -> Option<TempDir> {
+fn against_peers(fixture: &str, script: &str) -> TempDir {
     against_peers_with(fixture, script, &[], &[])
 }
 
@@ -67,10 +105,7 @@ fn against_peers_with(
     script: &str,
     more: &[(&str, &str)],
     args: &[&str],
-) -> Option<TempDir> {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return None;
-    }
+) -> TempDir {
     let dir = TempDir::new().expect("a temporary folder");
     let certs = dir.path().join("certs");
     let (_server, ports) = peers(script, &certs);
@@ -128,7 +163,7 @@ fn against_peers_with(
         None,
         IrText::Drop,
     );
-    Some(dir)
+    dir
 }
 
 #[test]
@@ -140,12 +175,11 @@ fn tls_checks_the_identity_the_program_asked_for_however_its_address_was_made() 
 #[test]
 fn tls_failures_end_a_connection_and_a_callers_mistake_does_not() {
     for fixture in ["TlsFailures", "TlsFailuresRules"] {
-        if let Some(dir) = against_peers(fixture, "failure-server.py") {
-            assert!(
-                !dir.path().join("certs/leaked").exists(),
-                "{fixture}: a refused peer got application data"
-            );
-        }
+        let dir = against_peers(fixture, "failure-server.py");
+        assert!(
+            !dir.path().join("certs/leaked").exists(),
+            "{fixture}: a refused peer got application data"
+        );
     }
 }
 
@@ -410,19 +444,18 @@ fn a_tls_server_under_a_configuration_with_anonymous_suites_answers_none() {
     )
     .expect("the configuration is written");
     let path = path.to_str().expect("a UTF-8 temporary path");
-    if let Some(dir) = against_peers_with(
+    let dir = against_peers_with(
         "TlsLateChoicesRules",
         "failure-server.py",
         &[("OPENSSL_CONF", path)],
         &[],
-    ) {
-        let verdicts = std::fs::read_to_string(dir.path().join("certs/anonymous"))
-            .expect("the peer was asked");
-        assert!(
-            !verdicts.is_empty() && verdicts.lines().all(|verdict| verdict == "refused"),
-            "{verdicts}"
-        );
-    }
+    );
+    let verdicts =
+        std::fs::read_to_string(dir.path().join("certs/anonymous")).expect("the peer was asked");
+    assert!(
+        !verdicts.is_empty() && verdicts.lines().all(|verdict| verdict == "refused"),
+        "{verdicts}"
+    );
 }
 
 #[test]
@@ -461,10 +494,11 @@ fn tls_streams_answer_as_the_jvm_does_in_every_state_of_their_socket() {
 /// each call. `TLS_BYTES=all` takes every position.
 #[test]
 fn tls_keeps_its_data_whole_however_its_bytes_and_signals_arrive() {
-    let Some(dir) = against_peers("TlsBytes", "failure-server.py") else {
-        return;
-    };
+    let dir = against_peers("TlsBytes", "failure-server.py");
     against_peers("TlsBytesRules", "failure-server.py");
+    if !on_linux("needs a macOS port: socketio.c uses LD_PRELOAD") {
+        return;
+    }
     let library = dir.path().join("socketio.so");
     let built = Command::new("cc")
         .args(["-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror"])
@@ -547,10 +581,7 @@ fn tls_keeps_its_data_whole_however_its_bytes_and_signals_arrive() {
 
 #[test]
 fn tls_signals_during_a_handshake_and_a_read_run_the_hooks() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
-    let output = Command::new("python3")
+    let output = tls_tool("python3")
         .arg(workspace_root().join("tests/tls/signals.py"))
         .arg(env!("CARGO_BIN_EXE_brolgac"))
         .arg(super::super::common::runtime_staticlib())
@@ -566,9 +597,6 @@ fn tls_signals_during_a_handshake_and_a_read_run_the_hooks() {
 
 #[test]
 fn tls_never_matches_a_certificate_by_its_common_name() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let dir = TempDir::new().expect("a temporary folder");
     let resolver = dir.path().join("resolver.so");
     let built = Command::new("cc")
@@ -594,9 +622,8 @@ fn tls_never_matches_a_certificate_by_its_common_name() {
         more.push(("ASAN_OPTIONS", asan.as_str()));
     }
     more.push(("LD_PRELOAD", preload));
-    let Some(dir) = against_peers_with("TlsCommonName", "common-name-server.py", &more, &[]) else {
-        return;
-    };
+    more.push(("DYLD_INSERT_LIBRARIES", preload));
+    let dir = against_peers_with("TlsCommonName", "common-name-server.py", &more, &[]);
     assert!(
         !dir.path().join("certs/leaked").exists(),
         "a refused peer got a request"
@@ -605,9 +632,6 @@ fn tls_never_matches_a_certificate_by_its_common_name() {
 
 #[test]
 fn tls_checks_chains_names_protocols_and_record_ends() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let dir = TempDir::new().unwrap();
     let resolver = dir.path().join("resolver.so");
     let built = Command::new("cc")
@@ -656,6 +680,7 @@ fn tls_checks_chains_names_protocols_and_record_ends() {
         ("TLS_CASES", cases.as_str()),
         ("SSL_CERT_FILE", root.to_str().unwrap()),
         ("LD_PRELOAD", resolver.to_str().unwrap()),
+        ("DYLD_INSERT_LIBRARIES", resolver.to_str().unwrap()),
     ];
     let asan;
     if super::super::common::under_asan() {
@@ -804,9 +829,6 @@ fn tls_checks_chains_names_protocols_and_record_ends() {
 fn programs_without_tls_add_no_code_or_file_bytes() {
     use object::{Object, ObjectSection};
     use ristretto_classfile::{ClassAccessFlags, ClassFile, ConstantPool};
-    if !on_linux("needs a macOS port: the text of an ELF file is compared") {
-        return;
-    }
     for entry in [
         "TlsAbsent",
         "SocketLoopback",
@@ -862,7 +884,11 @@ fn programs_without_tls_add_no_code_or_file_bytes() {
             .unwrap();
             let bytes = std::fs::read(&exe).unwrap();
             let file = object::File::parse(&*bytes).unwrap();
-            let text = file.section_by_name(".text").unwrap().size();
+            let text = file
+                .section_by_name(".text")
+                .or_else(|| file.section_by_name("__text"))
+                .unwrap()
+                .size();
             sizes.push((bytes.len(), text));
         }
         eprintln!(
@@ -871,6 +897,35 @@ fn programs_without_tls_add_no_code_or_file_bytes() {
         );
         assert_eq!(sizes[0], sizes[1], "{entry} pays for unreachable TLS");
     }
+}
+
+// Exercise the actual binding against a private tree, without changing the system's
+// installation or running as root. Compile the two binding classes against JDK 25.
+#[test]
+fn homebrew_tls_refuses_privilege_and_never_downgrades_a_broken_installation() {
+    let dir = TempDir::new().unwrap();
+    let classes = dir.path().join("classes");
+    let tls = workspace_root().join("jstdlib/brolga/internal/tls");
+    compile_java_stages(
+        &[vec![
+            tls.join("LibraryChoice.java"),
+            tls.join("OpenSsl.java"),
+            workspace_root().join("tests/tls/Homebrew.java"),
+        ]],
+        &classes,
+    );
+    let output = Command::new("java")
+        .args(["--enable-native-access=ALL-UNNAMED", "-cp"])
+        .arg(classes)
+        .arg("brolga.internal.tls.Homebrew")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -1002,11 +1057,8 @@ fn an_unusable_newest_tls_library_is_named_and_never_downgraded() {
 /// front of the compiled program, whose answers are the ones the sample records.
 #[test]
 fn tls_accepts_and_refuses_the_certificates_of_the_x509_limbo_sample_as_recorded() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let tls = workspace_root().join("tests/tls");
-    let found = Command::new("python3")
+    let found = tls_tool("python3")
         .arg("-B")
         .arg(tls.join("limbo.py"))
         .arg("path")
@@ -1034,7 +1086,7 @@ fn tls_accepts_and_refuses_the_certificates_of_the_x509_limbo_sample_as_recorded
         Default::default(),
     )
     .expect("the program compiles");
-    let mut command = Command::new("python3");
+    let mut command = tls_tool("python3");
     command
         .arg("-B")
         .arg(tls.join("limbo.py"))
@@ -1063,9 +1115,6 @@ fn tls_accepts_and_refuses_the_certificates_of_the_x509_limbo_sample_as_recorded
 /// changes no exception and waits for no full socket.
 #[test]
 fn tls_peers_get_the_alert_of_every_handshake_this_side_refuses() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let dir = TempDir::new().expect("a temporary folder");
     let tls = workspace_root().join("tests/tls");
     let (_classes, binaries) = javac_with_stdlib(&[tls.join("TlsAlerts.java")]);
@@ -1078,7 +1127,7 @@ fn tls_peers_get_the_alert_of_every_handshake_this_side_refuses() {
         Default::default(),
     )
     .expect("the program compiles");
-    let mut command = Command::new("python3");
+    let mut command = tls_tool("python3");
     command
         .arg("-B")
         .arg(tls.join("alerts.py"))
@@ -1387,13 +1436,10 @@ fn tls_record_answers_settings_error_order_and_cleanup_need_no_socket() {
 
 #[test]
 fn tls_socket_surface_half_close_and_operation_pairs_match_the_jvm() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let dir = TempDir::new().unwrap();
     let certs = dir.path().join("certs");
     let mut server = Servers(
-        Command::new("python3")
+        tls_tool("python3")
             .arg(workspace_root().join("tests/tls/socket-server.py"))
             .arg(&certs)
             .stdin(Stdio::piped())
@@ -1486,9 +1532,6 @@ fn settings_cases() -> SettingsCases {
 /// decision's. The values that matter for each name are walked by `tls_settings_names`.
 #[test]
 fn tls_refuses_each_setting_it_does_not_follow_at_first_use() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let (_classes, binaries) = javac_with_stdlib(&[fixtures_dir().join("TlsSettings.java")]);
     let dir = TempDir::new().expect("a temporary folder");
     let exe = dir.path().join("settings");
@@ -1610,9 +1653,6 @@ fn tls_settings_names() {
 /// `jdk.tls.client.protocols` against the JVM, with servers of one version and of both.
 #[test]
 fn tls_client_protocols_are_followed_as_on_the_jvm() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let dir = TempDir::new().expect("a temporary folder");
     let certs = dir.path().join("certs");
     let (_server, ports) = peers("floor-server.py", &certs);
@@ -1689,9 +1729,6 @@ fn tls_client_protocols_are_followed_as_on_the_jvm() {
 /// counts. `openssl s_client` shows that each file says what it should.
 #[test]
 fn tls_floor_holds_under_a_lax_openssl_configuration_and_a_strict_one_counts() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let dir = TempDir::new().expect("a temporary folder");
     let certs = dir.path().join("certs");
     let (_server, ports) = peers("floor-server.py", &certs);
@@ -1731,7 +1768,7 @@ fn tls_floor_holds_under_a_lax_openssl_configuration_and_a_strict_one_counts() {
     let roots = certs.join("root.pem");
     // The lax file does lower an ordinary client to what the floor then refuses.
     for name in ["tls11", "short"] {
-        let output = Command::new("openssl")
+        let output = tls_tool("openssl")
             .args(["s_client", "-verify_return_error", "-CAfile"])
             .arg(&roots)
             .args(["-connect", &format!("127.0.0.1:{}", ports[name])])
@@ -1774,7 +1811,7 @@ fn tls_floor_holds_under_a_lax_openssl_configuration_and_a_strict_one_counts() {
 #[test]
 #[ignore = "a known failure; #1134 changes this test and runs it again"]
 fn tls_without_memory_fails_a_connection_and_never_skips_a_check() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
+    if !on_linux("needs a macOS port: allocation failures use LD_PRELOAD") {
         return;
     }
     let dir = tempfile::tempdir().expect("a temporary folder");
@@ -1868,9 +1905,6 @@ fn tls_lsan_options(file: &str) -> String {
 /// Seeded plans over one socket compare a line a seed with the JVM's; races check allowed results.
 #[test]
 fn tls_seeded_socket_sequences_match_the_jvm() {
-    if !on_linux("needs a macOS port: TLS has not run there") {
-        return;
-    }
     let dir = TempDir::new().expect("a temporary folder");
     let certs = dir.path().join("certs");
     let (_server, ports) = peers("sequences.py", &certs);
@@ -1891,6 +1925,12 @@ fn tls_seeded_socket_sequences_match_the_jvm() {
     // The JVM's run alone is allowed one result that ours is not (README, "What is compared").
     options.push("-Dtls.oracle=true".to_owned());
     let options: Vec<_> = options.iter().map(String::as_str).collect();
+    let args: &[&str] =
+        if on_linux("needs a macOS port: connect-limit needs a full queue to drop SYNs") {
+            &["1", count]
+        } else {
+            &["1", count, "0", "-1", "-1", "-1", "connect-limit"]
+        };
     assert_class_dir_success_in(
         &classes,
         "TlsSequences",
@@ -1901,7 +1941,7 @@ fn tls_seeded_socket_sequences_match_the_jvm() {
                 ("LSAN_OPTIONS", suppression.as_str()),
             ],
             jvm_options: &options,
-            args: &["1", count],
+            args,
             ..Default::default()
         }],
         Default::default(),

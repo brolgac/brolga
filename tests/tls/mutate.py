@@ -194,6 +194,9 @@ class Build:
              HERE / "TlsSettingsNames.java", package / "TlsSettings.java",
              package / "TlsConstants.java"])
         self.keep("TlsSettingsNames", folder / "names-all")
+        # Run the loader fixture on the JVM with this worker's binding classes.
+        run(["javac", "-proc:none", "-cp", self.library, "-d", folder / "homebrew",
+             HERE / "Homebrew.java"])
         # TlsAnswers lives in the client's package; only its own classes go with the program.
         patch = folder / "patch" / "javax" / "net" / "ssl"
         patch.mkdir(parents=True)
@@ -459,6 +462,10 @@ class Worker:
                          dict(base, TLS_FAKE_QUIET="1", **{variable: value}))
 
     def test_loader(self):
+        with tempfile.TemporaryDirectory(dir=self.folder) as opt:
+            self.execute("Homebrew", ["java", "--enable-native-access=ALL-UNNAMED", "-cp",
+                         f"{self.build.folder / 'homebrew'}:{self.library}",
+                         "brolga.internal.tls.Homebrew", opt], {})
         program = self.program("TlsLoader")
         for folder, said in zip(self.build.unusable, self.build.SAID, strict=True):
             extra = [folder.name] if folder.name == "no-descriptors" else []

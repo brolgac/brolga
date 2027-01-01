@@ -64,6 +64,18 @@ pub(crate) unsafe fn remove_the_callers_files() {
     }
 }
 
+/// Homebrew is writable by a regular user. Refuse it under changed credentials
+/// (including a wrapper's inherited IDs) and for a process started as root.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_homebrew_privileged() -> i32 {
+    #[cfg(all(target_os = "macos", not(miri)))]
+    // SAFETY: Reading the effective user ID has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        return 1;
+    }
+    i32::from(is_privileged())
+}
+
 /// Replaces the predicate for the calling thread, so tests can run both answers in one process.
 #[cfg(test)]
 pub(crate) mod faked {

@@ -6,6 +6,9 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import javax.net.ssl.SSLException;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -14,15 +17,46 @@ import static java.lang.foreign.ValueLayout.*;
 // Restricted FFM operations use only documented system symbols and opaque library pointers.
 @SuppressWarnings("restricted")
 final class LibraryChoice {
-    private LibraryChoice() {}
+    final int major;
+    final String crypto;
+    final String ssl;
+
+    private LibraryChoice(int major, String crypto, String ssl) {
+        this.major = major;
+        this.crypto = crypto;
+        this.ssl = ssl;
+    }
+
+    static LibraryChoice choose() throws SSLException {
+        SymbolLookup system = Linker.nativeLinker().defaultLookup();
+        // Use the platform's naming rule, independent of the writable os.name property.
+        if (System.mapLibraryName("ssl").equals("libssl.dylib")) {
+            return homebrew("/opt/homebrew/opt", privileged());
+        }
+        int major = linuxMajor(system);
+        return new LibraryChoice(major, "libcrypto.so." + major, "libssl.so." + major);
+    }
+
+    private static native boolean privileged();
+
+    static LibraryChoice homebrew(String opt, boolean privileged) throws SSLException {
+        if (privileged) {
+            throw new SSLException("Refusing Homebrew OpenSSL with raised privileges");
+        }
+        // Only a missing formula permits 3. A broken symlink, inaccessible directory,
+        // missing member of the pair or failed load of 4 must never select an older ABI.
+        int major = Files.notExists(Path.of(opt + "/openssl@4"), LinkOption.NOFOLLOW_LINKS) ? 3 : 4;
+        String lib = opt + "/openssl@" + major + "/lib/";
+        return new LibraryChoice(major, lib + "libcrypto." + major + ".dylib",
+                lib + "libssl." + major + ".dylib");
+    }
 
     // dlopen(3): RTLD_NOW, from glibc's public dlfcn constants.
     private static final int RTLD_NOW = 2;
     // asm-generic/errno-base.h
     private static final int ENOENT = 2;
 
-    static int major() throws SSLException {
-        SymbolLookup system = Linker.nativeLinker().defaultLookup();
+    private static int linuxMajor(SymbolLookup system) throws SSLException {
         MethodHandle open = Linker.nativeLinker().downcallHandle(system.findOrThrow("dlopen"),
                 FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT));
         MethodHandle error = Linker.nativeLinker().downcallHandle(system.findOrThrow("dlerror"),

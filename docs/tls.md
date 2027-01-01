@@ -7,7 +7,7 @@ A program that calls `SSLSocketFactory.getDefault()`, opens an `https` URL or us
 - **Not offered**: the client never asks a server for it.
 - **Does not build**: `brolgac` reports the call.
 
-The tests are in `crates/brolgac/tests/`. TLS has run on Linux only.
+The tests are in `crates/brolgac/tests/`.
 
 ## Protocol versions
 
@@ -84,6 +84,12 @@ The tests are in `crates/brolgac/tests/`. TLS has run on Linux only.
 | `HttpsServer` | Builds and refuses every client, as a JVM's does with the default context. With `javax.net.ssl.keyStore` set, which gives a JVM's a key, it throws | `the_https_server_gives_up_slow_clients_and_says_that_it_has_no_key` |
 
 ## The library
+
+On Apple silicon macOS, run `brew install openssl@4` on the machine that runs the program. The first use of TLS loads `libcrypto.4.dylib` and `libssl.4.dylib` from `/opt/homebrew/opt/openssl@4/lib`. Only if the `openssl@4` entry is absent does it try the corresponding pair under `openssl@3`. A broken link or installation is an error. Anyone who can replace those files or their parent directories can run code in the program. The client refuses Homebrew for root, when `issetugid()` reports a change, or when real and effective user or group IDs differ. This includes a plain program that inherited changed IDs from a wrapper.
+
+The paths are absolute, but `DYLD_LIBRARY_PATH` can redirect the system loader. Trust the launch environment as well as the installation. Under the hardened runtime, loading the Homebrew libraries requires [Apple’s Disable Library Validation entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation) (`com.apple.security.cs.disable-library-validation`). This relaxes library validation for the whole program. If the first load failed, restart the program after installing or repairing OpenSSL. The failure is remembered.
+
+**OpenSSL reads its own roots, not live Keychain policy.** Homebrew can include system certificates when it builds its bundle. A root added later can be missing, and a certificate marked “Never Trust” in Keychain can still be accepted. Use `SSL_CERT_FILE` and `SSL_CERT_DIR` to select the roots OpenSSL uses.
 
 | On the machine | | Test |
 | --- | --- | --- |

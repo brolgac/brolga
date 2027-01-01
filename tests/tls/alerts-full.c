@@ -3,15 +3,15 @@
 // that what the peer sees shows only whether the alert was sent. An alert is a record of type 21; under TLS 1.3, 24 bytes of type 23 once the handshake
 // is done, or 30 of type 20, a change_cipher_spec of 6 before those 24.
 #define _GNU_SOURCE
-#include <dlfcn.h>
+#include "../../crates/brolgac/tests/differential/replace.h"
 #include <errno.h>
 #include <poll.h>
 #include <sys/socket.h>
 
-ssize_t send(int socket, const void *bytes, size_t length, int flags) {
+ssize_t REPLACEMENT(send)(int socket, const void *bytes, size_t length, int flags) {
     const unsigned char *first = bytes;
     ssize_t (*next)(int, const void *, size_t, int) =
-        (ssize_t (*)(int, const void *, size_t, int))dlsym(RTLD_NEXT, "send");
+        (ssize_t (*)(int, const void *, size_t, int))SYSTEMS(send);
     if (length > 1 && first[1] == 3 && (first[0] == 21 || (first[0] == 20 && length == 30)
         || (first[0] == 23 && length == 24))) {
 #ifdef ROOM
@@ -35,3 +35,4 @@ ssize_t send(int socket, const void *bytes, size_t length, int flags) {
     }
     return next(socket, bytes, length, flags);
 }
+REPLACE(send);

@@ -1304,6 +1304,7 @@ public class TlsSequences {
         int threads = args.length > 5 ? Integer.parseInt(args[5]) : -1;
         for (int i = 0; i < count; i++) {
             long seed = first + i;
+            if (args.length > 6 && args[6].equals(FAMILIES[Math.floorMod(seed, FAMILIES.length)])) continue;
             try {
                 plan(seed, drop, size, turns, threads);
             } catch (Throwable e) {
