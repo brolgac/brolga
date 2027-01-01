@@ -63,7 +63,7 @@ NOT_TLS = re.compile("error:(0A0000C6|0A00010B):SSL routines")
 
 def comparable(name, result):
     got = WORDING.sub(r"\1", result["got"])
-    seen = result["seen"]
+    seen = result["seen"].removeprefix("tls_")
     if name.startswith("not-tls/"):
         got = NOT_TLS.sub("error:<not TLS>:SSL routines", got)
         if seen in ("record_overflow end", "end"):
@@ -344,25 +344,26 @@ def main():
         servers.certificates(folder)
         peers = Peers(folder)
         env = {k: v for k, v in os.environ.items() if not k.startswith("SSL_CERT")}
+        variable = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
         preloads = {}
         for kind, flags in (("full", []), ("room", ["-DROOM"])):
             library = pathlib.Path(temporary) / f"{kind}.so"
             subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", *flags,
                             str(HERE / "alerts-full.c"), "-ldl", "-o", str(library)], check=True)
-            preloads[kind] = ":".join(filter(None, [str(library), env.get("LD_PRELOAD")]))
+            preloads[kind] = ":".join(filter(None, [str(library), env.get(variable)]))
         # An alert never waits, so one that a slow peer has left no room for is dropped. What the
         # peer sees is compared with room for every alert.
         ours = run([options.program],
                    env | {"SSL_CERT_FILE": str(folder / "root.pem"),
                           "SSL_CERT_DIR": str(folder / "missing"),
-                          "LD_PRELOAD": preloads["room"]}, peers)
+                          variable: preloads["room"]}, peers)
         # With no room for an alert, the program gets the same, at once. A subclass's own stream
         # is written as any record is, and an accepted connection ends with a close_notify that
         # waits as data does: both are left out.
         plain = [name for name in CASES if not name.startswith(("own-socket", "trusted"))]
         stuffed = run([options.program], env | {
             "SSL_CERT_FILE": str(folder / "root.pem"), "SSL_CERT_DIR": str(folder / "missing"),
-            "LD_PRELOAD": preloads["full"]}, peers, plain)
+            variable: preloads["full"]}, peers, plain)
         for name in plain:
             assert stuffed[name]["got"] == ours[name]["got"], (name, stuffed[name], ours[name])
             # A server of the library's own sends weak-key/1.3's alert, not this client.
@@ -383,6 +384,16 @@ def main():
         print(len(now), "cases recorded")
         return
     recorded = json.loads(RECORDED.read_text())
+    # Keep checking the alert and exception. Homebrew 4.1.1 reports the
+    # provider error for a bad MAC and a different code for record overflow.
+    if servers.homebrew_at_least_4_1_1():
+        for name, expected in recorded.items():
+            if name in ("after-bad-record/1.3", "after-while-writing/1.3"):
+                expected["got"] = expected["got"].replace("0A000119:SSL routines", "1C800064:Provider routines")
+            elif name.startswith("after-record-too-long/"):
+                expected["got"] = expected["got"].replace("0A0000C6:", "0A000096:")
+            elif name.startswith("not-yet-valid/"):
+                expected["got"] += " or the system clock is incorrect"
     wrong = [f"{name}: recorded {recorded.get(name)}, got {now[name]}"
              for name in CASES if recorded.get(name) != now[name]]
     print("\n".join(wrong) if wrong else f"{len(now)} cases answer as recorded")

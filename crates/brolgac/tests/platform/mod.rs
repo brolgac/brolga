@@ -46,7 +46,7 @@ pub use os::{
     arguments, cpu_ticks, end_connection, end_session_with_test, end_with_starting_thread,
     executable, fill_pipe, full_stream, has_attribute, hold_child, kill_group, memory_peaks,
     pipe_capacity, preload, process_name, process_state, processes, release_unused_heap,
-    seqpacket_pair, set_attribute, supervise_launch, unheld_group, waiting_report,
+    seqpacket_pair, set_attribute, supervise_launch, tls_tool, unheld_group, waiting_report,
 };
 
 /// Whether a step that needs Linux runs here. Elsewhere it reports the skip once for each reason,

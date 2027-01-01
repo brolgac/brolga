@@ -12,7 +12,7 @@ The default socket factory has client sockets backed by the machine's OpenSSL 3 
 
 ## The certificate chain
 
-The machine's OpenSSL judges the chain, so a verdict can differ from a JVM's. A chain has to end at a trusted certificate that is self-signed. An expired trusted root is refused, and so is a certificate at the very second of its `notAfter`. Some chains that have a second path are refused.
+The machine's OpenSSL judges the chain, so a verdict can differ from a JVM's. A chain has to end at a trusted certificate that is self-signed. An expired trusted root is refused. At the exact `notAfter` second, OpenSSL 3.5.5 refused the test chain and Homebrew 4.1.1 accepted it. Homebrew 4.1.1 refused the same chain a second later. Some chains that have a second path are refused.
 
 A stream that ends without TLS `close_notify` is an exception, also after application data (RFC 8446, 6.1).
 
@@ -36,6 +36,6 @@ After `close()`, a stream kept from before refuses to read, skip, report what is
 
 A call the TLS socket makes for itself on your socket or its streams (`read`, `write`, `flush`, `isConnected`, `shutdownInput`, `shutdownOutput`, `close`) ends the connection for good when it throws, and asking again throws. The one exception is a read that timed out, which may be tried again. A failed `close()` leaves the TLS socket closed, and the next `close()` closes yours again. A call that is only passed on, such as `setSoTimeout` or `setTcpNoDelay`, throws to you and leaves the connection as it was.
 
-TLS here is a client with the default settings, and it has run on Linux only. Configurable contexts and trust managers, server sockets and certificate/session introspection beyond the shipped metadata are missing. Session resumption is not implemented. The consumed-input factory overload is server-side and throws `UnsupportedOperationException`.
+TLS here is a client with the default settings, with [Homebrew installation and trust rules](../tls.md#the-library) on Apple silicon macOS. Configurable contexts and trust managers, server sockets and certificate/session introspection beyond the shipped metadata are missing. Session resumption is not implemented. The consumed-input factory overload is server-side and throws `UnsupportedOperationException`.
 
 There is no equivalent default-factory example for an arbitrary trust manager or a server: replacing either with a default client would change its behavior. Such programs currently need a JVM. See [decision 0228](../decisions/0228-tls-comes-from-the-systems-openssl.md) for the system-library choice.

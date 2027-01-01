@@ -2,7 +2,7 @@
 // file TLS_CLOCK names, in nanoseconds since 1970, which the peer rewrites between cases. A zero
 // and every other clock are left alone.
 #define _GNU_SOURCE
-#include <dlfcn.h>
+#include "../../crates/brolgac/tests/differential/replace.h"
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -15,7 +15,7 @@ static volatile int64_t *instant;
 static int (*real_clock)(clockid_t, struct timespec *);
 
 __attribute__((constructor)) static void start(void) {
-    real_clock = (int (*)(clockid_t, struct timespec *))dlsym(RTLD_NEXT, "clock_gettime");
+    real_clock = (int (*)(clockid_t, struct timespec *))SYSTEMS(clock_gettime);
     const char *path = getenv("TLS_CLOCK");
     if (!path) return;
     int file = open(path, O_RDONLY | O_CLOEXEC);
@@ -26,11 +26,14 @@ __attribute__((constructor)) static void start(void) {
     instant = map;
 }
 
-int clock_gettime(clockid_t clock, struct timespec *now) {
+int REPLACEMENT(clock_gettime)(clockid_t clock, struct timespec *now) {
     if (!real_clock) start();
     int result = real_clock(clock, now);
-    if (result == 0 && instant && *instant
-            && (clock == CLOCK_REALTIME || clock == CLOCK_REALTIME_COARSE)) {
+    int wall = clock == CLOCK_REALTIME;
+#ifdef CLOCK_REALTIME_COARSE
+    wall |= clock == CLOCK_REALTIME_COARSE;
+#endif
+    if (result == 0 && instant && *instant && wall) {
         int64_t at = *instant;
         // Floor, so that an instant before 1970 keeps the nanoseconds positive.
         int64_t seconds = at / 1000000000 - (at % 1000000000 < 0);
@@ -40,18 +43,22 @@ int clock_gettime(clockid_t clock, struct timespec *now) {
     return result;
 }
 
-int gettimeofday(struct timeval *restrict now, void *restrict zone) {
+int REPLACEMENT(gettimeofday)(struct timeval *restrict now, void *restrict zone) {
     (void)zone;
     struct timespec precise;
-    if (clock_gettime(CLOCK_REALTIME, &precise) != 0) return -1;
+    if (REPLACEMENT(clock_gettime)(CLOCK_REALTIME, &precise) != 0) return -1;
     now->tv_sec = precise.tv_sec;
     now->tv_usec = precise.tv_nsec / 1000;
     return 0;
 }
 
-time_t time(time_t *out) {
+time_t REPLACEMENT(time)(time_t *out) {
     struct timespec precise;
-    if (clock_gettime(CLOCK_REALTIME, &precise) != 0) return (time_t)-1;
+    if (REPLACEMENT(clock_gettime)(CLOCK_REALTIME, &precise) != 0) return (time_t)-1;
     if (out) *out = precise.tv_sec;
     return precise.tv_sec;
 }
+
+REPLACE(clock_gettime);
+REPLACE(gettimeofday);
+REPLACE(time);

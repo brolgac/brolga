@@ -67,6 +67,9 @@ public class TlsLoader {
                     throw new AssertionError("expected the loader's reason", failure);
                 }
             }
+            if (compiled && failure.getMessage().contains("Homebrew")) {
+                throw new AssertionError("Homebrew advice on Linux", failure);
+            }
             if (compiled) again(failure);
             if (compiled && args.length > 0) {
                 if (!failure.getMessage().contains(args[0])) {

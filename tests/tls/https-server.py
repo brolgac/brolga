@@ -143,7 +143,9 @@ def serve(conn, name, serial):
             # of its own that leaves in the same packet.
             first = answer(b"real")
             second = answer(b"forged")
-            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 1)
+            # Darwin netinet/tcp.h: TCP_NOPUSH is 0x04, not exposed by Python.
+            cork = 0x04 if sys.platform == "darwin" else socket.TCP_CORK
+            conn.setsockopt(socket.IPPROTO_TCP, cork, 1)
             if rest == "split":
                 # The second answer is behind the end of a long body, in the body's last record.
                 first = answer(b"r" * 20000)
@@ -154,7 +156,7 @@ def serve(conn, name, serial):
             else:
                 conn.sendall(first)
                 conn.sendall(second)
-            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_CORK, 0)
+            conn.setsockopt(socket.IPPROTO_TCP, cork, 0)
         elif route == "/garbled":
             os.write(conn.fileno(), b"\x17\x03\x03\x00\x20" + bytes(32))
             conn.recv(1)

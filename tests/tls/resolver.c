@@ -1,12 +1,12 @@
 /* Map only our TLS test identities to loopback; never query public DNS for them. */
 #define _GNU_SOURCE
-#include <dlfcn.h>
+#include "../../crates/brolgac/tests/differential/replace.h"
 #include <netdb.h>
 #include <string.h>
 
-int getaddrinfo(const char *node, const char *service,
+int REPLACEMENT(getaddrinfo)(const char *node, const char *service,
                 const struct addrinfo *hints, struct addrinfo **answer) {
-    __typeof__(&getaddrinfo) next = (__typeof__(&getaddrinfo))dlsym(RTLD_NEXT, "getaddrinfo");
+    __typeof__(&getaddrinfo) next = (__typeof__(&getaddrinfo))SYSTEMS(getaddrinfo);
     if (!next) {
         return EAI_SYSTEM;
     }
@@ -17,3 +17,4 @@ int getaddrinfo(const char *node, const char *service,
     }
     return next(node, service, hints, answer);
 }
+REPLACE(getaddrinfo);
