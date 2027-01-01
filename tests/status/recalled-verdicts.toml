@@ -11371,3 +11371,29 @@ verdict = "ours"
 ground = "ours"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
 reason = "Makes one module for each name in our fixed list and puts it in a map, so that it can be found by name. The list is our own design, and the loop is routine Java."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/AnnotationValue.java"
+method = "AnnotationValue.quote(StringBuilder,String,char)"
+sha256 = "0697a42a1f9e8c7d4ea9102d431c9e88582d2cfea8d167b815a78637c6741604"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Writes a string or a character of an annotation as Java source would, such as \"a\\n\". A program can print this, so each character has to come out as on OpenJDK. Our test programs showed which ones are escaped, and how. The loop and the switch are routine Java."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Annotations.java"
+method = "Annotations.Declarations.add(Factory)"
+sha256 = "ccbcb5653728ac533d756db8c447e238674785bf164aa1847fbc0cb5195cfb0e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-31"
+reason = "Adds one entry to a list. If the array behind the list is full, it is copied to one twice as long. This is the usual way to write a growing list, and it takes two lines."
+
+[[verdict]]
+file = "jstdlib/java/net/TcpChannels.java"
+method = "TcpChannels.ClientView.getInputStream()"
+sha256 = "5cfd02f6d5b886ebfc392e0a43d4d7aa6b52fc6192cc8073c0afc88f79d3bf8a"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Returns a stream that reads from the channel. It uses our own connection class for the lock, the timeout and the reading. New is that reading throws an exception while the channel is in non-blocking mode. Test programs on a JVM showed which error comes first."
