@@ -2,10 +2,13 @@
 
 - Status: adopted
 - Date: 2026-12-03
+- Changed by: 0287
 
 ## Decision
 
 OpenJDK source is not copied into this repository, and nobody opens it while writing standard library code. Library code does not reproduce OpenJDK's implementation, meaning its code, internal structure or control flow, whether read or recalled from memory. A generic name that matches one inside the JDK is not a violation (owner's ruling, 2026-12-05: the implementation is what must not be taken; names of private methods are not).
+
+One exception exists since 2027-01-01. A judge that never writes or reviews code may see the source to settle whether a disputed method of ours takes over OpenJDK's implementation (0287).
 
 ## Context
 

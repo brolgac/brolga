@@ -726,6 +726,7 @@ def check_static(part):
     part.run([sys.executable, "scripts/guards/recalled_code.py", "selftest"])
     part.run([sys.executable, "scripts/guards/recalled_code.py", "check-verdicts"])
     part.run([sys.executable, "scripts/guards/recalled_merge.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/source_judge.py", "selftest"])
     part.run([sys.executable, "scripts/online_checks.py", "selftest"])
     part.run([sys.executable, "scripts/guards/main_verify.py", "selftest"])
     part.run([sys.executable, "scripts/fuzz_generators.py", "selftest"])

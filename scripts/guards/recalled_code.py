@@ -795,12 +795,13 @@ def gram_hash(gram):
     return hashlib.blake2b('\0'.join(gram).encode(), digest_size=16).hexdigest()
 
 
-def independent_methods(include_blocks=False):
+def independent_methods(include_blocks=False, raw=False, projects=CORPUS_SOURCES):
+    """Methods of the pinned independent projects, normalized, or as their own words when `raw`."""
     import corpus_lib
     root = corpus_lib.default_cache() / 'sources'
     manifest = tomllib.loads(own_file('tests/corpus/manifest.toml', None))
     pinned = {entry['name']: entry for entry in manifest['source']}
-    for project in CORPUS_SOURCES:
+    for project in projects:
         folder = root / project
         if not folder.is_dir():
             raise ValueError('independent corpus source is missing')
@@ -837,7 +838,8 @@ def independent_methods(include_blocks=False):
                 body = normalized_body(source, span, lexed=lexed)
                 if len(body) < MIN_METHOD:
                     continue
-                yield project not in CORPUS_TRAIN, project, path, signature, body
+                words = [word for word, _line in lexed[span[0]:span[1] + 1]] if raw else body
+                yield project not in CORPUS_TRAIN, project, path, signature, words
 
 
 def make_weights(output):

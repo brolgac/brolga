@@ -22,6 +22,8 @@ A verdict says why a method that looks like one in OpenJDK may stay. The accepte
 | `ours` | It scored as similar, and its structure is our own. |
 | `origin` | It comes from a source that we may use and that the file names, such as TeaVM or ThreeTen, and that source explains the likeness. |
 
+Three models judge each flagged method without OpenJDK's source. When they disagree, a fourth judge that sees the source decides, and only its form is shown (decision 0287).
+
 "Write it again" is the fifth outcome. It never stands in the file: the method is thrown away, and someone who has not seen it writes a new one.
 
 `ground` says what the verdict rests on: `documentation`, `common`, `ours` or `origin`. There is no word for behaviour that a program can observe, so an entry that rests on it leaves `ground` out and its `reason` names the probe. Older entries may leave it out for any verdict.
