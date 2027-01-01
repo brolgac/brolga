@@ -18,7 +18,11 @@ use std::{
     },
     path::Path,
     process::{Child, ChildStdout, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -92,14 +96,35 @@ fn mkfifo(path: &Path) {
     assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
 }
 
-fn drain(mut from: impl Read + std::marker::Send + 'static) -> mpsc::Receiver<Vec<u8>> {
-    let (done, all) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        from.read_to_end(&mut bytes).expect("read to the end");
-        done.send(bytes).ok();
-    });
-    all
+/// Output of a program, which ends when its other end closes or, once the program has ended, when
+/// nothing is left in it.
+///
+/// On macOS the standard library makes a pipe and then marks it close-on-exec. A program that
+/// another test starts in between keeps the pipe open for as long as it runs.
+struct Output<R> {
+    from: R,
+    ended: Arc<AtomicBool>,
+}
+
+impl<R: Read + AsRawFd> Read for Output<R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            // Asked before the poll, which then sees everything the program wrote.
+            let ended = self.ended.load(Ordering::Acquire);
+            let mut ready = libc::pollfd {
+                fd: self.from.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: One entry, whose descriptor `from` holds open.
+            match unsafe { libc::poll(&raw mut ready, 1, 50) } {
+                0 if ended => return Ok(0),
+                0 => {}
+                1 => return self.from.read(into),
+                _ => return Err(std::io::Error::last_os_error()),
+            }
+        }
+    }
 }
 
 struct Harness {
@@ -109,9 +134,54 @@ struct Harness {
     said: Vec<String>,
     /// When what the harness waits for now has taken too long. Ticks keep coming meanwhile.
     until: Instant,
+    /// Set once the program has ended, for its [`Output`].
+    ended: Arc<AtomicBool>,
 }
 
 impl Harness {
+    /// Reads the standard error of `child`, which has to be a pipe.
+    fn new(mut child: Child, what: String) -> Self {
+        let ended = Arc::new(AtomicBool::new(false));
+        let stderr = Output {
+            from: child.stderr.take().expect("piped"),
+            ended: Arc::clone(&ended),
+        };
+        let (send, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                if send.send(line.expect("standard error is UTF-8")).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            what,
+            lines,
+            said: Vec::new(),
+            until: Instant::now() + PATIENCE,
+            ended,
+        }
+    }
+
+    /// Starts to read what the program writes to `from`.
+    fn drain(
+        &self,
+        from: impl Read + AsRawFd + std::marker::Send + 'static,
+    ) -> mpsc::Receiver<Vec<u8>> {
+        let mut from = Output {
+            from,
+            ended: Arc::clone(&self.ended),
+        };
+        let (done, all) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            from.read_to_end(&mut bytes).expect("read to the end");
+            done.send(bytes).ok();
+        });
+        all
+    }
+
     fn line(&mut self) -> String {
         let left = self.until.saturating_duration_since(Instant::now());
         let line = if left.is_zero() {
@@ -133,9 +203,18 @@ impl Harness {
     fn finish(&mut self) {
         loop {
             let left = self.until.saturating_duration_since(Instant::now());
-            match self.lines.recv_timeout(left) {
+            if self
+                .child
+                .try_wait()
+                .expect("ask for the program")
+                .is_some()
+            {
+                self.ended.store(true, Ordering::Release);
+            }
+            match self.lines.recv_timeout(left.min(Duration::from_millis(50))) {
                 Ok(line) if line == "tick" && !left.is_zero() => {}
                 Ok(line) if line != "tick" => self.said.push(line),
+                Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 _ => {
                     self.child.kill().ok();
@@ -222,22 +301,7 @@ fn run(mut command: Command, what: &str, input: Input, steps: &[Step]) -> Run {
         input_writer = Some(Box::new(stdin));
     }
     let mut stdout: Option<ChildStdout> = child.stdout.take();
-    let stderr = child.stderr.take().expect("piped");
-    let (send, lines) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines() {
-            if send.send(line.expect("standard error is UTF-8")).is_err() {
-                break;
-            }
-        }
-    });
-    let mut harness = Harness {
-        child,
-        what: what.to_owned(),
-        lines,
-        said: Vec::new(),
-        until: Instant::now() + PATIENCE,
-    };
+    let mut harness = Harness::new(child, what.to_owned());
     let mut output = None;
     let mut fifo_end: Option<File> = None;
     let mut fifo_output = None;
@@ -274,7 +338,7 @@ fn run(mut command: Command, what: &str, input: Input, steps: &[Step]) -> Run {
                         .expect("end the socket's input");
                 }
             }
-            DrainStdout => output = Some(drain(stdout.take().expect("not yet read"))),
+            DrainStdout => output = Some(harness.drain(stdout.take().expect("not yet read"))),
             CloseStdout => stdout = None,
             OpenFifoWriter => {
                 fifo_end = Some(
@@ -290,7 +354,9 @@ fn run(mut command: Command, what: &str, input: Input, steps: &[Step]) -> Run {
                 .expect("the FIFO is open")
                 .write_all(text.as_bytes())
                 .expect("write the FIFO"),
-            DrainFifo => fifo_output = Some(drain(fifo_end.take().expect("the FIFO is open"))),
+            DrainFifo => {
+                fifo_output = Some(harness.drain(fifo_end.take().expect("the FIFO is open")))
+            }
             CloseFifo => fifo_end = None,
             Ended => harness.finish(),
             Pause => std::thread::sleep(Duration::from_millis(500)),
@@ -313,7 +379,7 @@ fn run(mut command: Command, what: &str, input: Input, steps: &[Step]) -> Run {
         }
     }
     if output.is_none() {
-        output = stdout.take().map(drain);
+        output = stdout.take().map(|from| harness.drain(from));
     }
     harness.until = Instant::now() + PATIENCE;
     harness.finish();
@@ -329,6 +395,32 @@ fn run(mut command: Command, what: &str, input: Input, steps: &[Step]) -> Run {
         stdout: collect(output),
         fifo: collect(fifo_output),
     }
+}
+
+/// `sleep` keeps both pipes open after the shell has ended.
+#[test]
+fn a_programs_output_ends_with_it_though_another_process_holds_the_pipe() {
+    let start = Instant::now();
+    let mut child = Command::new("sh")
+        .args(["-c", "sleep 30 & echo out; echo err >&2"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start the shell");
+    let stdout = child.stdout.take().expect("piped");
+    let mut harness = Harness::new(child, "a held pipe".to_owned());
+    let output = harness.drain(stdout);
+    harness.finish();
+    assert_eq!(harness.said, ["err"]);
+    assert_eq!(
+        output.recv_timeout(PATIENCE).expect("the output ends"),
+        b"out\n"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "waited for `sleep`"
+    );
 }
 
 struct Case {
@@ -639,29 +731,14 @@ fn a_program_with_a_shutdown_hook_holds_every_thread_while_it_waits_and_writes_i
 /// show that the write waits. Gives the datagrams.
 fn datagrams(mut command: Command, what: &str) -> Vec<Vec<u8>> {
     let (ours, theirs) = UnixDatagram::pair().expect("a socket pair");
-    let mut child = dies_with_test(&mut command)
+    let child = dies_with_test(&mut command)
         .stdin(Stdio::null())
         .stdout(Stdio::from(OwnedFd::from(theirs)))
         .stderr(Stdio::piped())
         .spawn()
         .expect("start the program");
     drop(command);
-    let stderr = child.stderr.take().expect("piped");
-    let (send, lines) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines() {
-            if send.send(line.expect("standard error is UTF-8")).is_err() {
-                break;
-            }
-        }
-    });
-    let mut harness = Harness {
-        child,
-        what: what.to_owned(),
-        lines,
-        said: Vec::new(),
-        until: Instant::now() + PATIENCE,
-    };
+    let mut harness = Harness::new(child, what.to_owned());
     while harness.line() != "waiting" {}
     for _ in 0..20 {
         while harness.line() != "tick" {}
@@ -932,29 +1009,14 @@ fn a_background_job_that_reads_its_terminal_stops_as_on_openjdk() {
         // In this order: the tie to the test is the session leader's, made before the fork.
         crate::platform::end_session_with_test(&mut command);
         in_the_background(&mut command);
-        let mut child = command
+        let child = command
             .stdin(terminal)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .expect("start the program");
         drop(command);
-        let stderr = child.stderr.take().expect("piped");
-        let (send, lines) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines() {
-                if send.send(line.expect("standard error is UTF-8")).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut harness = Harness {
-            child,
-            what: format!("background {side}"),
-            lines,
-            said: Vec::new(),
-            until: Instant::now() + PATIENCE,
-        };
+        let mut harness = Harness::new(child, format!("background {side}"));
         while harness.line() != "stopped" {}
         for _ in 0..5 {
             while harness.line() != "tick" {}
@@ -1027,29 +1089,14 @@ fn on_a_terminal(
         assert_eq!(unsafe { libc::tcflow(side.as_raw_fd(), libc::TCOOFF) }, 0);
     }
     let clone = || side.try_clone().expect("a second handle");
-    let mut child = dies_with_test(&mut command)
+    let child = dies_with_test(&mut command)
         .stdin(clone())
         .stdout(clone())
         .stderr(Stdio::piped())
         .spawn()
         .expect("start the program");
     drop(command);
-    let stderr = child.stderr.take().expect("piped");
-    let (send, lines) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines() {
-            if send.send(line.expect("standard error is UTF-8")).is_err() {
-                break;
-            }
-        }
-    });
-    let mut harness = Harness {
-        child,
-        what: mode.to_owned(),
-        lines,
-        said: Vec::new(),
-        until: Instant::now() + PATIENCE,
-    };
+    let mut harness = Harness::new(child, mode.to_owned());
     while harness.line() != "waiting" {}
     if mode == "stopped-prompt-exit" {
         while flags(&side).1 {
