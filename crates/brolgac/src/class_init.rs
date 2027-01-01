@@ -763,32 +763,6 @@ fn has_cycle(ctx: &Context, func: FuncOp) -> bool {
     false
 }
 
-/// What each method function is, by symbol.
-pub fn function_classes(metadata: &ProgramMetadata) -> FunctionOwners<'_> {
-    let mut classes = FxHashMap::default();
-    for class in &metadata.classes {
-        for method in &class.methods {
-            classes.insert(method.symbol.as_str(), FunctionOwner { clinit_of: None });
-        }
-        if let Some(clinit) = &class.clinit_symbol {
-            let owner = FunctionOwner {
-                clinit_of: Some(class.name.as_str()),
-            };
-            classes.insert(clinit.as_str(), owner);
-        }
-    }
-    classes
-}
-
-/// Whether a function is a class's `<clinit>`, and whose.
-#[derive(Debug, Clone, Copy)]
-pub struct FunctionOwner<'a> {
-    pub clinit_of: Option<&'a str>,
-}
-
-/// The owner of every function, by symbol.
-pub type FunctionOwners<'a> = FxHashMap<&'a str, FunctionOwner<'a>>;
-
 /// What a guard walk does at each guard and trigger.
 trait GuardVisitor {
     /// A guard for `class`, which `known` says is ready or not.
@@ -900,12 +874,12 @@ fn walk_guards(
     func: FuncOp,
     metadata: &ProgramMetadata,
     plan: &ClassInitPlan,
-    own: FunctionOwner<'_>,
+    clinit_of: Option<&str>,
     visitor: &mut impl GuardVisitor,
 ) {
     let dom = DomTree::build(ctx, func);
     let mut start = plan.always_ready.clone();
-    if let Some(class) = own.clinit_of {
+    if let Some(class) = clinit_of {
         start.insert(class.to_owned());
     }
     let mut starts = ready_at_block_starts(ctx, &dom, &start);
@@ -938,7 +912,6 @@ pub fn ready_at_block_ends(
     func: FuncOp,
     metadata: &ProgramMetadata,
     plan: &ClassInitPlan,
-    classes: &FunctionOwners<'_>,
 ) -> FxHashMap<Ptr<BasicBlock>, FxHashSet<String>> {
     struct Ends(FxHashMap<Ptr<BasicBlock>, FxHashSet<String>>);
     impl GuardVisitor for Ends {
@@ -948,7 +921,7 @@ pub fn ready_at_block_ends(
             self.0.insert(bb, known.clone());
         }
     }
-    let own = function_class(classes, &original_symbol(ctx, func));
+    let own = clinit_of(metadata, &original_symbol(ctx, func));
     let mut ends = Ends(FxHashMap::default());
     walk_guards(ctx, func, metadata, plan, own, &mut ends);
     ends.0
@@ -1055,7 +1028,6 @@ pub fn elide_guards(
             }
         }
     }
-    let classes = function_classes(metadata);
     let mut collect = Collect {
         ctx,
         metadata,
@@ -1066,7 +1038,7 @@ pub fn elide_guards(
         labels_kept: 0,
     };
     for (symbol, func) in functions_by_symbol(ctx, module) {
-        let own = function_class(&classes, &original_symbol(ctx, func));
+        let own = clinit_of(metadata, &original_symbol(ctx, func));
         collect.func = symbol;
         walk_guards(ctx, func, metadata, plan, own, &mut collect);
     }
@@ -1134,10 +1106,9 @@ pub(crate) fn ready_guards(
         }
         fn trigger(&mut self, _op: Ptr<Operation>, _class: &str, _known: bool) {}
     }
-    let classes = function_classes(&lifted.metadata);
     let mut ready = Ready(FxHashSet::default());
     for (symbol, func) in functions_by_symbol(ctx, lifted.module) {
-        let own = function_class(&classes, &symbol);
+        let own = clinit_of(&lifted.metadata, &symbol);
         walk_guards(ctx, func, &lifted.metadata, plan, own, &mut ready);
     }
     ready.0
@@ -1229,7 +1200,6 @@ pub fn elide_inlined_guards(
             );
         }
     }
-    let classes = function_classes(metadata);
     let funcs: Vec<FuncOp> = module
         .get_body(ctx, 0)
         .deref(ctx)
@@ -1244,7 +1214,7 @@ pub fn elide_inlined_guards(
         }) {
             continue;
         }
-        let own = function_class(&classes, &original_symbol(ctx, func));
+        let own = clinit_of(metadata, &original_symbol(ctx, func));
         let mut known = Known {
             ctx,
             func,
@@ -1291,16 +1261,17 @@ fn original_symbol(ctx: &Context, func: FuncOp) -> String {
     copy_of(ctx, func).unwrap_or_else(|| func.get_symbol_name(ctx).to_string())
 }
 
-/// What the function `symbol` is. The stub of an empty table entry is no class's method, and
-/// no initializer.
-fn function_class<'a>(classes: &FunctionOwners<'a>, symbol: &str) -> FunctionOwner<'a> {
-    classes.get(symbol).copied().unwrap_or_else(|| {
+/// The class whose `<clinit>` the function `symbol` is, or `None` for any other function. The
+/// stub of an empty table entry is no class's method.
+fn clinit_of<'a>(metadata: &'a ProgramMetadata, symbol: &str) -> Option<&'a str> {
+    let Some((class, _)) = metadata.method_of_symbol(symbol) else {
         assert!(
             is_empty_slot_symbol(symbol),
             "function `{symbol}` belongs to no class"
         );
-        FunctionOwner { clinit_of: None }
-    })
+        return None;
+    };
+    (class.clinit_symbol.as_deref() == Some(symbol)).then_some(class.name.as_str())
 }
 
 #[cfg(test)]

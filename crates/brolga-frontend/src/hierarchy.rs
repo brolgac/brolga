@@ -2,8 +2,8 @@
 
 use crate::resolve::package_of;
 use crate::shown_names::CONCATENATION;
-use rustc_hash::{FxHashMap, FxHashSet};
-use std::{borrow::Cow, collections::BTreeSet, sync::OnceLock};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use std::{borrow::Cow, collections::BTreeSet, hash::BuildHasher, sync::OnceLock};
 
 use ristretto_classfile::{
     ClassAccessFlags, ClassFile, JavaStr, MethodAccessFlags,
@@ -443,6 +443,72 @@ pub struct ProgramMetadata {
     pub marked_methods: BTreeSet<String>,
     /// Built on the first subtype query, after which no class may be added.
     subtype_index: OnceLock<SubtypeIndex>,
+    /// Built on the first query by symbol, after which no class or method may be added.
+    symbol_index: OnceLock<SymbolIndex>,
+}
+
+/// Finds a method by its function symbol.
+///
+/// The metadata lists every method of the library, so this holds no strings. It is a hash table
+/// with linear probing whose slots are the indices of a class and of its method. At least half
+/// of the slots are [`Self::EMPTY`].
+#[derive(Debug, Clone)]
+struct SymbolIndex {
+    slots: Vec<(u32, u32)>,
+    class_count: usize,
+}
+
+impl SymbolIndex {
+    const EMPTY: (u32, u32) = (u32::MAX, u32::MAX);
+
+    fn build(metadata: &ProgramMetadata) -> Self {
+        let small = |n: usize| u32::try_from(n).expect("a program has fewer than 2^32 methods");
+        let count: usize = metadata.classes.iter().map(|c| c.methods.len()).sum();
+        let mut index = Self {
+            slots: vec![Self::EMPTY; (2 * count).next_power_of_two().max(2)],
+            class_count: metadata.classes.len(),
+        };
+        for (c, class) in metadata.classes.iter().enumerate() {
+            for (m, method) in class.methods.iter().enumerate() {
+                let slot = index.slot(metadata, &method.symbol);
+                // A method that the runtime or another class implements has the symbol of that
+                // function. The symbol then finds the method with the body.
+                let has_body = index
+                    .at(metadata, slot)
+                    .is_some_and(|(_, found)| !found.is_runtime);
+                if !(has_body && method.is_runtime) {
+                    index.slots[slot] = (small(c), small(m));
+                }
+            }
+        }
+        index
+    }
+
+    fn at<'m>(
+        &self,
+        metadata: &'m ProgramMetadata,
+        slot: usize,
+    ) -> Option<(&'m ClassInfo, &'m MethodInfo)> {
+        let (class, method) = self.slots[slot];
+        if (class, method) == Self::EMPTY {
+            return None;
+        }
+        let class = &metadata.classes[class as usize];
+        Some((class, &class.methods[method as usize]))
+    }
+
+    /// The slot of `symbol`, or the empty one where it belongs.
+    fn slot(&self, metadata: &ProgramMetadata, symbol: &str) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut slot = FxBuildHasher.hash_one(symbol) as usize & mask;
+        while self
+            .at(metadata, slot)
+            .is_some_and(|(_, method)| method.symbol != symbol)
+        {
+            slot = (slot + 1) & mask;
+        }
+        slot
+    }
 }
 
 /// `System`, whose initializer runs after every other standard library class and before any
@@ -582,6 +648,18 @@ impl ProgramMetadata {
             "a class was added after the subtype index was built"
         );
         index
+    }
+
+    /// The method whose function is `symbol`, and its class. Of several, it is the one with a
+    /// body.
+    pub fn method_of_symbol(&self, symbol: &str) -> Option<(&ClassInfo, &MethodInfo)> {
+        let index = self.symbol_index.get_or_init(|| SymbolIndex::build(self));
+        assert_eq!(
+            index.class_count,
+            self.classes.len(),
+            "a class was added after the symbol index was built"
+        );
+        index.at(self, index.slot(self, symbol))
     }
 
     /// Collects all interfaces transitively implemented by `class_name` (including via
@@ -1560,6 +1638,7 @@ pub(crate) fn build_metadata_without(
         varargs_methods,
         marked_methods,
         subtype_index: OnceLock::new(),
+        symbol_index: OnceLock::new(),
     })
 }
 
