@@ -470,12 +470,7 @@ pub fn run_load_elim(
 ) -> LoadElimStats {
     log.begin_load();
     let stable = StableFields::of(ctx, module, metadata, config.java_threads);
-    let classes = class_init::function_classes(metadata);
-    let init = InitFacts {
-        metadata,
-        plan,
-        classes: &classes,
-    };
+    let init = InitFacts { metadata, plan };
     let mut stats = LoadElimStats::default();
     for func in functions(ctx, module) {
         let mut pass = FuncPass::new(ctx, func, metadata, exact_fields, &stable, &init);
@@ -496,7 +491,6 @@ pub fn run_load_elim(
 struct InitFacts<'a> {
     metadata: &'a ProgramMetadata,
     plan: &'a ClassInitPlan,
-    classes: &'a class_init::FunctionOwners<'a>,
 }
 
 struct FuncPass<'a> {
@@ -970,7 +964,7 @@ impl<'a> FuncPass<'a> {
         }
         let func = self.func;
         let ready = self.ready.get_or_insert_with(|| {
-            class_init::ready_at_block_ends(ctx, func, init.metadata, init.plan, init.classes)
+            class_init::ready_at_block_ends(ctx, func, init.metadata, init.plan)
         });
         ready.get(&pre).is_some_and(|s| s.contains(&class))
     }

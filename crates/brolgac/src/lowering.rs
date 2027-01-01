@@ -1206,19 +1206,10 @@ pub(crate) fn removed_method_entries(
         .map(|c| mangle_method_symbol(&c.class_name, "values", &format!("()[L{};", c.class_name)))
         .collect();
 
-    let methods: FxHashMap<&str, (&str, &brolga_frontend::MethodInfo)> = metadata
-        .classes
-        .iter()
-        .flat_map(|c| {
-            c.methods
-                .iter()
-                .map(move |m| (m.symbol.as_str(), (c.name.as_str(), m)))
-        })
-        .collect();
     let enum_values: Vec<&str> = enum_values
         .iter()
         .map(String::as_str)
-        .filter(|sym| methods.contains_key(sym))
+        .filter(|sym| metadata.method_of_symbol(sym).is_some())
         .collect();
     referenced.extend(enum_values);
 
@@ -1250,8 +1241,10 @@ pub(crate) fn removed_method_entries(
         .map(|sym| {
             let name = stubs.get(sym).or_else(|| natives.get(sym)).cloned();
             let name = name.unwrap_or_else(|| {
-                let (class, method) = methods[sym];
-                format!("{class}.{}{}", method.name, method.descriptor)
+                let (class, method) = metadata
+                    .method_of_symbol(sym)
+                    .expect("a removed function is a method");
+                format!("{}.{}{}", class.name, method.name, method.descriptor)
             });
             JrtRemovedMethodOp::new(ctx, sym, name)
         })

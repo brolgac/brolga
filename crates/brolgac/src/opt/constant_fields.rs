@@ -125,18 +125,6 @@ impl<'m> ConstantFields<'m> {
                 statics: FxHashMap::default(),
             };
         }
-        // The class each constructor belongs to, by the constructor's symbol.
-        let constructors: FxHashMap<&str, &ClassInfo> = metadata
-            .classes
-            .iter()
-            .flat_map(|class| {
-                class
-                    .methods
-                    .iter()
-                    .filter(|method| method.name == "<init>")
-                    .map(move |method| (method.symbol.as_str(), class))
-            })
-            .collect();
         // What the constructors give, before the writes elsewhere that may undo it: most
         // programs end here, with no walk of the module.
         let mut summaries: FxHashMap<String, Option<Constructor<'m>>> = FxHashMap::default();
@@ -149,7 +137,7 @@ impl<'m> ConstantFields<'m> {
                 summaries
                     .entry(symbol.to_owned())
                     .or_insert_with(|| {
-                        let class = constructors.get(symbol)?;
+                        let class = constructed_class(metadata, symbol)?;
                         summarize(ctx, metadata, class, *funcs.get(symbol)?)
                     })
                     .clone()
@@ -164,15 +152,7 @@ impl<'m> ConstantFields<'m> {
         candidates.retain(|field, _| statics.contains_key(field));
         let wanted: FxHashSet<FieldKey<'m>> =
             statics.values().flat_map(|f| f.keys().copied()).collect();
-        let written = scan_writes(
-            ctx,
-            module,
-            metadata,
-            &constructors,
-            &mut candidates,
-            &wanted,
-            unwatched,
-        );
+        let written = scan_writes(ctx, module, metadata, &mut candidates, &wanted, unwatched);
         statics.retain(|field, fields| {
             fields.retain(|key, _| !written.contains(key));
             candidates.contains_key(field) && !fields.is_empty()
@@ -392,13 +372,18 @@ fn candidates<'m>(
     found
 }
 
+/// The class whose constructor the function `symbol` is.
+fn constructed_class<'m>(metadata: &'m ProgramMetadata, symbol: &str) -> Option<&'m ClassInfo> {
+    let (class, method) = metadata.method_of_symbol(symbol)?;
+    (method.name == "<init>").then_some(class)
+}
+
 /// Removes the candidates another store writes, and returns those of the `wanted` instance fields
 /// written anywhere but by a constructor on its own receiver.
 fn scan_writes<'m>(
     ctx: &Context,
     module: ModuleOp,
     metadata: &'m ProgramMetadata,
-    constructors: &FxHashMap<&str, &ClassInfo>,
     candidates: &mut FxHashMap<FieldKey<'m>, Candidate>,
     wanted: &FxHashSet<FieldKey<'m>>,
     unwatched: &[&str],
@@ -444,8 +429,7 @@ fn scan_writes<'m>(
             }
             let entry = func.get_entry_block(ctx).deref(ctx);
             let symbol = func.get_symbol_name(ctx).to_string();
-            let own = constructors
-                .get(symbol.as_str())
+            let own = constructed_class(metadata, &symbol)
                 .is_some_and(|class| class.name == field.parts().0)
                 && entry.get_num_arguments() > 0
                 && object_of(ctx, op.deref(ctx).get_operand(0)) == entry.get_argument(0);

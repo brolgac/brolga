@@ -246,18 +246,17 @@ struct Gathered<'m> {
     static_stores: FxHashMap<FieldKey<'m>, Vec<Vec<&'m str>>>,
     /// For each candidate method, whether every call so far passes each argument non-null.
     arguments: FxHashMap<&'m str, Vec<bool>>,
-    /// Candidates a call may reach without resolving to them.
-    unseen_calls: FxHashSet<&'m str>,
+    /// The descriptors, by method name, of calls that may reach a candidate without resolving to
+    /// it.
+    unseen_calls: FxHashMap<String, FxHashSet<String>>,
 }
 
 /// The facts, and the premises the current run gathers for the next.
 pub struct FieldFacts<'m> {
     metadata: &'m ProgramMetadata,
     ignored: Vec<FieldPremise>,
-    roles: FxHashMap<&'m str, Role<'m>>,
-    /// Static methods, private methods and constructors that no hidden caller calls.
-    candidates: FxHashSet<&'m str>,
-    candidates_by_name: FxHashMap<(&'m str, &'m str), Vec<&'m str>>,
+    /// The symbols of the methods that the runtime calls.
+    hidden: FxHashSet<String>,
     /// Classes the runtime creates objects of, with their superclasses.
     runtime_classes: FxHashSet<&'m str>,
     gathering: bool,
@@ -277,36 +276,6 @@ impl<'m> FieldFacts<'m> {
     ) -> Self {
         let mut hidden = crate::reach::runtime_called_methods(metadata);
         hidden.push(crate::upcalls::RUN_SYMBOL.clone());
-        let mut roles = FxHashMap::default();
-        let mut candidates = FxHashSet::default();
-        let mut candidates_by_name: FxHashMap<(&str, &str), Vec<&str>> = FxHashMap::default();
-        for class in &metadata.classes {
-            for m in &class.methods {
-                let is_init = m.name == "<init>";
-                let role = if is_init {
-                    Role::Constructor(class)
-                } else {
-                    Role::Other
-                };
-                roles.insert(m.symbol.as_str(), role);
-                let direct = m.is_static || m.visibility == Visibility::Private || is_init;
-                if direct
-                    && !m.is_abstract
-                    && !m.is_runtime
-                    && class.clinit_symbol.as_ref() != Some(&m.symbol)
-                    && !hidden.contains(&m.symbol)
-                {
-                    candidates.insert(m.symbol.as_str());
-                    candidates_by_name
-                        .entry((m.name.as_str(), m.descriptor.as_str()))
-                        .or_default()
-                        .push(m.symbol.as_str());
-                }
-            }
-            if let Some(clinit) = &class.clinit_symbol {
-                roles.insert(clinit.as_str(), Role::Initializer(class));
-            }
-        }
         let mut runtime_classes = FxHashSet::default();
         for &(name, _) in RUNTIME_CLASSES {
             if let Some(class) = metadata.get(name) {
@@ -317,9 +286,7 @@ impl<'m> FieldFacts<'m> {
         Self {
             metadata,
             ignored: ignored.to_vec(),
-            roles,
-            candidates,
-            candidates_by_name,
+            hidden: hidden.into_iter().collect(),
             runtime_classes,
             gathering: true,
             gathered: Gathered::default(),
@@ -329,6 +296,35 @@ impl<'m> FieldFacts<'m> {
             nonnull_params: FxHashMap::default(),
             java_threads,
         }
+    }
+
+    /// What the function `symbol` is, and its own symbol in the metadata.
+    fn role(&self, symbol: &str) -> (Role<'m>, Option<&'m str>) {
+        let Some((class, method)) = self.metadata.method_of_symbol(symbol) else {
+            return (Role::Other, None);
+        };
+        let role = if class.clinit_symbol.as_ref() == Some(&method.symbol) {
+            Role::Initializer(class)
+        } else if method.name == "<init>" {
+            Role::Constructor(class)
+        } else {
+            Role::Other
+        };
+        (role, Some(&method.symbol))
+    }
+
+    /// The symbol of the method `symbol` if it is a candidate: a static method, a private method
+    /// or a constructor with a compiled body that no hidden caller calls.
+    fn candidate(&self, symbol: &str) -> Option<&'m str> {
+        let (class, method) = self.metadata.method_of_symbol(symbol)?;
+        let direct =
+            method.is_static || method.visibility == Visibility::Private || method.name == "<init>";
+        (direct
+            && !method.is_abstract
+            && !method.is_runtime
+            && class.clinit_symbol.as_ref() != Some(&method.symbol)
+            && !self.hidden.contains(&method.symbol))
+        .then_some(method.symbol.as_str())
     }
 
     fn checks(&self, premise: FieldPremise) -> bool {
@@ -373,18 +369,15 @@ impl<'m> FieldFacts<'m> {
         this: Option<Value>,
         dom: &DomTree,
     ) {
-        self.current = self.roles.get(symbol).copied().unwrap_or(Role::Other);
+        let (role, symbol) = self.role(symbol);
+        self.current = role;
         if !self.gathering() {
             return;
         }
         match (self.current, this) {
             (Role::Constructor(class), Some(this)) => {
                 let summary = self.summarize_constructor(ctx, dom, this, class);
-                let symbol = self
-                    .roles
-                    .get_key_value(symbol)
-                    .map(|(k, _)| *k)
-                    .expect("a constructor's role came from its symbol");
+                let symbol = symbol.expect("a constructor is a method");
                 self.gathered.constructors.insert(symbol, summary);
             }
             (Role::Initializer(class), _) => self.summarize_initializer(ctx, dom, class),
@@ -449,7 +442,7 @@ impl<'m> FieldFacts<'m> {
             .collect();
         for func in funcs {
             let symbol = func.get_symbol_name(ctx).to_string();
-            let Some(Role::Constructor(class)) = self.roles.get(symbol.as_str()) else {
+            let (Role::Constructor(class), _) = self.role(&symbol) else {
                 continue;
             };
             let Some(declared) = fields.get(class.name.as_str()) else {
@@ -518,7 +511,7 @@ impl<'m> FieldFacts<'m> {
         }
         match callee {
             Some(callee) => {
-                let Some(&callee) = self.candidates.get(callee) else {
+                let Some(callee) = self.candidate(callee) else {
                     return;
                 };
                 match self.gathered.arguments.get_mut(callee) {
@@ -534,8 +527,16 @@ impl<'m> FieldFacts<'m> {
             }
             None if kind != CallKind::Dispatched => {}
             None => {
-                if let Some(reached) = self.candidates_by_name.get(&(name, descriptor)) {
-                    self.gathered.unseen_calls.extend(reached.iter().copied());
+                let unseen = &mut self.gathered.unseen_calls;
+                match unseen.get_mut(name) {
+                    Some(descriptors) if descriptors.contains(descriptor) => {}
+                    Some(descriptors) => {
+                        descriptors.insert(descriptor.to_owned());
+                    }
+                    None => {
+                        let descriptors = std::iter::once(descriptor.to_owned()).collect();
+                        unseen.insert(name.to_owned(), descriptors);
+                    }
                 }
             }
         }
@@ -678,8 +679,8 @@ impl<'m> FieldFacts<'m> {
                             summary.super_first = true;
                         }
                         let same_class = matches!(
-                            self.roles.get(target),
-                            Some(Role::Constructor(c)) if std::ptr::eq(*c, class)
+                            self.role(target),
+                            (Role::Constructor(c), _) if std::ptr::eq(c, class)
                         );
                         if same_class && let Some(b) = b {
                             summary.delegates.push((target, b));
@@ -1118,7 +1119,15 @@ impl<'m> FieldFacts<'m> {
         g.arguments
             .iter()
             .filter(|(symbol, _)| {
-                !g.unseen_calls.contains(*symbol) || !self.checks(FieldPremise::EveryCallSeen)
+                let (_, method) = self
+                    .metadata
+                    .method_of_symbol(symbol)
+                    .expect("a candidate is a method");
+                let unseen = g
+                    .unseen_calls
+                    .get(&method.name)
+                    .is_some_and(|descriptors| descriptors.contains(&method.descriptor));
+                !unseen || !self.checks(FieldPremise::EveryCallSeen)
             })
             .map(|(&symbol, known)| {
                 let proven = known
