@@ -4406,6 +4406,35 @@ mod tests {
     }
 
     #[test]
+    fn a_literal_live_across_allocation_needs_no_stack_slot() {
+        use crate::jrt_dialect::{JrtAllocObjectOp, JrtConstStringOp, JrtReturnOp};
+        use pliron::op::Op;
+
+        let ctx = &mut Context::new();
+        let (mut module, mut state) = make_test_object_module();
+        let ptr_ty = JrtPtrType::get(ctx).into();
+        let ty = FunctionType::get(ctx, vec![], vec![ptr_ty]);
+        let func = FuncOp::new(ctx, "literal".try_into().unwrap(), ty);
+        let bb = func.get_entry_block(ctx);
+        let message = JrtConstStringOp::new(ctx, "x".encode_utf16().collect());
+        message.get_operation().insert_at_back(bb, ctx);
+        let alloc = JrtAllocObjectOp::new(ctx, "jmeta_TestObj", 24);
+        alloc.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(message.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+
+        let (ir, _, offsets) = compile_jrt_func(ctx, func, &mut module, &mut state);
+        assert!(state.runtime_funcs.contains_key("jrt_alloc_object"));
+        assert!(offsets.is_empty(), "{ir}");
+        assert!(
+            ir.lines().any(|line| line.contains("load")
+                && line.contains("readonly")
+                && line.contains("can_move")),
+            "{ir}"
+        );
+    }
+
+    #[test]
     fn inline_object_alloc_emits_fast_path_zeroing_and_slow_path_safepoint() {
         use crate::jrt_dialect::{JrtAllocObjectOp, JrtReturnOp, JrtStoreFieldOp};
         use pliron::{identifier::Identifier, op::Op};

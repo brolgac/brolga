@@ -1445,11 +1445,15 @@ impl EmitCranelift for JrtConstStringOp {
             cx.call_runtime_helper("jrt_string_literal", &[str_ptr, len_val], ptr_ty)?
         } else {
             let slot_addr = cx.data_address(slot.slot_id);
-            cx.builder
-                .ins()
-                .load(ptr_ty, MemFlagsData::trusted(), slot_addr, 0)
+            // The C main prologue fills this private slot once, before any Java code runs.
+            let flags = MemFlagsData::trusted()
+                .with_readonly(true)
+                .with_can_move(true);
+            cx.builder.ins().load(ptr_ty, flags, slot_addr, 0)
         };
-        cx.bind(self.get_result(cx.ctx), obj);
+        // The intern table pins each literal. A stack map would spill it before the
+        // branch even when only a throw needs it across an allocation.
+        cx.value_map.insert(self.get_result(cx.ctx), obj);
         Ok(())
     }
 }
