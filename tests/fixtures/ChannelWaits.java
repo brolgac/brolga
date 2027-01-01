@@ -105,7 +105,17 @@ public class ChannelWaits {
         return bytes.length;
     }
 
+    /**
+     * The system can make room for more bytes while a write waits. When the channel closes at that
+     * moment, the write may still succeed, and then the next one finds the channel closed. Such a
+     * round says nothing about a write that waits, so another one follows.
+     */
     static void exercise(String style, boolean write, String action) throws Exception {
+        for (int round = 1; !exercise(style, write, action, round == 50); round++) { }
+    }
+
+    /** False for a round to repeat, which prints nothing. */
+    static boolean exercise(String style, boolean write, String action, boolean last) throws Exception {
         try (var l = listen(); var c = SocketChannel.open()) {
             c.setOption(StandardSocketOptions.SO_SNDBUF, 4096);
             c.connect(l.getLocalAddress());
@@ -175,6 +185,7 @@ public class ChannelWaits {
                     }
                 }
                 String waited = w.finish();
+                if (write && !last && waited.startsWith("ClosedChannelException")) return false;
                 if (action.equals("timeout")) peer.write(ByteBuffer.wrap(one));
                 String state = " open=" + c.isOpen() + " connected=" + c.isConnected()
                         + " in=" + socket.isInputShutdown() + " out=" + socket.isOutputShutdown();
@@ -184,6 +195,7 @@ public class ChannelWaits {
                     peer.socket().setSoTimeout(5000);
                     System.out.println("prefix " + (peer.socket().getInputStream().read() >= 0));
                 }
+                return true;
             }
         }
     }
