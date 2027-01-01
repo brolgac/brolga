@@ -1144,7 +1144,7 @@ fn tls_peers_get_the_alert_of_every_handshake_this_side_refuses() {
 /// The list of tests/tls/mutate.py, checked without building anything.
 #[test]
 fn every_listed_change_to_the_tls_client_still_fits_its_source() {
-    let output = tls_tool("python3")
+    let output = Command::new("python3")
         .arg("-B")
         .arg(workspace_root().join("tests/tls/mutate.py"))
         .arg("--check")
