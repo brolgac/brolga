@@ -14,7 +14,7 @@ import com.sun.net.httpserver.HttpServer;
 
 /** A path of a server with its handler, filters and authenticator. */
 final class Context extends HttpContext {
-    private final Server server;
+    private final HttpServer server;
     private final String path;
     private final ConcurrentHashMap<String, Object> attributes = new ConcurrentHashMap<>();
     // Requests read these while the program may still change them.
@@ -22,7 +22,7 @@ final class Context extends HttpContext {
     private volatile HttpHandler handler;
     private volatile Authenticator authenticator;
 
-    Context(Server server, String path, HttpHandler handler) {
+    Context(HttpServer server, String path, HttpHandler handler) {
         this.server = server;
         this.path = path;
         this.handler = handler;

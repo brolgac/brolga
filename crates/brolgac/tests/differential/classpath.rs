@@ -3758,8 +3758,7 @@ fn calls_on_a_class_of_the_other_kind_throw_as_on_the_jvm() {
 }
 
 /// `HttpServer.create` uses the provider a service file lists, and the system property picks one
-/// by name, as on the JVM. A provider declares `createHttpsServer` there, whose return type the
-/// library lacks, and still builds because nothing calls it.
+/// by name, as on the JVM.
 #[test]
 fn a_listed_http_server_provider_is_used_as_on_the_jvm() {
     let tmp = TempDir::new().expect("temp dir");

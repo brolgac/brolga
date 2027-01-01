@@ -9504,7 +9504,7 @@ fn the_http_server_answers_many_connections_on_virtual_threads() {
     assert_fixture_parity_all_modes("HttpServerLoad", &[]);
 }
 
-/// Every member of the HTTPS types, which need no TLS server.
+/// Every member of the HTTPS types beside the server.
 #[test]
 fn the_https_types_of_the_http_server_hold_what_openjdk_holds() {
     assert_fixture_parity_all_modes("HttpsTypes", &[]);
@@ -9513,6 +9513,62 @@ fn the_https_types_of_the_http_server_hold_what_openjdk_holds() {
 #[test]
 fn a_plain_server_with_code_for_https_answers_as_on_openjdk() {
     assert_fixture_parity_all_modes("HttpsShapedServer", &[]);
+}
+
+#[test]
+fn the_https_server_is_made_set_and_stopped_as_on_openjdk() {
+    assert_fixture_parity_all_modes("HttpsServerApi", &[]);
+}
+
+/// A raw socket sends each kind of first bytes and prints what comes back.
+#[test]
+fn the_https_server_answers_a_first_message_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpsServerRefusals", &[]);
+}
+
+/// Where a JVM's server does otherwise: it may let one slow client hold its executor, and it
+/// can be given a key.
+#[test]
+fn the_https_server_gives_up_slow_clients_and_says_that_it_has_no_key() {
+    let (_folder, program) = build_fixture_natively("HttpsServerSlowClients");
+    // The large hellos are 26 MB, which take minutes under ASan and with a collection at every
+    // allocation.
+    let mut command = Command::new(program);
+    let large = if under_asan() || under_gc_stress() {
+        command.env("HTTP_LARGE_HEADS", "no");
+        ""
+    } else {
+        "answers beside many large hellos true\n\
+         some were not kept true\n"
+    };
+    let run = command.test_output("the refusing server");
+    let mut expected = String::new();
+    for property in ["keyStore", "keyStoreType", "keyStoreProvider"] {
+        let refused = format!(
+            "TLS setting not followed: javax.net.ssl.{property} \
+             (an HTTPS server with a key is not supported)"
+        );
+        expected.push_str(&format!("{refused}\nnull\n{refused}\nstarted without it\n"));
+    }
+    expected.push_str(&format!(
+        "started with no configurator\n\
+         with no executor, beside slow and silent clients true true\n\
+         with no executor, a byte at a time true\n\
+         with one thread, beside slow and silent clients true true\n\
+         with one thread, a byte at a time true\n\
+         a silent client is given up true\n\
+         half a hello is given up true\n\
+         a dripped hello is given up true\n\
+         beside more clients than it keeps true\n\
+         the longest waiting made room true\n\
+         {large}"
+    ));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        expected,
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 /// Every mutator of read-only headers and every documented null check of the package.

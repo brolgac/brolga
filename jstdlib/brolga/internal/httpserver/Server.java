@@ -32,8 +32,10 @@ import com.sun.net.httpserver.HttpServer;
  * at most the limit, and so are the other two together, because a connection has one exchange
  * under way: the count can reach twice the limit, and no more. A task the executor dropped is
  * noticed by a collection, which the server causes when places run out.
+ *
+ * <p>The server over TLS is a subclass, which says something else on each connection.
  */
-public final class Server extends HttpServer {
+public class Server extends HttpServer {
     private static final Runnable END = () -> {};
     private static volatile long endPause;
     /**
@@ -91,6 +93,47 @@ public final class Server extends HttpServer {
             address = bound;
         } finally {
             lock.unlock();
+        }
+    }
+
+    /** The server as the program holds it. */
+    HttpServer face() {
+        return this;
+    }
+
+    /** What is said on a connection, until it is done with. */
+    void converse(Connection connection) throws IOException, InterruptedException {
+        boolean first = true;
+        while (connection.serve(first)) {
+            first = false;
+        }
+    }
+
+    /** How long a client has for the head of a request. */
+    final long headWindow() {
+        return limits.requestNanos > 0 ? limits.requestNanos : Limits.GRACE;
+    }
+
+    final boolean isStarted() {
+        lock.lock();
+        try {
+            return started;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Runs a task where handlers run; false when the executor does not take it. */
+    final boolean submit(Runnable task) {
+        if (executor == null) {
+            queued.add(task);
+            return true;
+        }
+        try {
+            executor.execute(task);
+            return true;
+        } catch (Throwable refused) {
+            return false;
         }
     }
 
@@ -671,7 +714,7 @@ public final class Server extends HttpServer {
             if (exact(path) != null) {
                 throw new IllegalArgumentException("cannot add context to list");
             }
-            Context context = new Context(this, path, handler);
+            Context context = new Context(face(), path, handler);
             contexts.add(context);
             return context;
         } finally {

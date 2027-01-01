@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicLong;
@@ -82,10 +83,7 @@ final class Connection implements Runnable {
             if (server.limits.noDelay) {
                 socket.setTcpNoDelay(true);
             }
-            boolean first = true;
-            while (serve(first)) {
-                first = false;
-            }
+            server.converse(this);
         } catch (IOException ignored) {
             // The client went away or was too slow: there is nobody to tell.
         } catch (InterruptedException ignored) {
@@ -103,10 +101,10 @@ final class Connection implements Runnable {
     }
 
     /** Takes one request; false once the connection is done with. */
-    private boolean serve(boolean first) throws IOException, InterruptedException {
+    boolean serve(boolean first) throws IOException, InterruptedException {
         // Each response has its own time to leave, also one the server writes itself.
         sending = null;
-        long window = server.limits.requestNanos > 0 ? server.limits.requestNanos : Limits.GRACE;
+        long window = server.headWindow();
         long end = waitingSince.get() + window;
         if (from == to) {
             if (!first) {
@@ -191,7 +189,7 @@ final class Connection implements Runnable {
      * connection, and the client may then lose the response (RFC 9112, 9.6). A thread of the
      * handler's that still reads the request's {@code body} is waited for first.
      */
-    private void linger(RequestBody body) throws IOException {
+    void linger(RequestBody body) throws IOException {
         socket.shutdownOutput();
         if (body != null) {
             body.retire();
@@ -349,6 +347,16 @@ final class Connection implements Runnable {
     private synchronized void release() {
         server.giveBack(Math.max(held - Limits.OWN_HEAD, 0));
         held = 0;
+    }
+
+    /** Closes so that the client sees the connection reset. */
+    void reset() {
+        try {
+            socket.setSoLinger(true, 0);
+        } catch (SocketException ignored) {
+            // It closes either way.
+        }
+        close();
     }
 
     boolean isClosed() {

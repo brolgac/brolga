@@ -5,7 +5,7 @@ What to watch for in brolgac 0.3.0, and what to do instead. [Differences from th
 ## Not working yet, or wrong
 
 - US dollars are the only currency. `Currency.getInstance` throws `UnsupportedOperationException` for every other code, including EUR, except `XXX`, which stands for no currency. Print other amounts as a plain number beside the code (#503). For a locale without data, a currency's symbol and display name are its code.
-- HTTPS and TLS sockets work on Linux only, with OpenSSL 3 or 4 on the machine where the program runs. On a Mac, send to a proxy on the same machine that adds TLS (#1179). A program can't bring its own key or trust store, and there is no TLS server (#1103).
+- HTTPS and TLS sockets work on Linux only, with OpenSSL 3 or 4 on the machine where the program runs. On a Mac, send to a proxy on the same machine that adds TLS (#1179). A program can't bring its own key or trust store, and an `HttpsServer` refuses every client (#1103).
 - `HttpClient` speaks HTTP/1.1, also when a program asks for HTTP/2 (#1180). It has no `WebSocket` (#962).
 - The null check is off by default. If you turn it on, many of its reports are about code that is safe, for example where a getter is tested and then called again. Keep the value in a local variable there (#1172).
 - A method marked `@NoAllocation` can't look something up through `Collections.unmodifiableMap`. Use the map itself there (#1177).
