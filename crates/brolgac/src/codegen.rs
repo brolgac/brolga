@@ -2926,16 +2926,20 @@ fn emit_zero_payload_tail(
 }
 
 /// Clears the whole aligned array payload before the caller installs the array header.
-/// Each iteration clears a vector at each end. The header alone holds one vector, so
-/// both stores fit even for an empty array. When the gap shrinks below a vector the
-/// stores can overlap previously cleared bytes, always inside the original payload.
+///
+/// The processor cannot predict a loop over short arrays whose lengths vary, so the first
+/// `STRAIGHT_PAIRS` vectors from each end are cleared without a branch. A store that would lie
+/// beyond the other end of a shorter payload moves to that end and clears the same bytes again.
+/// A loop clears what is left of a longer payload, also from both ends.
 fn emit_zero_array(
     builder: &mut FunctionBuilder,
     arr: ClifValue,
     aligned_payload: ClifValue,
     ptr_ty: ClifType,
 ) {
+    const STRAIGHT_PAIRS: i64 = 3;
     let width = i64::from(types::I64X2.bytes());
+    // The header alone holds one vector, so every store fits even for an empty array.
     assert!(ARRAY_DATA_OFFSET >= width);
     let loop_bb = builder.create_block();
     let done_bb = builder.create_block();
@@ -2945,16 +2949,36 @@ fn emit_zero_array(
     let zero = builder.ins().iconst(types::I64, 0);
     let zeros = builder.ins().splat(types::I64X2, zero);
     let end = builder.ins().iadd(arr, aligned_payload);
-    builder
-        .ins()
-        .jump(loop_bb, &[BlockArg::Value(arr), BlockArg::Value(end)]);
+    let last = builder.ins().iadd_imm_s(end, -width);
+    // Slots have GC_ALIGN alignment, which can be less than a vector.
+    let flags = MemFlagsData::new().with_notrap();
+    builder.ins().store(flags, zeros, arr, 0);
+    builder.ins().store(flags, zeros, last, 0);
+    for pair in 1..STRAIGHT_PAIRS {
+        let left = builder.ins().iadd_imm_s(arr, pair * width);
+        let fits = builder.ins().icmp(IntCC::UnsignedLessThan, left, last);
+        let left = builder.ins().select(fits, left, last);
+        let right = builder.ins().iadd_imm_s(last, -pair * width);
+        let fits = builder.ins().icmp(IntCC::UnsignedGreaterThan, right, arr);
+        let right = builder.ins().select(fits, right, arr);
+        builder.ins().store(flags, zeros, left, 0);
+        builder.ins().store(flags, zeros, right, 0);
+    }
+    let left = builder.ins().iadd_imm_s(arr, STRAIGHT_PAIRS * width);
+    let right = builder.ins().iadd_imm_s(end, -(STRAIGHT_PAIRS * width));
+    let more = builder.ins().icmp(IntCC::UnsignedLessThan, left, right);
+    builder.ins().brif(
+        more,
+        loop_bb,
+        &[BlockArg::Value(left), BlockArg::Value(right)],
+        done_bb,
+        &[],
+    );
 
     builder.switch_to_block(loop_bb);
     let left = builder.block_params(loop_bb)[0];
     let right = builder.block_params(loop_bb)[1];
     let prev = builder.ins().iadd_imm_s(right, -width);
-    // Slots have GC_ALIGN alignment, which can be less than a vector.
-    let flags = MemFlagsData::new().with_notrap();
     builder.ins().store(flags, zeros, left, 0);
     builder.ins().store(flags, zeros, prev, 0);
     let next = builder.ins().iadd_imm_s(left, width);

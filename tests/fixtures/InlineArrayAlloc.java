@@ -230,6 +230,38 @@ public class InlineArrayAlloc {
         return errors;
     }
 
+    /**
+     * Every short length on memory that dead arrays filled, next to arrays that are still in use.
+     * 200 rounds allocate about 3 MB, so the later ones reuse what a collection freed.
+     */
+    static int checkEveryShortLengthOnReusedMemory() {
+        int errors = 0;
+        byte[][] inUse = new byte[16][];
+        int next = 0;
+        for (int round = 0; round < 200; round++) {
+            for (int n = 0; n <= 140; n++) {
+                byte[] a = new byte[n];
+                for (int i = 0; i < n; i++) {
+                    if (a[i] != 0) {
+                        errors++;
+                    }
+                    a[i] = -1;
+                }
+                byte[] oldest = inUse[next];
+                if (oldest != null) {
+                    for (int i = 0; i < oldest.length; i++) {
+                        if (oldest[i] != -1) {
+                            errors++;
+                        }
+                    }
+                }
+                inUse[next] = a;
+                next = (next + 1) % inUse.length;
+            }
+        }
+        return errors;
+    }
+
     static byte[] allocBytes(int n) {
         return new byte[n];
     }
@@ -498,6 +530,8 @@ public class InlineArrayAlloc {
                 + checkByteBoundaries()
                 + ","
                 + checkOtherTypeBoundaries()
+                + ","
+                + checkEveryShortLengthOnReusedMemory()
         );
         checkNegativeLengths();
         exerciseAllocationLoop();
