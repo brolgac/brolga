@@ -88,7 +88,7 @@ class FormError(ValueError):
 
 
 def read_form(text, first, last):
-    """The verdict, reasons and line numbers of an answer, with everything else refused."""
+    """The verdict, reasons and first runs of lines of an answer, with everything else refused or dropped."""
     try:
         form = json.loads(text)
     except ValueError:
@@ -102,11 +102,8 @@ def read_form(text, first, last):
         raise FormError('unknown reason')
     if not isinstance(lines, list) or any(type(n) is not int or not first <= n <= last for n in lines):
         raise FormError('a line outside the method')
-    lines = sorted(set(lines))
-    if len(ranges(lines)) > RANGES_LIMIT:
-        raise FormError('too many lines named')
     # In the order of the list and of the file, so that an answer can't say anything by its order.
-    return verdict, [r for r in REASONS if r in reasons], lines
+    return verdict, [r for r in REASONS if r in reasons], ranges(sorted(set(lines)))[:RANGES_LIMIT]
 
 
 def ranges(lines):
@@ -368,7 +365,7 @@ def judge(model, request, index, scratch, judge_home):
         else:
             verdict, reasons, lines = answer
             print(f'verdict={verdict.replace(" ", "-")} reasons={",".join(reasons)} '
-                  f'lines={",".join(ranges(lines)) or "none"} '
+                  f'lines={",".join(lines) or "none"} '
                   f'{entry["file"]} {signature} sha256={entry["sha256"]} model={MODELS[model]}', flush=True)
 
 
@@ -401,16 +398,32 @@ def disguised(body, number, api_names):
     return body
 
 
+def other_library():
+    """Methods of TeaVM's class library, which has the same classes as OpenJDK's and other authors."""
+    import corpus_lib
+    root = corpus_lib.default_cache() / 'sources/teavm-classlib'
+    for file in sorted(root.rglob('*.java')):
+        source = file.read_text(encoding='utf-8', errors='replace')
+        if 'openjdk' in source[:8192].lower() or 'GNU General Public' in source[:8192]:
+            continue
+        lexed = guard.tokens(source)
+        for _name, _signature, _digest, _first, _last, span in guard.methods(source):
+            yield tuple(word for word, _line in lexed[span[0]:span[1] + 1])
+
+
 def cases(index, wanted):
-    """Half copies of OpenJDK's methods and half independent ones, all above their cutoff and all disguised alike."""
+    """`wanted` methods of each group, all above their cutoff and all disguised alike: copies of OpenJDK's,
+    methods of other programs, and methods of another library with the same classes."""
     rng = random.Random(287)
-    copies = [(tuple(index.raw_bodies[n]), index.names[n]) for n in range(len(index.bodies))
-              if index.kinds[n] == 'method' and 40 <= len(index.bodies[n]) <= 400]
     projects = guard.CORPUS_HELDOUT + guard.CORPUS_VALIDATION
-    others = [(tuple(body), None) for *_from, body in guard.independent_methods(raw=True, projects=projects)
-              if 40 <= len(body) <= 400]
+    pools = {'copy': [(tuple(index.raw_bodies[n]), index.names[n]) for n in range(len(index.bodies))
+                      if index.kinds[n] == 'method'],
+             'program': [(tuple(body), None)
+                         for *_from, body in guard.independent_methods(raw=True, projects=projects)],
+             'library': [(body, None) for body in other_library()]}
     result = []
-    for group, pool in (('copy', copies), ('independent', others)):
+    for group, pool in pools.items():
+        pool = [(body, origin) for body, origin in pool if 40 <= len(body) <= 400]
         rng.shuffle(pool)
         found = 0
         for body, origin in pool:
@@ -425,9 +438,9 @@ def cases(index, wanted):
             result.append((group, 'renamed' if found % 2 else 'combined', len(planted), score, foreign,
                            layout(('int', 'planted', '(', ')') + tuple(changed))))
             found += 1
-            if found == wanted // 2:
+            if found == wanted:
                 break
-        if found != wanted // 2:
+        if found != wanted:
             raise ValueError('too few methods for the test')
     rng.shuffle(result)
     return result
@@ -439,7 +452,7 @@ def measure(model, index, scratch, judge_home, wanted, blind):
     questions = [(prompt(text, 'planted()', 1, len(text.splitlines()), texts.get(foreign, ''), '', blind),
                   1, len(text.splitlines())) for *_rest, foreign, text in chosen]
     answers = ask_all(model, questions, judge_home)
-    right = {'copy': 0, 'independent': 0}
+    right = dict.fromkeys(('copy', 'program', 'library'), 0)
     for number, ((group, kind, length, score, _foreign, _text), answer) in enumerate(zip(chosen, answers), 1):
         said = answer if isinstance(answer, str) else answer[0]
         right[group] += said == ('write again' if group == 'copy' else 'keep')
@@ -447,12 +460,14 @@ def measure(model, index, scratch, judge_home, wanted, blind):
         print(f'case={number} {group} {kind} tokens={length} score={score} answer={said.replace(" ", "-")} {reasons}',
               flush=True)
     for group, count in right.items():
-        print(f'{MODELS[model]} {"without" if blind else "with"} source: {group} {count} of {wanted // 2} right', flush=True)
+        print(f'{MODELS[model]} {"without" if blind else "with"} source: {group} {count} of {wanted} right', flush=True)
 
 
 def selftest():
     good = '{"verdict": "write again", "reasons": ["trick", "order"], "lines": [7, 5, 6, 5]}'
-    assert read_form(good, 5, 9) == ('write again', ['order', 'trick'], [5, 6, 7])
+    assert read_form(good, 5, 9) == ('write again', ['order', 'trick'], ['5-7'])
+    many = '{"verdict": "keep", "reasons": ["common"], "lines": [9, 7, 5, 3, 1]}'
+    assert read_form(many, 1, 9)[2] == ['1', '3', '5'], 'more runs than the limit'
     assert ranges([5, 6, 7, 9]) == ['5-7', '9'] and ranges([]) == []
     for bad in ('int x = 1;', '[]', '{"verdict": "keep"}',
                 '{"verdict": "keep", "reasons": ["common"], "lines": [], "note": "text"}',
@@ -463,7 +478,6 @@ def selftest():
                 '{"verdict": "keep", "reasons": ["common"], "lines": [10]}',
                 '{"verdict": "keep", "reasons": ["common"], "lines": [true]}',
                 '{"verdict": "keep", "reasons": ["common"], "lines": ["5"]}',
-                '{"verdict": "keep", "reasons": ["common"], "lines": [1, 3, 5, 7]}',
                 '{"verdict": ["keep"], "reasons": ["common"], "lines": []}',
                 '{"verdict": "keep", "reasons": [["common"]], "lines": []}'):
         try:
@@ -505,7 +519,7 @@ def main():
     test = commands.add_parser('measure')
     test.add_argument('model', choices=MODELS)
     test.add_argument('--without-source', action='store_true')
-    test.add_argument('--cases', type=int, default=40)
+    test.add_argument('--cases', type=int, default=20)
     commands.add_parser('selftest')
     args = parser.parse_args()
     request = None

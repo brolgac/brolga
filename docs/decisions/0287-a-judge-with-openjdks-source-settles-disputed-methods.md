@@ -14,12 +14,18 @@ The comparison with OpenJDK (0177) flags methods of our library that look like O
 The fourth judge works under these rules:
 
 1. It runs on the machine and under the account that keeps the source. Its container shows it no other files, and its only network is its model's own service.
-2. Its answer is a form with a verdict, reasons from a fixed list and line numbers of our method. `scripts/guards/source_judge.py` refuses everything else and prints only the form. It also refuses methods of more than 400 lines and answers that name more than three runs of lines, so that line numbers can't carry text.
+2. Its answer is a form with a verdict, reasons from a fixed list and line numbers of our method. `scripts/guards/source_judge.py` refuses everything else and prints only the form. It refuses methods of more than 400 lines and prints at most three runs of lines, so that line numbers can't carry text.
 3. Its session log stays in that account. Only the owner can read it. No author, reviewer or other judge does.
 4. It never writes or reviews code, and it starts anew for each method.
 5. Its model comes from another company than the method's author.
 
-It decides nothing until it has passed a test with 40 methods. 20 are OpenJDK's own with changed names, added statements and, in half of them, changed steps and branches. 20 are independent code that the comparison flags, disguised in the same way. It has to get at least 18 of each right.
+It decides nothing until it has passed a test with 60 methods, disguised in the same way: other names, added statements and, in half of them, changed steps and branches.
+
+- 20 are OpenJDK's own.
+- 20 come from independent programs, and the comparison flags them.
+- 20 come from TeaVM's class library, and the comparison flags them. This library has the same classes as OpenJDK's and other authors.
+
+It has to get at least 18 of each group right.
 
 ## Context
 
@@ -51,6 +57,7 @@ From 2026-12-23 to 2027-01-01 the three judges read 1,468 texts of methods:
 
 - Until now, no person or model of this project had OpenJDK's source open. Now it is that nobody who writes or reviews our code has.
 - The source goes to the service of the judge's model as part of the question.
+- A method of TeaVM's library could itself come from OpenJDK without anyone knowing. Then the test counts a right answer as wrong.
 - The test's copies are made by a program. A model that recalls OpenJDK changes more than a program does, so the real judgement is harder than the test.
 
 ## What would reopen it
