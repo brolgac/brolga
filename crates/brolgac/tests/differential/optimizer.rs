@@ -5672,6 +5672,11 @@ fn constant_floating_comparisons_and_clamp_bounds_match_the_jvm() {
 }
 
 #[test]
+fn comparisons_kept_as_booleans_match_openjdk() {
+    assert_fixture_parity_all_modes("BooleanComparisons", &[]);
+}
+
+#[test]
 fn comparisons_answered_by_a_branch_hold_only_where_it_does() {
     let (_, opt) = assert_fixture_parity_keeping_every_body("AnsweredComparisons");
     if optimizer_runs() {
