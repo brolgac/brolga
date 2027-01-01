@@ -2154,6 +2154,33 @@ fn a_list_of_unknown_kind_is_tested_for_array_list_before_the_call() {
     assert_eq!(sum.matches("jrt.class_switch").count(), 1, "{sum}");
 }
 
+/// The cursor is scalar replaced in the copy. The original still asks the list and its iterator.
+#[test]
+fn a_for_each_loop_tests_the_list_once_and_needs_no_array_list_cursor() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("GuessedIterators");
+    if !optimizer_runs() {
+        return;
+    }
+    for method in ["sum", "first", "prefix"] {
+        let name = format!("jm_GuessedIterators__{method}_");
+        let ir = extract_func_ir(opt.java_ir(), &name);
+        assert_eq!(ir.matches("java.has_class").count(), 1, "{ir}");
+        assert!(
+            ir.lines()
+                .any(|line| line.contains("java.has_class")
+                    && line.contains("\"java/util/ArrayList\"")),
+            "{ir}"
+        );
+        assert!(ir.contains("java.array_get"), "{ir}");
+        assert!(!ir.contains("ArrayList$Cursor"), "{ir}");
+        let lowered = extract_func_ir(opt.jrt_ir(), &name);
+        assert_eq!(lowered.matches("jrt.itable_call").count(), 3, "{lowered}");
+    }
+    // The iterator survives the loop and can be read at either exit.
+    let after = extract_func_ir(opt.java_ir(), "jm_GuessedIterators__after_");
+    assert!(!after.contains("java.has_class"), "{after}");
+}
+
 /// A program with maps that look up in their own way keeps the choice at each call.
 #[test]
 fn a_map_with_a_lookup_of_its_own_is_asked_as_on_openjdk() {
