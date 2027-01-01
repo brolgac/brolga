@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import brolga.internal.InlineOften;
 import java.io.Serializable;
 import java.util.NoSuchElementException;
 import java.util.Objects;
@@ -73,6 +74,7 @@ public final class TemplateCollections {
         }
 
         @Override
+        @InlineOften
         public T get(int index) {
             // By probe, one element refuses as a list does, and other sizes as the array does.
             if (list.length == 1) {
@@ -82,6 +84,7 @@ public final class TemplateCollections {
         }
 
         @Override
+        @InlineOften
         public int size() {
             return list.length;
         }

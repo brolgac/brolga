@@ -40,11 +40,6 @@ use pliron::{
         types::{IntegerType, Signedness},
     },
     context::{Context, Ptr},
-    irbuild::{
-        cloning::{IrMapping, clone_blocks_into},
-        listener::DummyListener,
-        rewriter::IRRewriter,
-    },
     linked_list::{ContainsLinkedList, LinkedList},
     op::Op,
     operation::Operation,
@@ -59,7 +54,7 @@ use crate::opt::{
     decisions::DecisionLog,
     domtree::DomTree,
     func_has_op, locals_end,
-    peel::{retarget, work},
+    peel::{copy_blocks, is_handler, retarget, work},
     unwrap_upcast,
 };
 
@@ -192,7 +187,7 @@ impl Loop<'_> {
 
     /// The tests and accesses of this loop, or `None` when it does not qualify.
     fn plan(&self, ctx: &Context, dom: &DomTree) -> Option<Plan> {
-        if self.header.deref(ctx).arguments().next().is_some() || self.is_handler(ctx) {
+        if self.header.deref(ctx).arguments().next().is_some() || is_handler(ctx, self.header) {
             return None;
         }
         // Reject loops with no stable checked array before following inlining's block chain.
@@ -360,17 +355,6 @@ impl Loop<'_> {
         (!self.defines(ctx, arr)).then_some(Bound::Length(arr))
     }
 
-    fn is_handler(&self, ctx: &Context) -> bool {
-        self.header.preds(ctx).into_iter().any(|pred| {
-            let term = pred
-                .deref(ctx)
-                .get_terminator(ctx)
-                .expect("a predecessor ends in a terminator");
-            Operation::is_op::<JavaCheckExceptionOp>(term, ctx)
-                && term.deref(ctx).get_successor(1) == self.header
-        })
-    }
-
     /// A value of the loop that code outside it reads would have two definitions once the loop
     /// is copied. Stores each to a slot of its own where it is defined, and has every reader
     /// outside load it. Returns `false`, changing nothing, when one cannot be stored there.
@@ -466,27 +450,11 @@ impl Loop<'_> {
             .filter(|pred| !self.body.contains(pred))
             .collect();
         let region = func.get_region(ctx);
-        let mut mapping = IrMapping::new();
-        let mut rewriter = IRRewriter::<DummyListener>::default();
-        clone_blocks_into(self.blocks, region, ctx, &mut rewriter, &mut mapping);
-        let copy_of = |op| {
-            mapping
-                .lookup_op(op)
-                .expect("every op of the loop is copied")
-        };
-        for &bb in self.blocks {
-            let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-            for op in ops {
-                let copy = copy_of(op);
-                provenance.replace(op, copy);
-                // The loop as it was is where findings stand; its copy is no place of its own.
-                if log.is_on() {
-                    log.peeled.insert(copy);
-                }
-            }
-        }
+        let mapping = copy_blocks(ctx, func, self.blocks, provenance, log);
         for &access in &plan.accesses {
-            let copy = copy_of(access);
+            let copy = mapping
+                .lookup_op(access)
+                .expect("every op of the loop is copied");
             if let Some(get) = Operation::get_op::<JavaArrayGetOp>(copy, ctx) {
                 get.set_inbounds(ctx, true);
                 get.set_nonnull(ctx, true);

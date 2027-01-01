@@ -100,6 +100,9 @@ pub fn clear_cache() {
     CACHE.with_borrow_mut(FxHashMap::clear);
 }
 
+/// The header and body of a natural loop.
+pub(super) type NaturalLoop = (Ptr<BasicBlock>, FxHashSet<Ptr<BasicBlock>>);
+
 /// Dominator tree computed over the reachable CFG of a single `FuncOp`.
 #[derive(Debug, PartialEq)]
 pub struct DomTree {
@@ -277,7 +280,7 @@ impl DomTree {
     }
 
     /// [`Self::natural_loops`], each with its header.
-    pub fn loops_by_header(&self) -> Vec<(Ptr<BasicBlock>, FxHashSet<Ptr<BasicBlock>>)> {
+    pub fn loops_by_header(&self) -> Vec<NaturalLoop> {
         let mut loops = Vec::new();
         for &header in &self.rpo {
             let mut body: FxHashSet<Ptr<BasicBlock>> = FxHashSet::default();
@@ -302,12 +305,17 @@ impl DomTree {
 
     /// The number of natural loops that hold each reachable block.
     pub fn loop_depths(&self) -> FxHashMap<Ptr<BasicBlock>, u32> {
+        self.depths_for(&self.loops_by_header())
+    }
+
+    /// Reuse the loop bodies when a pass also needs the depths.
+    pub(super) fn depths_for(&self, loops: &[NaturalLoop]) -> FxHashMap<Ptr<BasicBlock>, u32> {
         let mut depths: FxHashMap<Ptr<BasicBlock>, u32> =
             self.rpo.iter().map(|&bb| (bb, 0)).collect();
-        for body in self.natural_loops() {
+        for (_, body) in loops {
             for bb in body {
                 *depths
-                    .get_mut(&bb)
+                    .get_mut(bb)
                     .expect("a loop holds only reachable blocks") += 1;
             }
         }

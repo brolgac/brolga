@@ -2117,6 +2117,38 @@ fn a_map_of_unknown_kind_is_tested_for_two_kinds_before_the_call() {
     assert!(!many.contains("HashMap__get___28"), "{many}");
 }
 
+/// The size and element calls on a stable list share their class tests. Other lists and null
+/// keep the dispatched calls.
+#[test]
+fn a_list_of_unknown_kind_is_tested_for_array_list_before_the_call() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("GuessedLists");
+    if !optimizer_runs() {
+        return;
+    }
+    for method in [
+        "_parameter_",
+        "_throughAbstractList_",
+        "_component_",
+        "_sum_",
+    ] {
+        let ir = extract_func_ir(opt.java_ir(), &format!("jm_GuessedLists_{method}"));
+        let tests = |line: &&str| {
+            line.contains("java.has_class") && line.contains("\"java/util/ArrayList\"")
+        };
+        assert!(ir.lines().any(|line| tests(&line)), "{method}:\n{ir}");
+        for call in ["ArrayList__get___28", "ArrayList__size___28"] {
+            assert!(!ir.contains(call), "{method} calls {call}:\n{ir}");
+        }
+    }
+    // The numeric loop fits the copy budget even with the call that can clear the list.
+    let sum = extract_func_ir(opt.java_ir(), "jm_GuessedLists__sum_");
+    assert_eq!(sum.matches("java.has_class").count(), 2, "{sum}");
+    // Only the fallback needs to check that the receiver implements List.
+    assert_eq!(sum.matches("java.check_receiver").count(), 1, "{sum}");
+    let sum = extract_func_ir(opt.jrt_ir(), "jm_GuessedLists__sum_");
+    assert_eq!(sum.matches("jrt.class_switch").count(), 1, "{sum}");
+}
+
 /// A program with maps that look up in their own way keeps the choice at each call.
 #[test]
 fn a_map_with_a_lookup_of_its_own_is_asked_as_on_openjdk() {

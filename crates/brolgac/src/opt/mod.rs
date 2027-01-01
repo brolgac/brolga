@@ -563,6 +563,7 @@ pub fn optimize_java_module(
                     &reach.instantiated,
                     provenance,
                     &often,
+                    log,
                 ) > 0
             {
                 verify_pass(ctx, module, config, Pass::Devirtualize)?;

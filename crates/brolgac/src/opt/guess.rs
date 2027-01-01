@@ -9,8 +9,13 @@
 //! [`MAX_CLASSES`] for a call. A superclass comes before its subclasses, which are the more special
 //! ones. That needs no fact about the program. A wrong guess costs the test.
 //!
-//! Bounds: each block is read once. A caller gets at most [`MAX_TESTS`] tests, for its deepest
-//! calls, so what splitting its blocks moves is linear in its size.
+//! When several calls in a small innermost loop test the same invariant receiver for the same
+//! classes, test it on entry instead. Each match runs a copy with those calls made direct.
+//! Only the class is invariant. The calls and their checks stay where they were in the loop.
+//!
+//! Bounds: at most [`MAX_TESTS`] guesses for the deepest calls. Only original loops are visited,
+//! at most [`MAX_TESTS`] bodies are scanned for copying, and [`MAX_COPIED_OPS`] bounds the copies.
+//! After loop discovery the work is linear in the caller's size.
 
 use std::{cmp::Reverse, collections::BTreeMap};
 
@@ -40,9 +45,11 @@ use rustc_hash::FxHashSet;
 
 use crate::opt::{
     OpProvenance, cha,
-    domtree::DomTree,
+    decisions::DecisionLog,
+    domtree::{DomTree, NaturalLoop},
     inline,
-    often::{Often, Sites},
+    often::Often,
+    peel,
 };
 
 /// The most tests in one caller. A copied lookup takes up to six of the
@@ -53,6 +60,16 @@ const MAX_TESTS: usize = 16;
 /// The most classes to test for in front of one call. `opt::class_switch` makes the tests load the
 /// object's class once, so the second is one comparison.
 const MAX_CLASSES: usize = 2;
+
+/// As in peeling, count work without proof checks. Large loops spend less on the tests.
+const MAX_LOOP_OPS: usize = 40;
+const MAX_COPIED_OPS: usize = 160;
+
+struct Guess<'a> {
+    block: Ptr<BasicBlock>,
+    call: Ptr<Operation>,
+    classes: Vec<&'a String>,
+}
 
 /// The classes whose methods ask to be copied, by the method's name and descriptor.
 type Asking = BTreeMap<(String, String), Vec<String>>;
@@ -66,6 +83,7 @@ pub(super) fn run_guess(
     instantiated: &FxHashSet<String>,
     provenance: &mut OpProvenance<'_>,
     often: &Often,
+    log: &mut DecisionLog,
 ) -> usize {
     let mut funcs: Vec<(String, FuncOp)> = Vec::new();
     let mut asking = Asking::new();
@@ -93,24 +111,55 @@ pub(super) fn run_guess(
     let mut guessed = 0;
     for (sym, func) in funcs {
         let sites = often.sites(provenance, &sym);
-        let found = guesses(ctx, func, metadata, &asking, &defined, sites);
-        for (call, class) in found {
-            test_receiver(ctx, call, &class, metadata, &defined, provenance);
-            guessed += 1;
+        // In a cold library method even the sites inside loops get no guesses.
+        if !sites.can_run_often() {
+            continue;
+        }
+        let mut found = guesses(ctx, func, metadata, &asking, &defined);
+        // The inliner copies nothing into a caller this large.
+        let too_large =
+            || inline::count_func_ops(ctx, func, true) >= inline::MAX_REQUESTED_CALLER_OPS;
+        if found.is_empty() || too_large() {
+            continue;
+        }
+        let dom = DomTree::build(ctx, func);
+        let loops = dom.loops_by_header();
+        let depths = dom.depths_for(&loops);
+        let depth = |g: &Guess| depths.get(&g.block).copied().unwrap_or(0);
+        found.retain(|g| sites.runs_often(depth(g)));
+        found.sort_by_key(|g| Reverse(depth(g)));
+        let mut remaining = MAX_TESTS;
+        found.retain_mut(|guess| {
+            guess.classes.truncate(remaining);
+            remaining -= guess.classes.len();
+            !guess.classes.is_empty()
+        });
+        if found.len() > 1 && !loops.is_empty() {
+            let caller = CallerLoops {
+                func,
+                dom: &dom,
+                loops,
+            };
+            guessed += unswitch(ctx, caller, &mut found, metadata, &defined, provenance, log);
+        }
+        for Guess { call, classes, .. } in found {
+            for class in classes {
+                test_receiver(ctx, call, class, metadata, &defined, provenance);
+                guessed += 1;
+            }
         }
     }
     guessed
 }
 
-/// The calls of `func` to put a test in front of, each with the class to test for.
-fn guesses(
+/// The calls of `func` to put tests in front of, each with the classes to test for.
+fn guesses<'a>(
     ctx: &Context,
     func: FuncOp,
     metadata: &ProgramMetadata,
-    asking: &Asking,
+    asking: &'a Asking,
     defined: &FxHashSet<String>,
-    sites: Sites,
-) -> Vec<(Ptr<Operation>, String)> {
+) -> Vec<Guess<'a>> {
     let mut found = Vec::new();
     for bb in func.get_region(ctx).deref(ctx).iter(ctx) {
         for op in bb.deref(ctx).iter(ctx) {
@@ -141,26 +190,112 @@ fn guesses(
             };
             fitting.sort_by_key(|class| (supers(class), *class));
             fitting.truncate(MAX_CLASSES);
-            found.extend(fitting.into_iter().map(|class| (bb, op, class.clone())));
+            found.push(Guess {
+                block: bb,
+                call: op,
+                classes: fitting,
+            });
         }
     }
-    // The inliner copies nothing into a caller this large.
-    let too_large = || inline::count_func_ops(ctx, func, true) >= inline::MAX_REQUESTED_CALLER_OPS;
-    if found.is_empty() || too_large() {
-        return Vec::new();
-    }
-    let depths = DomTree::build(ctx, func).loop_depths();
-    let mut found: Vec<(u32, Ptr<Operation>, String)> = found
-        .into_iter()
-        .map(|(bb, op, class)| (depths.get(&bb).copied().unwrap_or(0), op, class))
-        .filter(|&(depth, ..)| sites.runs_often(depth))
-        .collect();
-    found.sort_by_key(|&(depth, ..)| Reverse(depth));
-    found.truncate(MAX_TESTS);
     found
-        .into_iter()
-        .map(|(_, op, class)| (op, class))
-        .collect()
+}
+
+struct CallerLoops<'a> {
+    func: FuncOp,
+    dom: &'a DomTree,
+    loops: Vec<NaturalLoop>,
+}
+
+/// Takes the guesses shared at loop entry out of `found`. Returns the number of tests made.
+fn unswitch(
+    ctx: &mut Context,
+    caller: CallerLoops<'_>,
+    found: &mut Vec<Guess<'_>>,
+    metadata: &ProgramMetadata,
+    defined: &FxHashSet<String>,
+    provenance: &mut OpProvenance<'_>,
+    log: &mut DecisionLog,
+) -> usize {
+    let CallerLoops { func, dom, loops } = caller;
+    let headers: FxHashSet<_> = loops.iter().map(|(header, _)| *header).collect();
+    let mut room = MAX_COPIED_OPS;
+    let mut tests = 0;
+    for (header, body) in loops {
+        if header == dom.entry
+            || body.len() > MAX_LOOP_OPS
+            || body.iter().any(|&bb| bb != header && headers.contains(&bb))
+        {
+            continue;
+        }
+        let calls: Vec<_> = found.iter().filter(|g| body.contains(&g.block)).collect();
+        let [first, _, ..] = calls.as_slice() else {
+            continue;
+        };
+        let receiver = first.call.deref(ctx).get_operand(0);
+        let definition = receiver
+            .get_parent_block(ctx)
+            .expect("a receiver has a defining block");
+        if body.contains(&definition)
+            || calls
+                .iter()
+                .any(|g| g.classes != first.classes || g.call.deref(ctx).get_operand(0) != receiver)
+            || header.deref(ctx).arguments().next().is_some()
+            || peel::is_handler(ctx, header)
+        {
+            continue;
+        }
+        // Copy in reverse postorder so that block placement never depends on hashing.
+        let blocks: Vec<_> = dom
+            .rpo
+            .iter()
+            .copied()
+            .filter(|b| body.contains(b))
+            .collect();
+        let size: usize = blocks.iter().map(|&b| peel::work(ctx, b)).sum();
+        if size > MAX_LOOP_OPS
+            || size * first.classes.len() > room
+            || peel::values_escape(ctx, &blocks, &body)
+        {
+            continue;
+        }
+        room -= size * first.classes.len();
+
+        // Build the chain from its last miss. Even a null receiver takes the original loop.
+        let entering = header.preds(ctx);
+        let mut miss = header;
+        for class in first.classes.iter().rev() {
+            let mapping = peel::copy_blocks(ctx, func, &blocks, provenance, log);
+            for guess in &calls {
+                let copy = mapping
+                    .lookup_op(guess.call)
+                    .expect("the loop contains the call");
+                cha::devirtualize_for_class(ctx, copy, class, true, metadata, defined, provenance)
+                    .expect("the class says which method runs");
+            }
+            let copy_header = mapping
+                .lookup_block(header)
+                .expect("a loop copy has a header");
+            // The successful edge alone enters this block, so its type fact dominates the loop.
+            let matched = BasicBlock::new(ctx, None, vec![]);
+            matched.insert_before(ctx, copy_header);
+            JavaBrOp::new(ctx, copy_header, vec![])
+                .get_operation()
+                .insert_at_back(matched, ctx);
+            let test = BasicBlock::new(ctx, None, vec![]);
+            test.insert_before(ctx, miss);
+            branch_on_class(ctx, first.call, class, test, matched, miss, provenance);
+            miss = test;
+            tests += 1;
+        }
+        let mut seen = FxHashSet::default();
+        for pred in entering {
+            if !body.contains(&pred) && seen.insert(pred) {
+                peel::retarget(ctx, pred, header, miss);
+            }
+        }
+        found.retain(|g| !body.contains(&g.block));
+    }
+    tests
 }
 
 /// The class or interface, name and descriptor that the dispatched call `op` names.
@@ -237,7 +372,20 @@ fn test_receiver(
         provenance.replace(call, join);
     }
 
-    let test = JavaHasClassOp::new(ctx, args[0], class);
+    branch_on_class(ctx, call, class, before, matched, other, provenance);
+}
+
+fn branch_on_class(
+    ctx: &mut Context,
+    call: Ptr<Operation>,
+    class: &str,
+    before: Ptr<BasicBlock>,
+    matched: Ptr<BasicBlock>,
+    other: Ptr<BasicBlock>,
+    provenance: &mut OpProvenance<'_>,
+) {
+    let receiver = call.deref(ctx).get_operand(0);
+    let test = JavaHasClassOp::new(ctx, receiver, class);
     test.get_operation().insert_at_back(before, ctx);
     provenance.replace(call, test.get_operation());
     let condition = test.get_result(ctx);

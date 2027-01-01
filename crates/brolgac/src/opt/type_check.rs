@@ -9,10 +9,10 @@ use brolga_frontend::{
         ElemKind, JavaArrayGetOp, JavaArraySetOp, JavaBrOp, JavaCastProofCheckOp, JavaCheckCastOp,
         JavaCheckExceptionOp, JavaCheckReceiverOp, JavaCmpPred, JavaCondBrOp, JavaConstClassOp,
         JavaConstIntOp, JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp,
-        JavaGetFieldOp, JavaGetStaticOp, JavaICmpOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp,
-        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp,
-        JavaLocalLoadOp, JavaLocalStoreOp, JavaNewArrayOp, JavaNewOp, JavaRefCmpOp, JavaRefType,
-        JavaSwitchOp, JavaUpcastOp,
+        JavaGetFieldOp, JavaGetStaticOp, JavaHasClassOp, JavaICmpOp, JavaInstanceOfFoldCheckOp,
+        JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp,
+        JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaNewArrayOp, JavaNewOp,
+        JavaRefCmpOp, JavaRefType, JavaSwitchOp, JavaUpcastOp,
     },
 };
 use pliron::{
@@ -1003,8 +1003,8 @@ fn extract_nonnull_branch_fact(ctx: &Context, cond: Value, taken_true: bool) -> 
     is_nonnull_edge.then_some(obj)
 }
 
-/// Recognizes both direct `cond_br (instanceof obj, T)` and `javac`'s lowered
-/// `cond_br (icmp eq/ne (instanceof obj, T), 0)` on the branch where `instanceof` holds.
+/// A successful class test proves `instanceof`, as does the true side of a direct
+/// `instanceof` or its comparison with zero.
 pub(crate) fn extract_instanceof_branch_fact(
     ctx: &Context,
     cond: Value,
@@ -1041,6 +1041,8 @@ pub(crate) fn extract_instanceof_branch_fact(
         if proves_true {
             return Some((io_op.deref(ctx).get_operand(0), io.target(ctx)));
         }
+    } else if taken_true && let Some(test) = Operation::get_op::<JavaHasClassOp>(cond_op, ctx) {
+        return Some((cond_op.deref(ctx).get_operand(0), test.class(ctx)));
     }
     None
 }
