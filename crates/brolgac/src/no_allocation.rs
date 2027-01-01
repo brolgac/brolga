@@ -2595,6 +2595,7 @@ mod tests {
         ("jrt_class_for_meta", "JavaConstClassOp"),
         ("jrt_concat", "JavaInvokeStaticOp"),
         ("jrt_concat_fp", "JavaInvokeStaticOp"),
+        ("jrt_concat_pattern", "JavaInvokeStaticOp"),
         ("jrt_enum_label", "JavaEnumLabelOp"),
         ("jrt_init_class", "JavaInitClassOp"),
         // The receiver check before an interface call finds what this would.

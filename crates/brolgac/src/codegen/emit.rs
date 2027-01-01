@@ -4215,6 +4215,64 @@ impl EmitCranelift for JrtInstanceOfFoldCheckOp {
     }
 }
 
+/// Three variable values with a run of literal text before, between or after them.
+fn concat_pattern(
+    op: &crate::jrt_dialect::JrtConcatOp,
+    ctx: &Context,
+    kinds: &[brolga_frontend::descriptor::JvmType],
+) -> Option<(brolga_rt::ConcatPattern, [usize; 3], Vec<u8>)> {
+    use brolga_frontend::descriptor::JvmType;
+    if !(4..=7).contains(&kinds.len()) {
+        return None;
+    }
+    let mut pattern = brolga_rt::ConcatPattern {
+        literals: [0; 4],
+        integers: [false; 3],
+    };
+    let mut indices = [0; 3];
+    let mut bytes = Vec::new();
+    let mut count = 0;
+    for (i, kind) in kinds.iter().enumerate() {
+        let integer = match kind {
+            JvmType::Reference(_) => {
+                if let Some(source) = op.get_operation().deref(ctx).get_operand(i).defining_op()
+                    && let Some(literal) = Operation::get_op::<JrtConstStringOp>(source, ctx)
+                {
+                    let units = literal.units(ctx);
+                    pattern.literals[count] =
+                        pattern.literals[count].checked_add(u8::try_from(units.len()).ok()?)?;
+                    bytes.extend(units.into_iter().flat_map(u16::to_le_bytes));
+                    continue;
+                }
+                false
+            }
+            JvmType::Long | JvmType::Int => true,
+            _ => return None,
+        };
+        *indices.get_mut(count)? = i;
+        pattern.integers[count] = integer;
+        count += 1;
+    }
+    (count == 3 && !bytes.is_empty()).then_some((pattern, indices, bytes))
+}
+
+/// The literal of one unit between two strings. Passed as a `char`, it takes the runtime's short path.
+fn unit_between_strings(
+    op: &crate::jrt_dialect::JrtConcatOp,
+    ctx: &Context,
+    kinds: &[brolga_frontend::descriptor::JvmType],
+) -> Option<u16> {
+    use brolga_frontend::descriptor::JvmType::Reference;
+    let [Reference(_), Reference(_), Reference(_)] = kinds else {
+        return None;
+    };
+    let source = op.get_operation().deref(ctx).get_operand(1).defining_op()?;
+    let literal = Operation::get_op::<JrtConstStringOp>(source, ctx)?;
+    <[u16; 1]>::try_from(literal.units(ctx))
+        .ok()
+        .map(|[unit]| unit)
+}
+
 #[op_interface_impl]
 impl EmitCranelift for crate::jrt_dialect::JrtConcatOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
@@ -4222,15 +4280,48 @@ impl EmitCranelift for crate::jrt_dialect::JrtConcatOp {
         use brolga_rt::{ConcatKind, ConcatPiece};
         use std::mem::{offset_of, size_of};
         let values = cx.operands(self);
+        let signature = self.signature(cx.ctx);
+        let ptr_ty = cx.ptr_ty();
+        if let Some((pattern, indices, bytes)) = concat_pattern(self, cx.ctx, &signature.params) {
+            let mut desc = DataDescription::new();
+            desc.set_align(align_of::<u16>() as u64);
+            desc.define(bytes.into_boxed_slice());
+            let data = cx.module.declare_local_data()?;
+            cx.module.define_data(data, &desc)?;
+            let literals = cx.data_address(data);
+            let size = size_of::<brolga_rt::ConcatValue>();
+            let slot = cx.concat_slot(u32::try_from(indices.len() * size).expect("three values"));
+            for (i, index) in indices.into_iter().enumerate() {
+                let value = if matches!(signature.params[index], JvmType::Int) {
+                    cx.builder.ins().sextend(types::I64, values[index])
+                } else {
+                    values[index]
+                };
+                cx.builder.ins().stack_store(
+                    ptr_ty,
+                    value,
+                    slot,
+                    i32::try_from(i * size).expect("bounded offset"),
+                );
+            }
+            let args = cx.builder.ins().stack_addr(ptr_ty, slot, 0);
+            let layout = cx.builder.ins().iconst(types::I64, pattern.encode());
+            let result =
+                cx.call_runtime_helper("jrt_concat_pattern", &[args, literals, layout], ptr_ty)?;
+            cx.mark_may_have_thrown();
+            cx.bind(self.get_result(cx.ctx), result);
+            return Ok(());
+        }
         let size = size_of::<ConcatPiece>();
         let slot = cx.concat_slot(u32::try_from(size * values.len()).expect("a bounded array"));
-        let ptr_ty = cx.ptr_ty();
-        for (i, (&value, kind)) in values
-            .iter()
-            .zip(&self.signature(cx.ctx).params)
-            .enumerate()
-        {
+        let between = unit_between_strings(self, cx.ctx, &signature.params);
+        for (i, (&value, kind)) in values.iter().zip(&signature.params).enumerate() {
+            let unit = between.filter(|_| i == 1);
+            let value = unit.map_or(value, |unit| {
+                cx.builder.ins().iconst(types::I32, i64::from(unit))
+            });
             let tag = match kind {
+                _ if unit.is_some() => ConcatKind::Char,
                 JvmType::Reference(_) => ConcatKind::String,
                 JvmType::Boolean => ConcatKind::Boolean,
                 JvmType::Char => ConcatKind::Char,
@@ -4276,8 +4367,7 @@ impl EmitCranelift for crate::jrt_dialect::JrtConcatOp {
             types::I32,
             i64::try_from(values.len()).expect("bounded count"),
         );
-        let floats = self
-            .signature(cx.ctx)
+        let floats = signature
             .params
             .iter()
             .any(|kind| matches!(kind, JvmType::Float | JvmType::Double));

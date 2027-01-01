@@ -4472,6 +4472,56 @@ pub(crate) use references::{
 /// it, and every other byte of the header is 0.
 pub const FRAME_HEADER_WORD: u64 = SLOT_MARKED as u64;
 
+/// Allocates a string for a fill that cannot collect. Only a free-list miss needs roots.
+///
+/// # Safety
+/// The caller fills all units before any further allocation. `roots` lists the live input strings.
+pub(crate) unsafe fn alloc_concat<const N: usize>(
+    len: usize,
+    roots: impl FnOnce() -> [*mut JrtObjectHeader; N],
+) -> *mut JrtObjectHeader {
+    let mut obj = ptr::null_mut();
+    if len <= MAX_STRING_LENGTH {
+        let size = STRING_PAYLOAD_OFFSET + len * size_of::<u16>();
+        obj = pop_free_slot::<false>(size);
+        poison_unfilled(obj, size);
+    }
+    if obj.is_null() {
+        obj = alloc_concat_slow(len, roots());
+        if obj.is_null() {
+            return obj;
+        }
+    }
+    // SAFETY: Fresh allocation with space for the header, units, and aligned padding.
+    unsafe {
+        clear_string_padding(obj, len);
+        write_string_header(obj, with_gc(|state| string_meta(state)), len);
+    }
+    obj
+}
+
+/// `alloc_concat` without a free slot: it may collect, and throws when the string cannot be made.
+#[cold]
+#[inline(never)]
+fn alloc_concat_slow<const N: usize>(
+    len: usize,
+    roots: [*mut JrtObjectHeader; N],
+) -> *mut JrtObjectHeader {
+    let entry_fp = current_frame_pointer();
+    with_gc_roots(roots, |_| {
+        if len > MAX_STRING_LENGTH {
+            throw_string_length_overflow();
+            return ptr::null_mut();
+        }
+        let size = STRING_PAYLOAD_OFFSET + len * size_of::<u16>();
+        let obj = with_gc(|state| alloc_unfilled(state, size, entry_fp));
+        if obj.is_null() {
+            throw_out_of_memory_after_clearing();
+        }
+        obj
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
