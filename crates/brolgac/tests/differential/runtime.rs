@@ -9895,7 +9895,7 @@ fn the_http_server_holds_nothing_once_its_exchanges_are_over() {
     for line in cases.lines() {
         assert!(line.ends_with(": nothing held"), "{line}\n{text}");
     }
-    assert_eq!(cases.lines().count(), 76, "{text}");
+    assert_eq!(cases.lines().count(), 82, "{text}");
 }
 
 /// Connections that begin to wait, go on, and leave, against a limit of two that may wait.
@@ -10000,6 +10000,12 @@ fn the_http_server_notices_tasks_the_executor_dropped() {
 #[test]
 fn the_http_server_treats_executors_and_handlers_as_openjdk_does() {
     assert_fixture_parity_all_modes("HttpServerExecutors", &[]);
+}
+
+/// Which callback failures reach an executor or the default uncaught exception handler.
+#[test]
+fn the_http_server_propagates_callback_failures_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpServerFailures", &[]);
 }
 
 /// A write past the stated length, and a body left short.

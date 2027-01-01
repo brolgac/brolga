@@ -138,16 +138,24 @@ final class Exchange extends HttpExchange {
                 last = exchange -> authenticate(authenticator, handler, exchange);
             }
             new Filter.Chain(new ArrayList<>(context.filters), last).doFilter(this);
-        } catch (Throwable thrown) {
+        } catch (Exception failed) {
             abort();
-            if (propagate && thrown instanceof RuntimeException unchecked) {
-                throw unchecked;
+        } catch (Throwable thrown) {
+            if (propagate) {
+                abort();
+                throw thrown;
             }
-            if (propagate && thrown instanceof Error error) {
-                throw error;
-            }
+            dispatchFailed();
         } finally {
             returned();
+        }
+    }
+
+    /** A failure on the dispatcher itself also ends a kept connection (HttpServerFailures). */
+    void dispatchFailed() {
+        abort();
+        if (end.get() == End.COMPLETE && keep) {
+            connection.close();
         }
     }
 
