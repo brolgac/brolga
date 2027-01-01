@@ -47,6 +47,14 @@ overflow-checks = true
 [profile.release.package."*"]
 codegen-units = 1
 
+# The compiler in a release archive (`scripts/dist.py`). Optimizing across all of its crates makes
+# it retire about 6% fewer instructions, and takes too long for a development build. The archive's
+# runtime is built with the release profile, as in every other build.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
 # The runtime's dependencies keep the default, so the runtime archive, and every program built
 # with it, stays as it was.
 [profile.release.package.libc]

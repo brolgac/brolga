@@ -267,18 +267,20 @@ def main():
     config = f"target.{target}.rustflags={json.dumps(flags)}"
 
     print(f"dist: brolgac {version}+{commit} for {target}", file=sys.stderr)
-    run(["cargo", "build", "--release", "--locked", "-q", "-p", "brolgac", "-p", "brolga-rt",
-         "--features", "brolgac/dist", "--config", config, *(["--target", target] if windows else [])],
-        env={**os.environ, "BROLGAC_COMMIT": commit, "CARGO_TARGET_DIR": str(dist_target),
-             **({"PATH": path_with_dlltool(dist_target, target)} if windows else {}),
-             **({"MACOSX_DEPLOYMENT_TARGET": MACOS} if host.endswith("-apple-darwin") else {})})
+    for package in (["--profile", "dist", "-p", "brolgac", "--features", "brolgac/dist"],
+                    ["--release", "-p", "brolga-rt"]):
+        run(["cargo", "build", *package, "--locked", "-q", "--config", config,
+             *(["--target", target] if windows else [])],
+            env={**os.environ, "BROLGAC_COMMIT": commit, "CARGO_TARGET_DIR": str(dist_target),
+                 **({"PATH": path_with_dlltool(dist_target, target)} if windows else {}),
+                 **({"MACOSX_DEPLOYMENT_TARGET": MACOS} if host.endswith("-apple-darwin") else {})})
     # The development compiler builds the library. Built second and with the same packages as
     # `just verify`'s release part, so beside that part it waits for cargo's lock and then has
     # nothing left to do.
     run(["cargo", "build", "--release", "--locked", "-q", "-p", "brolgac", "-p", "brolga-rt"])
-    built = dist_target / target / "release" if windows else dist_target / "release"
-    compiler = built / ("brolgac.exe" if windows else "brolgac")
-    runtime = built / "libbrolga_rt.a"
+    built = dist_target / target if windows else dist_target
+    compiler = built / "dist" / ("brolgac.exe" if windows else "brolgac")
+    runtime = built / "release" / "libbrolga_rt.a"
     # The home folder catches what the remaps do not cover, such as a rustup toolchain.
     leaks = host_paths([p for p, _ in remaps] + [str(pathlib.Path.home())], [compiler, runtime],
                        {compiler: LLVM_MINGW_PATH} if target == WINDOWS_ARM64 else None)
