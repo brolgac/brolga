@@ -9840,6 +9840,81 @@ mod tests {
         reset_runtime();
     }
 
+    fn prepare_intern_heap() {
+        init_test_runtime();
+        set_runtime_class_metas(RuntimeClassMetas {
+            oom: &OOM_META,
+            string: &crate::gc::TEST_STRING_META,
+            ..RuntimeClassMetas::new_const()
+        });
+        gc::arm_cushion();
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "copies tens of MiB of text")]
+    fn twenty_interned_strings_fit_in_32_mib_only_when_dropped() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for keep in [false, true] {
+            prepare_intern_heap();
+            gc::set_heap_max(32 << 20);
+            let mut text = vec![65; 1 << 19];
+            with_gc_roots([ptr::null_mut(); 20], |roots| {
+                for i in 0..20 {
+                    text[0] = i as u16;
+                    let string = alloc_string_from_utf16(&text);
+                    let before = gc::jrt_total_memory();
+                    if string.is_null()
+                        // SAFETY: The receiver was just allocated.
+                        || unsafe { jrt_string_intern(string) }.is_null()
+                    {
+                        assert!(keep && i >= 14);
+                        assert_eq!(take_pending().0, &OOM_META as *const ClassMeta);
+                        return;
+                    }
+                    if i == 0 {
+                        // No garbage yet. The first key alone adds one MiB.
+                        assert!(gc::jrt_total_memory() >= before + (1 << 20));
+                    }
+                    if keep {
+                        roots.set(i, string);
+                    }
+                    assert!(!gc::heap_over_limit());
+                }
+                assert!(!keep);
+            });
+            reset_runtime();
+        }
+    }
+
+    #[test]
+    fn intern_charges_the_copy_before_it_enters_the_table() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        prepare_intern_heap();
+        gc::set_heap_max(8 << 20);
+        let small = alloc_string_from_utf16(&[42]);
+        with_gc_roots([small], |_| {
+            // SAFETY: The small string stays rooted through both collections.
+            assert_eq!(unsafe { jrt_string_intern(small) }, small);
+            let before = gc::interned_string_count();
+            let large = alloc_string_from_utf16(&vec![65; 1 << 15]);
+            assert!(!large.is_null());
+            gc::set_heap_max(gc::heap_memory().total);
+            // SAFETY: The freshly allocated receiver is live at entry.
+            assert!(unsafe { jrt_string_intern(large) }.is_null());
+            assert_eq!(take_pending().0, &OOM_META as *const ClassMeta);
+            assert_eq!(gc::interned_string_count(), before);
+            gc::set_heap_max(8 << 20);
+            let fresh = alloc_string_from_utf16(&[43]);
+            assert!(!fresh.is_null());
+            // SAFETY: Both strings are live.
+            unsafe {
+                assert_eq!(jrt_string_intern(fresh), fresh);
+                assert_eq!(jrt_string_intern(small), small);
+            }
+        });
+        reset_runtime();
+    }
+
     static AE_ARRAY_META: ClassMeta = ClassMeta {
         name_ptr: b"[Ljava/lang/ArithmeticException;".as_ptr(),
         name_len: 32,

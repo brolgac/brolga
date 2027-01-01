@@ -917,6 +917,29 @@ fn raising(raise: impl FnOnce()) -> (usize, bool) {
     (collections() - before, get(roots.get(0)).is_null())
 }
 
+#[test]
+fn intern_retries_after_collecting_a_softly_held_string() {
+    let _heap = Heap::new(0);
+    prepare_errors();
+    let roots = Roots::<1>::new();
+    let reference = alloc(&SOFT);
+    roots.set(0, reference);
+    let old = alloc_string_from_utf16(&vec![65; 1 << 15]);
+    // SAFETY: The receiver was just allocated.
+    assert_eq!(unsafe { intern_string_object(old) }, old);
+    init(reference, old);
+    let new = alloc_string_from_utf16(&vec![66; 1 << 15]);
+    assert_eq!(get(reference), old);
+    set_heap_max(with_gc(|s| s.backing_bytes() + heap_limit::table_bytes(s)));
+    // SAFETY: The only pointer to the new receiver is the argument.
+    assert_eq!(unsafe { intern_string_object(new) }, new);
+    assert!(get(reference).is_null());
+    assert_eq!(interned_string_count(), 1);
+    assert!(!heap_over_limit());
+    // SAFETY: No allocation since the call returned.
+    assert_eq!(unsafe { string_utf16_slice(new) }, &[66; 1 << 15][..]);
+}
+
 static LARGE: ClassMeta = meta("Large", 1 << 20, &[], ptr::null());
 
 /// "All soft references to softly-reachable objects are guaranteed to have been cleared before
