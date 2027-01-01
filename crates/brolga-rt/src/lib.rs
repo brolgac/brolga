@@ -4978,13 +4978,13 @@ fn alloc_string_from_str(text: &str) -> *mut JrtObjectHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_string_value_of_i32(value: i32) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_value_of_i32);
-    alloc_string_from_utf16(DecimalUnits::new(i64::from(value)).as_slice())
+    integer_string(i64::from(value))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_string_value_of_i64(value: i64) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_value_of_i64);
-    alloc_string_from_utf16(DecimalUnits::new(value).as_slice())
+    integer_string(value)
 }
 
 #[unsafe(no_mangle)]
@@ -7066,6 +7066,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         rt1("jrt_sb_finish", jrt_sb_finish, MayThrow::Yes),
         rt2("jrt_concat", jrt_concat, MayThrow::Yes),
         rt2("jrt_concat_fp", jrt_concat_fp, MayThrow::Yes),
+        rt3("jrt_concat_pattern", jrt_concat_pattern, MayThrow::Yes),
         rt2("jrt_frem", jrt_frem, MayThrow::No).never_allocates(),
         rt2("jrt_drem", jrt_drem, MayThrow::No).never_allocates(),
         rt1("jrt_gc_push_frame", gc::jrt_gc_push_frame, MayThrow::No).never_allocates(),
@@ -7709,30 +7710,74 @@ pub struct ConcatPiece {
     pub value: ConcatValue,
 }
 
-fn concat_decimal_len(value: i64) -> usize {
-    usize::try_from(value.unsigned_abs().max(1).ilog10()).expect("at most nineteen digits")
-        + 1
-        + usize::from(value < 0)
+#[inline(never)]
+fn integer_string(value: i64) -> *mut JrtObjectHeader {
+    let width = concat_decimal_len(value);
+    // SAFETY: No live input string, and all measured digits are written before any collection.
+    unsafe {
+        let obj = gc::alloc_concat(width, || []);
+        if !obj.is_null() {
+            let dest = obj
+                .cast::<u8>()
+                .add(gc::STRING_PAYLOAD_OFFSET)
+                .cast::<std::mem::MaybeUninit<u16>>();
+            write_concat_decimal(value, std::slice::from_raw_parts_mut(dest, width));
+        }
+        obj
+    }
 }
 
-fn write_concat_decimal(value: i64, out: &mut [std::mem::MaybeUninit<u16>]) {
-    let mut rest = value.unsigned_abs();
-    let mut end = out.len();
-    while rest >= 100 {
-        let pair = rest % 100;
-        rest /= 100;
-        end -= 2;
-        out[end].write(u16::from(b'0') + u16::try_from(pair / 10).expect("a digit"));
-        out[end + 1].write(u16::from(b'0') + u16::try_from(pair % 10).expect("a digit"));
+fn concat_decimal_len(value: i64) -> usize {
+    // The smallest and largest magnitudes with the same top bit differ by less than
+    // a factor of two. Only the next power of ten can change the decimal width.
+    const POWERS: [u64; 20] = {
+        let mut t = [1; 20];
+        let mut i = 1;
+        while i < t.len() {
+            t[i] = 10 * t[i - 1];
+            i += 1;
+        }
+        t
+    };
+    let n = value.unsigned_abs();
+    let bit = 63 - (n | 1).leading_zeros();
+    // 1233 / 4096 rounds down to the same exponent as log10(2) at every bit index.
+    const {
+        let mut bit = 0;
+        while bit < u64::BITS {
+            assert!((bit * 1233) >> 12 == (1u64 << bit).ilog10());
+            bit += 1;
+        }
     }
-    end -= 1;
-    out[end].write(u16::from(b'0') + u16::try_from(rest % 10).expect("a digit"));
-    if rest >= 10 {
-        end -= 1;
-        out[end].write(u16::from(b'0') + u16::try_from(rest / 10).expect("a digit"));
+    let width = 1 + ((bit * 1233) >> 12) as usize;
+    width + usize::from(n >= POWERS[width]) + usize::from(value < 0)
+}
+
+fn write_concat_decimal(value: i64, mut out: &mut [std::mem::MaybeUninit<u16>]) {
+    const PAIRS: [[u16; 2]; 100] = {
+        let mut pairs = [[0; 2]; 100];
+        let mut i = 0u16;
+        while i < 100 {
+            pairs[i as usize] = [b'0' as u16 + i / 10, b'0' as u16 + i % 10];
+            i += 1;
+        }
+        pairs
+    };
+    let mut rest = value.unsigned_abs();
+    while rest >= 100 {
+        let (head, pair) = out.split_at_mut(out.len() - 2);
+        pair.write_copy_of_slice(&PAIRS[usize::try_from(rest % 100).expect("a digit pair")]);
+        out = head;
+        rest /= 100;
     }
     if value < 0 {
         out[0].write(u16::from(b'-'));
+        out = &mut out[1..];
+    }
+    if rest < 10 {
+        out[0].write(u16::from(b'0') + u16::try_from(rest).expect("one digit"));
+    } else {
+        out.write_copy_of_slice(&PAIRS[usize::try_from(rest).expect("a digit pair")]);
     }
 }
 
@@ -7753,23 +7798,222 @@ impl ConcatText<'_> {
         }
     }
 
-    fn write(&self, out: &mut [std::mem::MaybeUninit<u16>]) {
+    /// Writes this piece and returns the unused tail.
+    fn write<'a>(
+        &self,
+        out: &'a mut [std::mem::MaybeUninit<u16>],
+    ) -> &'a mut [std::mem::MaybeUninit<u16>] {
         match self {
             Self::Units(s) => {
-                for (dst, &src) in out.iter_mut().zip(*s) {
-                    dst.write(src);
-                }
+                let (piece, rest) = out.split_at_mut(s.len());
+                copy_units(s, piece);
+                rest
             }
-            Self::Integer(value, _) => write_concat_decimal(*value, out),
+            Self::Integer(value, len) => {
+                let (piece, rest) = out.split_at_mut(*len);
+                write_concat_decimal(*value, piece);
+                rest
+            }
             Self::Ascii(s) => {
-                for (dst, &src) in out.iter_mut().zip(*s) {
+                let (piece, rest) = out.split_at_mut(s.len());
+                for (dst, &src) in piece.iter_mut().zip(*s) {
                     dst.write(u16::from(src));
                 }
+                rest
             }
             Self::Char(s) => {
                 out[0].write(s[0]);
+                &mut out[1..]
             }
         }
+    }
+}
+
+#[inline]
+fn copy_units(src: &[u16], out: &mut [std::mem::MaybeUninit<u16>]) {
+    let n = src.len();
+    assert_eq!(out.len(), n);
+    // The two windows can overlap. Both stay inside the piece and together cover it.
+    let mut ends = |width: usize| {
+        out[..width].write_copy_of_slice(&src[..width]);
+        out[n - width..].write_copy_of_slice(&src[n - width..]);
+    };
+    match n {
+        0 => (),
+        1 => {
+            out[0].write(src[0]);
+        }
+        2..=4 => ends(2),
+        5..=8 => ends(4),
+        9..=16 => ends(8),
+        _ => {
+            out.write_copy_of_slice(src);
+        }
+    }
+}
+
+/// Three signed integers separated by single UTF-16 units.
+unsafe fn separated_numbers(
+    values: &[ConcatValue; 3],
+    literals: *const u16,
+) -> *mut JrtObjectHeader {
+    // SAFETY: Both separator units and all three signed values match this pattern.
+    let [a, b, c] = values.map(|v| unsafe { v.integer });
+    let [n, m, l] = [a, b, c].map(concat_decimal_len);
+    let total = n + m + l + 2;
+    // SAFETY: No live strings. The digits and both separators initialize all units.
+    unsafe {
+        let obj = gc::alloc_concat(total, || []);
+        if !obj.is_null() {
+            let dest = obj
+                .cast::<u8>()
+                .add(gc::STRING_PAYLOAD_OFFSET)
+                .cast::<std::mem::MaybeUninit<u16>>();
+            write_concat_decimal(a, std::slice::from_raw_parts_mut(dest, n));
+            dest.add(n).write(std::mem::MaybeUninit::new(*literals));
+            write_concat_decimal(b, std::slice::from_raw_parts_mut(dest.add(n + 1), m));
+            dest.add(n + 1 + m)
+                .write(std::mem::MaybeUninit::new(*literals.add(1)));
+            write_concat_decimal(c, std::slice::from_raw_parts_mut(dest.add(n + 2 + m), l));
+        }
+        obj
+    }
+}
+
+/// Widths of the four literal spans around three string or integer values.
+pub struct ConcatPattern {
+    pub literals: [u8; 4],
+    pub integers: [bool; 3],
+}
+
+impl ConcatPattern {
+    pub fn encode(&self) -> i64 {
+        let [a, b, c, d] = self.literals;
+        let [x, y, z] = self.integers.map(u8::from);
+        i64::from_le_bytes([a, b, c, d, x, y, z, 0])
+    }
+}
+
+/// Concatenates three values interleaved with literal spans.
+///
+/// # Safety
+/// `values` has three entries matching `pattern`, live or null strings and signed integers.
+/// `literals` holds the four runs of UTF-16 units whose lengths are in `pattern`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_concat_pattern(
+    values: *const [ConcatValue; 3],
+    literals: *const u16,
+    pattern: i64,
+) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_concat_pattern);
+    if pattern
+        == (ConcatPattern {
+            literals: [0, 1, 1, 0],
+            integers: [true; 3],
+        })
+        .encode()
+    {
+        // SAFETY: Three signed integers and two literal units.
+        return unsafe { separated_numbers(&*values, literals) };
+    }
+    let [a, b, c, d, x, y, z, _] = pattern.to_le_bytes();
+    let integers = [x, y, z];
+    let widths = [a, b, c, d].map(usize::from);
+    // SAFETY: The caller supplies the three tagged values.
+    let values = unsafe { &*values };
+    let lengths: [usize; 3] = std::array::from_fn(|i| {
+        // SAFETY: The pattern selects the active union member.
+        unsafe {
+            if integers[i] != 0 {
+                concat_decimal_len(values[i].integer)
+            } else {
+                concat_units(values[i].string).len()
+            }
+        }
+    });
+    let total = widths.iter().sum::<usize>() + lengths.iter().sum::<usize>();
+    // SAFETY: All strings are rooted on the collecting path. Nothing in the fill can collect.
+    let obj = unsafe {
+        gc::alloc_concat::<3>(total, || {
+            std::array::from_fn(|i| {
+                if integers[i] != 0 {
+                    ptr::null_mut()
+                } else {
+                    values[i].string
+                }
+            })
+        })
+    };
+    if obj.is_null() {
+        return obj;
+    }
+    // SAFETY: The three measured values and the four literal spans fill exactly the allocation.
+    unsafe {
+        let mut dest = obj
+            .cast::<u8>()
+            .add(gc::STRING_PAYLOAD_OFFSET)
+            .cast::<std::mem::MaybeUninit<u16>>();
+        let mut src = literals;
+        for i in 0..3 {
+            let n = widths[i];
+            copy_units(
+                std::slice::from_raw_parts(src, n),
+                std::slice::from_raw_parts_mut(dest, n),
+            );
+            src = src.add(n);
+            dest = dest.add(n);
+            let out = std::slice::from_raw_parts_mut(dest, lengths[i]);
+            if integers[i] != 0 {
+                write_concat_decimal(values[i].integer, out);
+            } else {
+                copy_units(concat_units(values[i].string), out);
+            }
+            dest = dest.add(lengths[i]);
+        }
+        copy_units(
+            std::slice::from_raw_parts(src, widths[3]),
+            std::slice::from_raw_parts_mut(dest, widths[3]),
+        );
+    }
+    obj
+}
+
+unsafe fn concat_units<'a>(obj: *mut JrtObjectHeader) -> &'a [u16] {
+    if obj.is_null() {
+        &[110, 117, 108, 108]
+    } else {
+        // SAFETY: The caller keeps this string alive throughout the copy.
+        unsafe { string_utf16_slice(obj) }
+    }
+}
+
+/// Joins two strings with `N` units between them.
+///
+/// # Safety
+/// `a` and `b` are live strings or null.
+unsafe fn concat_pair<const N: usize>(
+    a: *mut JrtObjectHeader,
+    between: [u16; N],
+    b: *mut JrtObjectHeader,
+) -> *mut JrtObjectHeader {
+    // SAFETY: Both operands are strings or null, rooted whenever allocation can collect.
+    unsafe {
+        let first = concat_units(a);
+        let second = concat_units(b);
+        let len = first.len() + N + second.len();
+        let obj = gc::alloc_concat(len, || [a, b]);
+        if !obj.is_null() {
+            let dest = obj
+                .cast::<u8>()
+                .add(gc::STRING_PAYLOAD_OFFSET)
+                .cast::<std::mem::MaybeUninit<u16>>();
+            let (left, right) = std::slice::from_raw_parts_mut(dest, len).split_at_mut(first.len());
+            let (middle, right) = right.split_at_mut(N);
+            copy_units(first, left);
+            middle.write_copy_of_slice(&between);
+            copy_units(second, right);
+        }
+        obj
     }
 }
 
@@ -7787,19 +8031,36 @@ pub unsafe extern "C" fn jrt_concat(
     if count == 2 {
         // SAFETY: Two initialized pieces are available when the count is two.
         let pair = unsafe { std::slice::from_raw_parts(pieces, 2) };
+        if matches!(pair[0].kind, ConcatKind::String) && matches!(pair[1].kind, ConcatKind::String)
+        {
+            // SAFETY: Both tags identify strings.
+            return unsafe { concat_pair(pair[0].value.string, [], pair[1].value.string) };
+        }
         if matches!(pair[0].kind, ConcatKind::String)
             && matches!(pair[1].kind, ConcatKind::Int | ConcatKind::Long)
         {
             // SAFETY: Both tags match the fields used by this short path.
             return unsafe { concat_string_integer(pair[0].value.string, pair[1].value.integer) };
         }
+    } else if count == 3 {
+        // SAFETY: Three initialized pieces are available when the count is three.
+        let [a, c, b] = unsafe { &*pieces.cast::<[ConcatPiece; 3]>() };
+        if matches!(
+            (a.kind, c.kind, b.kind),
+            (ConcatKind::String, ConcatKind::Char, ConcatKind::String)
+        ) {
+            // SAFETY: The tags identify two strings around one UTF-16 unit.
+            return unsafe {
+                concat_pair(a.value.string, [c.value.integer as u16], b.value.string)
+            };
+        }
     }
     // SAFETY: The caller supplies initialized, matching non-floating pieces.
     unsafe {
-        match count {
-            2 => concat_pieces::<2, 0>(pieces, 2),
-            3 => concat_pieces::<3, 0>(pieces, 3),
-            _ => concat_many::<MAX_CONCAT_PIECES, 0>(pieces, count),
+        if count == 3 {
+            concat_pieces::<3, 0>(pieces, 3)
+        } else {
+            concat_many::<MAX_CONCAT_PIECES, 0>(pieces, count)
         }
     }
 }
@@ -7817,9 +8078,7 @@ unsafe fn concat_string_integer(prefix: *mut JrtObjectHeader, value: i64) -> *mu
         unsafe {
             gc::alloc_string_with(units.len().saturating_add(width), |out| {
                 let (text, number) = out.split_at_mut(units.len());
-                for (dst, &unit) in text.iter_mut().zip(units) {
-                    dst.write(unit);
-                }
+                copy_units(units, text);
                 write_concat_decimal(value, number);
             })
         }
@@ -7846,8 +8105,7 @@ pub unsafe extern "C" fn jrt_concat_fp(
     }
 }
 
-/// `concat_pieces` with a frame of its own, so that a short concatenation holds only a small one
-/// while it collects.
+/// Keeps space for the general case out of the short paths, even across a collection.
 ///
 /// # Safety
 /// As for `concat_pieces`.
@@ -7858,6 +8116,23 @@ unsafe fn concat_many<const CAP: usize, const NUMBERS: usize>(
 ) -> *mut JrtObjectHeader {
     // SAFETY: The caller keeps the same promise.
     unsafe { concat_pieces::<CAP, NUMBERS>(pieces, count) }
+}
+
+/// Share the collecting path and its root slots across piece counts.
+///
+/// # Safety
+/// At most `MAX_CONCAT_PIECES` matching pieces. Fill the payload before allocating again.
+#[inline(never)]
+unsafe fn alloc_concat_pieces(len: usize, pieces: &[ConcatPiece]) -> *mut JrtObjectHeader {
+    // SAFETY: Only string tags carry pointers, and the caller fills the result.
+    unsafe {
+        gc::alloc_concat::<MAX_CONCAT_PIECES>(len, || {
+            std::array::from_fn(|i| match pieces.get(i) {
+                Some(piece) if matches!(piece.kind, ConcatKind::String) => piece.value.string,
+                _ => ptr::null_mut(),
+            })
+        })
+    }
 }
 
 /// Concatenates up to `CAP` pieces, of which up to `NUMBERS` may be floating.
@@ -7871,34 +8146,17 @@ unsafe fn concat_pieces<const CAP: usize, const NUMBERS: usize>(
 ) -> *mut JrtObjectHeader {
     let count = usize::try_from(count).expect("a nonnegative piece count");
     assert!(count <= CAP);
-    let count = if CAP <= 3 {
-        assert_eq!(count, CAP, "a short concatenation has its fixed arity");
-        CAP
-    } else {
-        count
-    };
     // SAFETY: The caller provides exactly this many initialized records.
     let pieces = unsafe { std::slice::from_raw_parts(pieces, count) };
     let mut texts = [const { std::mem::MaybeUninit::<ConcatText<'_>>::uninit() }; CAP];
-    let mut roots = [const { std::mem::MaybeUninit::<*mut JrtObjectHeader>::uninit() }; CAP];
     let mut numbers = [const { std::mem::MaybeUninit::<NumberText>::uninit() }; NUMBERS];
     let mut unused_numbers = numbers.iter_mut();
-    let mut root_count = 0;
     let mut len = 0usize;
     for (piece, text) in pieces.iter().zip(&mut texts) {
         // SAFETY: Each union field matches its tag; string pointers are live or null.
         let prepared = unsafe {
             match piece.kind {
-                ConcatKind::String => {
-                    let s = piece.value.string;
-                    if s.is_null() {
-                        ConcatText::Units(&[110, 117, 108, 108])
-                    } else {
-                        roots[root_count].write(s);
-                        root_count += 1;
-                        ConcatText::Units(string_utf16_slice(s))
-                    }
-                }
+                ConcatKind::String => ConcatText::Units(concat_units(piece.value.string)),
                 ConcatKind::Int | ConcatKind::Long => ConcatText::Integer(
                     piece.value.integer,
                     concat_decimal_len(piece.value.integer),
@@ -7926,29 +8184,22 @@ unsafe fn concat_pieces<const CAP: usize, const NUMBERS: usize>(
         len = len.saturating_add(prepared.len());
         text.write(prepared);
     }
-    let mut frame = gc::GcRootFrame {
-        prev: ptr::null_mut(),
-        count: u32::try_from(root_count).expect("bounded roots"),
-        _pad: 0,
-        slots: roots.as_mut_ptr().cast(),
-    };
-    // SAFETY: Frame and its initialized root slots stay pinned until the matching pop.
-    unsafe { gc::jrt_gc_push_frame(&raw mut frame) };
-    // SAFETY: Every text in the prefix is initialized, and together they fill exactly `len` units.
-    let result = unsafe {
-        gc::alloc_string_with(len, |out| {
-            let mut offset = 0;
+    // SAFETY: All live input strings are rooted on any path that can collect.
+    // The prepared prefix fills exactly `len` units without allocating.
+    unsafe {
+        let obj = alloc_concat_pieces(len, pieces);
+        if !obj.is_null() {
+            let dest = obj
+                .cast::<u8>()
+                .add(gc::STRING_PAYLOAD_OFFSET)
+                .cast::<std::mem::MaybeUninit<u16>>();
+            let mut out = std::slice::from_raw_parts_mut(dest, len);
             for text in &texts[..count] {
-                let text = text.assume_init_ref();
-                let end = offset + text.len();
-                text.write(&mut out[offset..end]);
-                offset = end;
+                out = text.assume_init_ref().write(out);
             }
-        })
-    };
-    // SAFETY: This is the active frame, still pinned above.
-    unsafe { gc::jrt_gc_pop_frame(&raw mut frame) };
-    result
+        }
+        obj
+    }
 }
 
 // What only programs with threads link stands after the rest, so that other programs' panic locations
@@ -10362,6 +10613,7 @@ mod tests {
             "jrt_sb_finish",
             "jrt_concat",
             "jrt_concat_fp",
+            "jrt_concat_pattern",
             "jrt_stack_trace_frames",
             "jrt_stack_trace_frame_class",
             "jrt_stack_trace_frame_method",
