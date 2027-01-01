@@ -19,6 +19,52 @@
  */
 package java.lang.reflect;
 
-/** A marker here: every member reads an annotation, which is not planned (decision 0154). */
+import java.lang.annotation.Annotation;
+import java.util.Objects;
+
+/** The built-in Class implements these through the helpers in Annotations. */
 public interface AnnotatedElement {
+    default boolean isAnnotationPresent(Class<? extends Annotation> annotationClass) {
+        return getAnnotation(annotationClass) != null;
+    }
+
+    default <T extends Annotation> T getAnnotation(Class<T> annotationClass) {
+        Object receiver = this;
+        if (receiver instanceof Class<?> cls) return cls.getAnnotation(annotationClass);
+        throw new AbstractMethodError();
+    }
+
+    default Annotation[] getAnnotations() {
+        Object receiver = this;
+        if (receiver instanceof Class<?> cls) return cls.getAnnotations();
+        throw new AbstractMethodError();
+    }
+
+    default Annotation[] getDeclaredAnnotations() {
+        Object receiver = this;
+        if (receiver instanceof Class<?> cls) return cls.getDeclaredAnnotations();
+        throw new AbstractMethodError();
+    }
+
+    default <T extends Annotation> T getDeclaredAnnotation(Class<T> annotationClass) {
+        Objects.requireNonNull(annotationClass);
+        Object receiver = this;
+        if (receiver instanceof Class<?> cls) return cls.getDeclaredAnnotation(annotationClass);
+        for (Annotation annot : getDeclaredAnnotations()) {
+            if (annot.annotationType() == annotationClass) return annotationClass.cast(annot);
+        }
+        return null;
+    }
+
+    default <T extends Annotation> T[] getAnnotationsByType(Class<T> annotationClass) {
+        Object receiver = this;
+        if (receiver instanceof Class<?> cls) return cls.getAnnotationsByType(annotationClass);
+        return getDeclaredAnnotationsByType(annotationClass);
+    }
+
+    default <T extends Annotation> T[] getDeclaredAnnotationsByType(Class<T> annotationClass) {
+        Object receiver = this;
+        if (receiver instanceof Class<?> cls) return cls.getDeclaredAnnotationsByType(annotationClass);
+        return brolga.internal.Annotations.declaredByType(this, annotationClass);
+    }
 }

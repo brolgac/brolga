@@ -435,8 +435,7 @@ fn a_lookup_of_an_unnamed_class_is_a_finding() {
     );
 }
 
-/// The members of the reflect type interfaces that read an annotation, or a variable's
-/// declaration, are findings.
+/// Member annotations and the type-use annotations on a bound stay out of scope.
 #[test]
 fn members_left_out_of_the_reflect_type_interfaces_are_findings() {
     let source = workspace_root().join("tests/fixtures/findings/ReflectTypeMembers.java");
@@ -451,17 +450,11 @@ fn members_left_out_of_the_reflect_type_interfaces_are_findings() {
         })
         .collect();
     found.sort();
-    let element = |name: &str| format!("java/lang/reflect/AnnotatedElement.{name}");
     assert_eq!(
         found,
         [
-            element("getAnnotation"),
-            element("getAnnotations"),
-            element("getAnnotationsByType"),
-            element("getDeclaredAnnotation"),
-            element("getDeclaredAnnotations"),
-            element("getDeclaredAnnotationsByType"),
-            element("isAnnotationPresent"),
+            "java/lang/reflect/Field.getDeclaredAnnotations".to_owned(),
+            "java/lang/reflect/Method.getAnnotation".to_owned(),
             "java/lang/reflect/TypeVariable.getAnnotatedBounds".to_owned(),
         ]
     );
@@ -535,7 +528,6 @@ fn what_the_module_classes_leave_out_is_a_finding() {
             "java/lang/ModuleLayer.configuration",
             "java/lang/ModuleLayer.empty",
             "java/lang/ModuleLayer.findLoader",
-            "java/lang/reflect/AnnotatedElement.getDeclaredAnnotations",
             "java/util/ResourceBundle.getBundle",
             "java/util/ServiceLoader.load",
         ]
@@ -5714,6 +5706,42 @@ fn an_entry_the_jdk_object_fills_is_a_finding() {
             descriptor: "()V".to_owned(),
         },
         "{finding}"
+    );
+}
+
+/// Only a class has annotations to read. A call through an interface that can reach a module, a
+/// type variable, a method or a constructor is a finding for each of them.
+#[test]
+fn annotations_of_anything_but_a_class_are_findings_through_an_interface() {
+    let source = workspace_root().join("tests/fixtures/findings/AnnotationsElsewhere.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_reachable_program_bytes_with_stdlib(
+        &read_classes(&paths),
+        stdlib_classes(),
+        "AnnotationsElsewhere",
+    )
+    .expect("a missing implementation is a finding, not a failure");
+    let mut found: Vec<String> = all_program_findings(&report)
+        .iter()
+        .map(|finding| match &finding.kind {
+            FindingKind::MissingImplementation { class, name, .. } => format!("{class}.{name}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "brolga/internal/Signatures$Variable.getAnnotations",
+            "brolga/internal/Signatures$Variable.getDeclaredAnnotations",
+            "java/lang/Module.getDeclaredAnnotations",
+            "java/lang/reflect/Constructor.getAnnotation",
+            "java/lang/reflect/Constructor.getDeclaredAnnotations",
+            "java/lang/reflect/Constructor.isAnnotationPresent",
+            "java/lang/reflect/Method.getAnnotation",
+            "java/lang/reflect/Method.getDeclaredAnnotations",
+            "java/lang/reflect/Method.isAnnotationPresent",
+        ]
     );
 }
 

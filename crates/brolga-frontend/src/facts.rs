@@ -29,6 +29,8 @@ use crate::{
 pub struct ClassFacts {
     /// The class's metadata. Fields and methods are in class file order.
     pub info: ClassInfo,
+    /// Whether the class has declaration annotations to read at run time.
+    pub runtime_annotations: bool,
     /// The initial value of each of `info.static_fields`, from its `ConstantValue` attribute.
     pub static_values: Vec<Option<StaticValue>>,
     /// The `SourceFile` attribute.
@@ -378,6 +380,10 @@ impl ClassFacts {
                 origin: ClassOrigin::User,
                 enum_info,
             },
+            runtime_annotations: cf
+                .attributes
+                .iter()
+                .any(|a| matches!(a, Attribute::RuntimeVisibleAnnotations { .. })),
             static_values,
             source_file,
             signature,

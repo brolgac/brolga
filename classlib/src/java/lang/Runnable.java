@@ -19,6 +19,6 @@
  */
 package java.lang;
 
-public interface Runnable {
+@FunctionalInterface public interface Runnable {
     void run();
 }

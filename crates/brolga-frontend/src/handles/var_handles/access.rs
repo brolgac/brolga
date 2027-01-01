@@ -9,8 +9,8 @@ use crate::{
     FrontendError,
     handles::{
         assembler::{
-            Builder, Code, constant_name, descriptor_of, joined, load, push_small, returns, split,
-            store, words,
+            Builder, Code, box_of, constant_name, descriptor_of, joined, load, primitive_name,
+            push_small, returns, split, store, words,
         },
         classes::Classes,
     },
@@ -185,20 +185,6 @@ fn is_primitive(descriptor: &str) -> bool {
     !matches!(descriptor.as_bytes()[0], b'L' | b'[')
 }
 
-fn box_of(primitive: &str) -> &'static str {
-    match primitive {
-        "Z" => "java/lang/Boolean",
-        "B" => "java/lang/Byte",
-        "C" => "java/lang/Character",
-        "S" => "java/lang/Short",
-        "I" => "java/lang/Integer",
-        "J" => "java/lang/Long",
-        "F" => "java/lang/Float",
-        "D" => "java/lang/Double",
-        other => panic!("no box of {other}"),
-    }
-}
-
 fn unboxed(descriptor: &str) -> Option<&'static str> {
     Some(match descriptor {
         "Ljava/lang/Boolean;" => "Z",
@@ -305,20 +291,6 @@ fn convert(
         }
     }
     Ok(())
-}
-
-fn primitive_name(primitive: &str) -> &'static str {
-    match primitive {
-        "Z" => "boolean",
-        "B" => "byte",
-        "C" => "char",
-        "S" => "short",
-        "I" => "int",
-        "J" => "long",
-        "F" => "float",
-        "D" => "double",
-        other => panic!("no primitive {other}"),
-    }
 }
 
 /// Throws a new `class`, made with `message` when it has one.

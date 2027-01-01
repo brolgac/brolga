@@ -25,6 +25,6 @@ package java.util.concurrent;
  * @author Alexey Andreev
  * @param <V>
  */
-public interface Callable<V extends Object> {
+@FunctionalInterface public interface Callable<V extends Object> {
     V call() throws Exception;
 }

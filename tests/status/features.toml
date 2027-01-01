@@ -640,7 +640,7 @@ status = "missing"
 size = "M"
 library_issues = [448]
 decision = "0153"
-note = "`Package` and `Class.getPackage` do not exist. They are deferred past 0.1 by decision 0153. `Class.getPackageName` gives the name. Finding members and annotations is not planned (row \"Reflection\")."
+note = "`Package` and `Class.getPackage` do not exist. They are deferred past 0.1 by decision 0153. `Class.getPackageName` gives the name. Finding members and reading their annotations is not planned (row \"Reflection\")."
 probes = [{ file = "ClassMetadata", finding = { type = "UnresolvedMethod", owner = "java/lang/Class", name = "getPackage" } }]
 
 [[runtime]]
@@ -1151,18 +1151,18 @@ tests = ["crates/brolgac/tests/differential/language.rs::faulty_generic_signatur
 [[runtime]]
 name = "`Class` objects"
 status = "supported"
-note = "`getClass`, `getName`, `getSimpleName`, `getCanonicalName`, `isInstance`, `cast`, `isArray`, `isInterface`, `isAssignableFrom`, `getModifiers`, component types, enum constants, the primitive `TYPE` classes. Simple and canonical names come from the class's own `InnerClasses` entry, so a `$` inside a declared name (`record Price$USD`) is kept, and a program that asks for neither carries no declared-name data."
-fixtures = ["ClassNames", "ClassNamesDollar", "ClassQueries", "ArrayTypes", "BoxesAndTypes"]
+note = "`getClass`, `getName`, `getSimpleName`, `getCanonicalName`, `isInstance`, `cast`, `isArray`, `isInterface`, `isAssignableFrom`, `getModifiers`, component types, enum constants, the primitive `TYPE` classes. `Class` and `AnnotatedElement` can read runtime annotations on classes, including inherited and repeated annotations. Simple and canonical names come from the class's own `InnerClasses` entry, so a `$` inside a declared name (`record Price$USD`) is kept, and a program that asks for neither carries no declared-name data."
+fixtures = ["ClassNames", "ClassNamesDollar", "ClassQueries", "ArrayTypes", "BoxesAndTypes", "AnnotationElements", "AnnotationLibrary", "AnnotationClasses", "AnnotationInheritance", "AnnotationDynamic", "AnnotationInitialization", "AnnotationThreads", "AnnotationReach"]
 tests = ["crates/brolgac/tests/differential/strings.rs::class_names_follow_declared_names_that_contain_a_dollar", "crates/brolgac/tests/differential/strings.rs::only_programs_that_report_class_names_carry_declared_names"]
 
 [[runtime]]
-covers = { classes = ["java/lang/reflect/AccessibleObject", "java/lang/reflect/Constructor", "java/lang/reflect/Executable", "java/lang/reflect/Field", "java/lang/reflect/Method", "java/lang/reflect/Parameter"], members = ["java/lang/Class.getAnnotation", "java/lang/Class.getAnnotations", "java/lang/Class.getConstructor", "java/lang/Class.getConstructors", "java/lang/Class.getDeclaredAnnotations", "java/lang/Class.getDeclaredConstructor", "java/lang/Class.getDeclaredConstructors", "java/lang/Class.getDeclaredField", "java/lang/Class.getDeclaredFields", "java/lang/Class.getDeclaredMethod", "java/lang/Class.getDeclaredMethods", "java/lang/Class.getField", "java/lang/Class.getFields", "java/lang/Class.getMethod", "java/lang/Class.getMethods", "java/lang/Class.isAnnotationPresent", "java/lang/reflect/AnnotatedElement.getAnnotation", "java/lang/reflect/AnnotatedElement.getAnnotations", "java/lang/reflect/AnnotatedElement.getAnnotationsByType", "java/lang/reflect/AnnotatedElement.getDeclaredAnnotation", "java/lang/reflect/AnnotatedElement.getDeclaredAnnotations", "java/lang/reflect/AnnotatedElement.getDeclaredAnnotationsByType", "java/lang/reflect/AnnotatedElement.isAnnotationPresent", "java/lang/reflect/TypeVariable.getAnnotatedBounds"] }
+covers = { classes = ["java/lang/reflect/AccessibleObject", "java/lang/reflect/Constructor", "java/lang/reflect/Executable", "java/lang/reflect/Field", "java/lang/reflect/Method", "java/lang/reflect/Parameter"], members = ["java/lang/Class.getConstructor", "java/lang/Class.getConstructors", "java/lang/Class.getDeclaredConstructor", "java/lang/Class.getDeclaredConstructors", "java/lang/Class.getDeclaredField", "java/lang/Class.getDeclaredFields", "java/lang/Class.getDeclaredMethod", "java/lang/Class.getDeclaredMethods", "java/lang/Class.getField", "java/lang/Class.getFields", "java/lang/Class.getMethod", "java/lang/Class.getMethods", "java/lang/reflect/TypeVariable.getAnnotatedBounds"] }
 explain_name = "Reflection"
 name = "Reflection"
 status = "not planned"
 decision = "0154"
 progress = "Reflective access to members"
-note = "Calling a method, reading or writing a field, or constructing an object through `java.lang.reflect`, and finding members or annotations (`java.lang.annotation.Annotation`) at run time, hide from the compiler what a direct call shows it, so such code cannot be optimized as direct code is. Of `java.lang.reflect`, only the type interfaces (row \"`java.lang.reflect.Type` and the interfaces below it\"), `Array`, `Modifier`, and what declares a type variable (row \"Generic signatures at run time\": `Method`, `Constructor`, `Executable`, `AccessibleObject` and `Member`, with no way to call, find or read annotations) exist. `AnnotatedElement` has no members, and `TypeVariable` has no `getAnnotatedBounds`. Its other classes, and members whose signatures name them, do not exist. `Class` has no member lookups. What a `Class` answers about its own type is supported. `Class.forName` of a string constant is not planned on its own; the any-name form needs its own decision (decision 0156, issue #104)."
+note = "Calling a method, reading or writing a field, or constructing an object through `java.lang.reflect`, and finding members or reading their annotations at run time, hide from the compiler what a direct call shows it, so such code cannot be optimized as direct code is. Of `java.lang.reflect`, only the type interfaces (row \"`java.lang.reflect.Type` and the interfaces below it\"), `Array`, `Modifier`, and what declares a type variable (row \"Generic signatures at run time\": `Method`, `Constructor`, `Executable`, `AccessibleObject` and `Member`, with no way to call, find or read annotations) exist. A `Class` implements the annotation queries of `AnnotatedElement`. Annotations on members and parameters and `TypeVariable.getAnnotatedBounds` stay unsupported. Its other classes, and members whose signatures name them, do not exist. `Class` has no member lookups. What a `Class` answers about its own type is supported. `Class.forName` of a string constant is not planned on its own; the any-name form needs its own decision (decision 0156, issue #104)."
 use_instead = { text = "Code generated at build time, as an annotation processor writes it, which calls the members directly and runs on a JVM too.", row = "`Class` objects" }
 probes = [{ file = "Reflection", finding = { type = "UnresolvedMethod", owner = "java/lang/Class", name = "getMethod" } }]
 
@@ -2864,3 +2864,30 @@ text = "When the output lies over input that is still unread, inflate uses the i
 quote = "Uncompresses bytes into specified buffer."
 page = "java.base/java/util/zip/Inflater.html"
 tests = ["crates/brolgac/tests/differential/io.rs::inflater_heap_exhaustion_recovers_and_abandoned_engines_are_collected"]
+
+[[difference]]
+row = "`Class` objects"
+category = "allowed"
+decision = "0282"
+text = "When a program reads one annotation of a class, OpenJDK also initializes the enums in the other annotations of that class. brolga initializes only those of the annotation that is read. A program notices it if such an enum's static initializer does something visible, such as printing."
+quote = "Invocation of certain reflective methods in class Class and in package java.lang.reflect also causes class or interface initialization."
+page = "https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.4.1"
+run_probes = ["AnnotationEnumInitialization"]
+
+[[difference]]
+row = "`Class` objects"
+category = "allowed"
+decision = "0282"
+text = "OpenJDK marks value-based classes such as `Optional` and `LocalDate` with an annotation from an internal package, and `getAnnotations()` returns it. Here these classes don't have it."
+quote = "If there are no annotations present on this element, the return value is an array of length 0."
+page = "java.base/java/lang/Class.html"
+run_probes = ["ValueClassAnnotations"]
+
+[[difference]]
+row = "`Class` objects"
+category = "allowed"
+decision = "0282"
+text = "When a program implements a repeatable annotation's container itself and its `value()` throws, both throw an `AnnotationFormatError`. On OpenJDK the exception is wrapped in an `InvocationTargetException` first. Here it is the direct cause of the error."
+quote = "Constructs a new AnnotationFormatError with the specified detail message and cause."
+page = "java.base/java/lang/annotation/AnnotationFormatError.html"
+run_probes = ["AnnotationContainerCause"]

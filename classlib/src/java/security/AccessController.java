@@ -19,7 +19,7 @@
  */
 package java.security;
 
-public final class AccessController {
+@Deprecated(forRemoval = true, since = "17") public final class AccessController {
     private AccessController() {
     }
 

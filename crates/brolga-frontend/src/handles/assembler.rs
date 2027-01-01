@@ -1,4 +1,4 @@
-//! Bytecode of the classes the compiler generates for method handles and `VarHandle`s.
+//! Bytecode of the classes the compiler generates for handles and annotation values.
 
 use ristretto_classfile::{
     ClassAccessFlags, ClassFile, ConstantPool, Field, FieldAccessFlags, FieldType, JAVA_25, Method,
@@ -108,6 +108,34 @@ pub(crate) fn words(descriptor: &str) -> u16 {
         2
     } else {
         1
+    }
+}
+
+pub(crate) fn box_of(primitive: &str) -> &'static str {
+    match primitive {
+        "Z" => "java/lang/Boolean",
+        "B" => "java/lang/Byte",
+        "C" => "java/lang/Character",
+        "S" => "java/lang/Short",
+        "I" => "java/lang/Integer",
+        "J" => "java/lang/Long",
+        "F" => "java/lang/Float",
+        "D" => "java/lang/Double",
+        other => panic!("no box of {other}"),
+    }
+}
+
+pub(crate) fn primitive_name(primitive: &str) -> &'static str {
+    match primitive {
+        "Z" => "boolean",
+        "B" => "byte",
+        "C" => "char",
+        "S" => "short",
+        "I" => "int",
+        "J" => "long",
+        "F" => "float",
+        "D" => "double",
+        other => panic!("no primitive {other}"),
     }
 }
 
@@ -287,21 +315,15 @@ impl Builder {
         code: &mut Code,
         descriptor: &str,
     ) -> Result<(), FrontendError> {
-        let boxed = match descriptor.as_bytes()[0] {
-            b'Z' => "java/lang/Boolean",
-            b'B' => "java/lang/Byte",
-            b'C' => "java/lang/Character",
-            b'S' => "java/lang/Short",
-            b'I' => "java/lang/Integer",
-            b'J' => "java/lang/Long",
-            b'F' => "java/lang/Float",
-            b'D' => "java/lang/Double",
-            b'V' => "java/lang/Void",
-            _ => {
-                let class = self.class(constant_name(descriptor))?;
-                code.push(Instruction::Ldc_w(class));
-                return Ok(());
-            }
+        if is_reference(descriptor) {
+            let class = self.class(constant_name(descriptor))?;
+            code.push(Instruction::Ldc_w(class));
+            return Ok(());
+        }
+        let boxed = if descriptor == "V" {
+            "java/lang/Void"
+        } else {
+            box_of(descriptor)
         };
         let field = self.field_ref(boxed, "TYPE", "Ljava/lang/Class;")?;
         code.push(Instruction::Getstatic(field));
@@ -334,11 +356,20 @@ impl Builder {
     }
 
     pub(crate) fn field(&mut self, name: &str, descriptor: &str) -> Result<(), FrontendError> {
+        self.final_field(name, descriptor, FieldAccessFlags::PRIVATE)
+    }
+
+    pub(crate) fn final_field(
+        &mut self,
+        name: &str,
+        descriptor: &str,
+        flags: FieldAccessFlags,
+    ) -> Result<(), FrontendError> {
         let name_index = self.utf8(name)?;
         let descriptor_index = self.utf8(descriptor)?;
         let field_type = FieldType::parse(descriptor).map_err(class_file_error)?;
         self.class.fields.push(Field {
-            access_flags: FieldAccessFlags::PRIVATE | FieldAccessFlags::FINAL,
+            access_flags: flags | FieldAccessFlags::FINAL,
             name_index,
             descriptor_index,
             field_type,

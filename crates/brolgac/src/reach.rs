@@ -28,6 +28,8 @@
 //! a `NativeMethod` finding, as a direct call to it is in lowering. It sits on the call, or on
 //! the native method when the call is in the class library.
 
+mod annotations;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -363,6 +365,7 @@ fn analyze_from(
     let (metadata, mut lifter) = program.body_lifter();
 
     let mut analysis = Analysis {
+        annotations: annotations::Pending::new(metadata),
         metadata,
         layout: layout.view(metadata),
         funcs: CallableFuncs {
@@ -875,6 +878,9 @@ pub fn prune(ctx: &mut Context, program: &LiftedProgram, reach: &Reachability) {
             let kept = reach.methods.contains(&symbol);
             if kept {
                 program_facts::fold(ctx, func, reach.facts);
+                if symbol == *annotations::INSTALL {
+                    fold_registrations(ctx, func, reach);
+                }
                 if channels && symbol == *crate::tasks::INTERRUPT {
                     route_channel_interrupt(ctx, func);
                 }
@@ -889,6 +895,32 @@ pub fn prune(ctx: &mut Context, program: &LiftedProgram, reach: &Reachability) {
             Operation::erase(op_ptr, ctx);
         }
     }
+}
+
+/// Omitted registrations have no effect, including no exceptional successor.
+fn fold_registrations(ctx: &mut Context, func: FuncOp, reach: &Reachability) {
+    let calls: Vec<_> = func
+        .get_region(ctx)
+        .deref(ctx)
+        .iter(ctx)
+        .flat_map(|block| block.deref(ctx).iter(ctx).collect::<Vec<_>>())
+        .filter(|&op| {
+            Operation::get_op::<JavaInvokeStaticOp>(op, ctx).is_some_and(|call| {
+                call.owner(ctx) == brolga_frontend::annotations::TABLE
+                    && call.name(ctx).starts_with("add")
+                    && !reach.methods.contains(&mangle_method_symbol(
+                        &call.owner(ctx),
+                        &call.name(ctx),
+                        "()V",
+                    ))
+            })
+        })
+        .collect();
+    for call in calls {
+        crate::opt::check_exception::drop_covering_check(ctx, call);
+        Operation::erase(call, ctx);
+    }
+    crate::opt::check_exception::erase_unreachable_blocks(ctx, func);
 }
 
 /// The replacement has the same declaring class and signature. It sets the scheduler flag
@@ -914,6 +946,7 @@ fn route_channel_interrupt(ctx: &mut Context, func: FuncOp) {
 }
 
 struct Analysis<'a> {
+    annotations: annotations::Pending,
     metadata: &'a ProgramMetadata,
     layout: Layouts<'a>,
     funcs: CallableFuncs<'a>,
@@ -1044,6 +1077,7 @@ impl Analysis<'_> {
         self.record(|| RawNode::Method(symbol.to_owned()));
         if self.result.methods.insert(symbol.to_owned()) {
             self.worklist.push(symbol.to_owned());
+            self.annotation_method(symbol);
             let before = self.set_cause(
                 || RawNode::Method(symbol.to_owned()),
                 EdgeKind::Registration,
@@ -1098,6 +1132,7 @@ impl Analysis<'_> {
 
     /// Makes the fork/join fact hold if the program can get from `class` to a fork/join class.
     fn note_class(&mut self, class: &str) {
+        self.annotation_class(class);
         if self.fork_join_named
             || !program_facts::leads_to_fork_join(self.metadata, class, &mut self.fork_join_cleared)
         {
@@ -1159,6 +1194,7 @@ impl Analysis<'_> {
         if !self.result.instantiated.insert(class.to_owned()) {
             return;
         }
+        self.annotation_class(class);
         let types = self.types_of(class);
         let mut places: Vec<usize> = types
             .iter()
@@ -1218,6 +1254,29 @@ impl Analysis<'_> {
                 interface_id,
                 slot,
             } => {
+                // Only Class supplies the library implementation of AnnotatedElement.
+                // An interface call can also select e.g. a Method or a type variable.
+                if class != "java/lang/Class"
+                    && is_library_class(class)
+                    && matches!(
+                        interface.as_str(),
+                        "java/lang/reflect/AnnotatedElement"
+                            | "java/lang/reflect/GenericDeclaration"
+                            | "java/lang/reflect/TypeVariable"
+                    )
+                    && let (name, descriptor) = &self.layout.interfaces[interface].methods[*slot]
+                    && brolga_frontend::annotations::is_query(name, descriptor)
+                {
+                    let kind = FindingKind::MissingImplementation {
+                        class: class.to_owned(),
+                        owner: interface.clone(),
+                        name: name.clone(),
+                        descriptor: descriptor.clone(),
+                    };
+                    self.entry_findings
+                        .push((kind, self.site_origins[site].clone()));
+                    return;
+                }
                 let itable = self
                     .class_layout(class)
                     .itables
@@ -1471,6 +1530,10 @@ impl Analysis<'_> {
             program_facts::assert_query_branches(ctx, op);
         } else if let Some(call) = Operation::get_op::<JavaInvokeStaticOp>(op, ctx) {
             let (owner, name, descriptor) = (call.owner(ctx), call.name(ctx), call.descriptor(ctx));
+            if owner == brolga_frontend::annotations::TABLE && name.starts_with("add") {
+                // The pair of class facts, in either order, reaches this call.
+                return;
+            }
             if owner == SERVICE_TABLE {
                 self.set_cause_kind(EdgeKind::ServiceProvider);
             }

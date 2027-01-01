@@ -85,7 +85,7 @@ import java.time.DateTimeException;
  * This interface places no restrictions on the mutability of implementations,
  * however immutability is strongly recommended.
  */
-public interface TemporalQuery<R> {
+@FunctionalInterface public interface TemporalQuery<R> {
 
     /**
      * Queries the specified temporal object.

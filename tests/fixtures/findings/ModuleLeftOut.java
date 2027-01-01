@@ -1,4 +1,3 @@
-import java.lang.reflect.AnnotatedElement;
 import java.util.List;
 import java.util.ResourceBundle;
 import java.util.ServiceLoader;
@@ -17,8 +16,6 @@ public class ModuleLeftOut {
         System.out.println(base.getClassLoader());
         System.out.println(base.getResourceAsStream("x"));
         System.out.println(base.getAnnotation(null));
-        AnnotatedElement element = base;
-        System.out.println(element.getDeclaredAnnotations().length);
         System.out.println(ModuleLeftOut.class.getModule());
         System.out.println(ClassLoader.getSystemClassLoader().getUnnamedModule());
         System.out.println(Class.forName(base, "java.lang.String"));
