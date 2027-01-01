@@ -16,12 +16,15 @@ Each program is compiled from its main class with `javac -proc:none`, run on Ope
 | j2cl-integration | 130 | 130 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | commonmark-java | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | minimal-json | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| avaje-jex | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| avaje-jsonb | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| avaje-inject | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | exp4j | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | snakeyaml-engine | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | commons-cli | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | jbock | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | gson | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| **total** | 173 | 169 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| **total** | 177 | 173 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Failures on Programs That `--check` Calls Clean
 
@@ -225,6 +228,25 @@ None.
 | Program | Outcome | Check findings | Detail |
 | --- | --- | --- | --- |
 | JsonRoundTrip | pass | 0 |  |
+
+## avaje-jex
+
+| Program | Outcome | Modes passed | Check findings | Detail |
+| --- | --- | --- | --- | --- |
+| JexHello | pass | opt, unopt, jit | 0 |  |
+| JexShop | pass | opt, unopt, jit | 0 |  |
+
+## avaje-jsonb
+
+| Program | Outcome | Modes passed | Check findings | Detail |
+| --- | --- | --- | --- | --- |
+| JsonDemo | pass | opt, unopt, jit | 0 |  |
+
+## avaje-inject
+
+| Program | Outcome | Modes passed | Check findings | Detail |
+| --- | --- | --- | --- | --- |
+| DiDemo | pass | opt, unopt, jit | 0 |  |
 
 ## exp4j
 

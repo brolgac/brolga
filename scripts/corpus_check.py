@@ -643,7 +643,9 @@ def main():
     ctx.out.mkdir(parents=True)
     ctx.stdlib = corpus_lib.compile_stdlib(ctx.brolgac, ctx.out)
 
-    jobs = [(source, unit) for source in sources for unit in source["unit"]]
+    # A unit that includes no files has nothing of its own to check.
+    sources = [s for s in sources if any(unit.get("binary") or unit["include"] for unit in s["unit"])]
+    jobs = [(source, unit) for source in sources for unit in source["unit"] if unit.get("binary") or unit["include"]]
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = [pool.submit(check_unit, ctx, source, unit) for source, unit in jobs]
         results = []
