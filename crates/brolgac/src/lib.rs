@@ -185,7 +185,7 @@ impl CompilerError {
 /// is printed only when `OptConfig::keep_ir_text` asks for it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompileArtifacts {
-    /// Warnings about declarations in classes the program can instantiate.
+    /// Nonfatal findings on the reachable program.
     #[serde(skip)]
     pub warnings: Vec<brolga_frontend::Finding>,
     java_ir_before_opt: Option<String>,
@@ -683,6 +683,7 @@ fn prune_to_reachable(
         platform,
     ));
     if !findings.is_empty() {
+        findings.append(&mut lifted.dependency_warnings);
         return Err(CompilerError::Unsupported(check::in_listing_order(
             findings,
             lifted.library_classes(),
@@ -1342,6 +1343,10 @@ pub(crate) fn run_lifted_jit_with(
         warnings: lifted
             .finalizer_warnings(&prepared.reach.instantiated)
             .into_iter()
+            .chain(check::in_listing_order(
+                std::mem::take(&mut lifted.dependency_warnings),
+                lifted.library_classes(),
+            ))
             .chain(prepared.null_warnings)
             .collect(),
         java_ir_before_opt: prepared.java_ir_before_opt,
@@ -1548,6 +1553,10 @@ fn compile_lifted_to_object<'c>(
         warnings: lifted
             .finalizer_warnings(&prepared.reach.instantiated)
             .into_iter()
+            .chain(check::in_listing_order(
+                std::mem::take(&mut lifted.dependency_warnings),
+                lifted.library_classes(),
+            ))
             .chain(prepared.null_warnings)
             .collect(),
         java_ir_before_opt: prepared.java_ir_before_opt,

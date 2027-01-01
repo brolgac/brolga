@@ -188,6 +188,52 @@ fn cached_javac_writes_what_javac_writes() {
     assert_eq!(compile(true), real, "replayed run");
 }
 
+/// An entry has no room for warnings, so a compile that has some runs again and gives them again.
+#[test]
+fn compile_cache_keeps_no_compile_with_warnings() {
+    use compile_cache::{Program, Source};
+
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let source = workdir.path().join("Warned.java");
+    fs::write(
+        &source,
+        "class Gone {} class Warned { public static void main(String[] args) { \
+         if (args.length > 0) new Gone(); System.out.println(\"warned\"); } }",
+    )
+    .expect("the source writes");
+    compile_java_stages(&[vec![source]], workdir.path());
+    let mut classes = stdlib_classes().to_vec();
+    classes.push(fs::read(workdir.path().join("Warned.class")).expect("class file"));
+    let opt = OptConfig::all_enabled();
+    let root = TempDir::new().expect("failed to create cache dir");
+    let exe = workdir.path().join("warned");
+    for turn in ["first", "second"] {
+        let program = Program {
+            class_binaries: &classes,
+            entry_class: "Warned",
+            opt_config: &opt,
+            settings: ProgramSettings::default(),
+        };
+        let (artifacts, source) = compile_cache::compile_and_link(
+            root.path(),
+            compile_cache::this_compiler(),
+            &program,
+            runtime_staticlib(),
+            &exe,
+        )
+        .expect("compile");
+        assert_eq!(source, Source::Compiled, "{turn}");
+        assert_eq!(
+            artifacts.warnings.len(),
+            1,
+            "{turn}: {:?}",
+            artifacts.warnings
+        );
+        let out = Command::new(&exe).test_output("Warned");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "warned\n", "{turn}");
+    }
+}
+
 /// The compile cache compiles again when anything in its key changes: a class byte, the class
 /// order, the entry class, an option, a program setting or the compiler. A hit returns the
 /// artifacts the compile returned and links a program that prints the same.
@@ -4325,9 +4371,10 @@ fn write_the_project_file_of_help(dir: &Path) {
         .take_while(|line| line.trim() == "[program]" || line.contains(" = "))
         .map(str::trim)
         .collect();
+    // `missing-dependencies` is the one key without an option.
     assert_eq!(
         project.len(),
-        1 + ProjectSetting::ALL.len(),
+        1 + ProjectSetting::ALL.len() + 1,
         "a header and every key: {project:?}"
     );
     fs::write(dir.join("brolga.toml"), project.join("\n")).expect("the project file writes");

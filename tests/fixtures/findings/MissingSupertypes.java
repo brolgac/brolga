@@ -19,7 +19,6 @@ public class MissingSupertypes {
         Calls.fieldWrite(null);
         Calls.virtualCall(null);
         Calls.interfaceCall(null);
-        System.out.println(Calls.catching());
         System.out.println(Calls.grandchild(null));
         System.out.println(Calls.implementer(null));
         System.out.println(Calls.subinterface(null));
@@ -28,6 +27,18 @@ public class MissingSupertypes {
         System.out.println(Calls.switchLabel(null));
         System.out.println(Calls.jdkSuperclass(null));
         System.out.println(Calls.missingTarget());
+        System.out.println(CatchSite.catching());
+    }
+}
+
+// Verification resolves the catch type before any method of this class runs.
+class CatchSite {
+    static String catching() {
+        try {
+            return "body";
+        } catch (OrphanFailure e) {
+            return "caught";
+        }
     }
 }
 
@@ -90,14 +101,6 @@ class Calls {
 
     static void interfaceCall(Narrow n) {
         n.narrow();
-    }
-
-    static String catching() {
-        try {
-            return "body";
-        } catch (OrphanFailure e) {
-            return "caught";
-        }
     }
 
     static boolean grandchild(Object o) {

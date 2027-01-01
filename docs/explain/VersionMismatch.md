@@ -1,6 +1,6 @@
 # VersionMismatch
 
-The class is present, but the referenced field or method is missing.
+The class is present, but the referenced field or method is missing. This stops the build even when missing dependencies are allowed.
 
 Compare the missing member's name, type and parameters with the Java 25 API of any JDK superclass or interface. Then compare the jar on `-cp` with the version used to compile the program, and recompile against the supplied jar if needed.
 

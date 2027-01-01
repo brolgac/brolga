@@ -17,7 +17,7 @@
 | commons-cli | hard | d74613321325 | 36 | 1 / 1 | 46 / 47 | 591 / 593 | 3 | 3 | 0 | 0 |
 | jbock | hard | 1ccf59c277d4 | 36 | 1 / 1 | 49 / 49 | 307 / 307 | 0 | 0 | 0 | 0 |
 | gson | hard | fcd416909db2 | 85 | 1 / 1 | 174 / 208 | 1153 / 1217 | 119 | 43 | 7 | 0 |
-| teavm-classlib | candidate | 96bc6bd76fb9 | 1079 | 1 / 1 | 1344 / 1537 | 11926 / 13129 | 3176 | 794 | 5 | 136 |
+| teavm-classlib | candidate | 96bc6bd76fb9 | 1079 | 1 / 1 | 1337 / 1537 | 11919 / 13129 | 1367 | 387 | 5 | 88 |
 
 ## Failures
 
@@ -166,20 +166,20 @@ No gaps.
 
 | # | Gap | Classes | Methods | Occurrences |
 | --- | --- | --- | --- | --- |
-| 1 | `static org/teavm/classlib/PlatformDetector.isWebAssemblyGC()Z (missing class)` | 18 | 46 | 48 |
-| 2 | `virtual org/teavm/interop/Address.add(I)Lorg/teavm/interop/Address; (missing class)` | 16 | 121 | 186 |
-| 3 | `static org/teavm/classlib/PlatformDetector.isJavaScript()Z (missing class)` | 14 | 37 | 37 |
-| 4 | `static org/teavm/classlib/PlatformDetector.isC()Z (missing class)` | 12 | 26 | 26 |
-| 5 | `class org/teavm/jso/typedarrays/Int8Array` | 12 | 16 | 23 |
-| 6 | `special org/teavm/jso/typedarrays/Int8Array.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 9 | 13 | 20 |
-| 7 | `virtual org/teavm/interop/Address.toInt()I (missing class)` | 9 | 9 | 9 |
-| 8 | `virtual org/teavm/runtime/reflect/ClassInfo.classObject()Ljava/lang/Class; (missing class)` | 8 | 29 | 32 |
-| 9 | `special org/teavm/jso/typedarrays/DataView.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 8 | 14 | 14 |
-| 10 | `class org/teavm/jso/typedarrays/DataView` | 8 | 14 | 14 |
+| 1 | `virtual org/teavm/interop/Address.add(I)Lorg/teavm/interop/Address; (missing class)` | 14 | 89 | 98 |
+| 2 | `static org/teavm/classlib/PlatformDetector.isJavaScript()Z (missing class)` | 14 | 37 | 37 |
+| 3 | `static org/teavm/classlib/PlatformDetector.isWebAssemblyGC()Z (missing class)` | 11 | 27 | 27 |
+| 4 | `class org/teavm/jso/typedarrays/Int8Array` | 9 | 13 | 14 |
+| 5 | `class org/teavm/jso/typedarrays/DataView` | 8 | 14 | 14 |
+| 6 | `class com/jcraft/jzlib/GZIPException` | 7 | 7 | 7 |
+| 7 | `static org/teavm/classlib/PlatformDetector.isLowLevel()Z (missing class)` | 6 | 21 | 21 |
+| 8 | `virtual org/teavm/jso/typedarrays/DataView.getByteLength()I (missing class)` | 6 | 6 | 6 |
+| 9 | `interface org/teavm/platform/metadata/ResourceMap.has(Ljava/lang/String;)Z (missing class)` | 5 | 13 | 13 |
+| 10 | `static org/teavm/classlib/PlatformDetector.isC()Z (missing class)` | 5 | 11 | 11 |
 
 ## Library: teavm-classlib
 
-Classes clean 1344 / 1537, methods clean 11926 / 13129, 3176 findings in 794 distinct gaps.
+Classes clean 1337 / 1537, methods clean 11919 / 13129, 1367 findings in 387 distinct gaps.
 
 ### Compiler Gaps
 
@@ -197,44 +197,44 @@ Coupling columns count the package's classes that reference each missing third-p
 
 | Package | Classes clean | Methods clean | Findings | Compiler findings | Missing JDK classes | `com.jcraft.jzlib` | `org.joda.time` | `org.teavm.backend` | `org.teavm.classlib` | `org.teavm.common` | `org.teavm.dependency` | `org.teavm.extension` | `org.teavm.interop` | `org.teavm.jso` | `org.teavm.model` | `org.teavm.parsing` | `org.teavm.platform` | `org.teavm.runtime` | `org.teavm.vm` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| impl | 12 / 35 | 51 / 172 | 152 | 0 | 0 |  |  | 6 |  |  | 4 | 1 |  |  | 10 |  | 3 |  | 1 |
-| impl.console | 6 / 9 | 43 / 47 | 16 | 0 | 0 |  |  | 3 | 3 |  |  |  |  |  |  |  |  |  |  |
+| impl | 12 / 35 | 51 / 172 | 121 | 0 | 0 |  |  | 5 |  |  | 4 | 1 |  |  | 9 |  | 3 |  | 1 |
+| impl.console | 6 / 9 | 43 / 47 | 4 | 0 | 0 |  |  |  | 3 |  |  |  |  |  |  |  |  |  |  |
 | impl.currency | 3 / 8 | 6 / 27 | 24 | 0 | 3 |  |  |  |  |  |  |  |  |  |  |  | 3 |  |  |
-| impl.lambda | 0 / 2 | 0 / 12 | 44 | 0 | 0 |  |  |  |  |  | 1 |  |  |  | 1 |  |  |  |  |
+| impl.lambda | 0 / 2 | 0 / 12 | 12 | 0 | 0 |  |  |  |  |  | 1 |  |  |  | 1 |  |  |  |  |
 | impl.nio | 0 / 1 | 1 / 2 | 1 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| impl.record | 0 / 2 | 0 / 13 | 34 | 0 | 0 |  |  |  |  |  | 1 |  |  |  | 2 |  |  |  |  |
-| impl.reflection | 0 / 1 | 0 / 27 | 30 | 0 | 0 |  |  |  |  |  |  |  |  |  | 1 |  |  |  |  |
-| impl.regex | 4 / 8 | 12 / 38 | 97 | 0 | 0 |  |  |  |  |  |  |  |  |  | 4 |  |  |  |  |
+| impl.record | 0 / 2 | 0 / 13 | 13 | 0 | 0 |  |  |  |  |  | 1 |  |  |  | 1 |  |  |  |  |
+| impl.reflection | 0 / 1 | 0 / 27 | 27 | 0 | 0 |  |  |  |  |  |  |  |  |  | 1 |  |  |  |  |
+| impl.regex | 4 / 8 | 12 / 38 | 32 | 0 | 0 |  |  |  |  |  |  |  |  |  | 4 |  |  |  |  |
 | impl.string | 0 / 4 | 0 / 37 | 37 | 0 | 0 |  |  | 2 |  |  |  |  |  |  | 2 |  |  |  |  |
 | impl.text | 10 / 10 | 32 / 32 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| impl.tz | 19 / 26 | 168 / 189 | 72 | 0 | 0 |  | 2 | 1 |  |  |  |  |  |  | 1 |  | 3 |  |  |
-| impl.unicode | 15 / 35 | 84 / 179 | 465 | 0 | 0 |  |  |  |  | 3 |  |  |  |  |  | 2 | 17 |  |  |
+| impl.tz | 19 / 26 | 168 / 189 | 25 | 0 | 0 |  | 2 | 1 |  |  |  |  |  |  | 1 |  | 3 |  |  |
+| impl.unicode | 15 / 35 | 84 / 179 | 99 | 0 | 0 |  |  |  |  | 3 |  |  |  |  |  | 1 | 17 |  |  |
 | java.awt | 3 / 3 | 12 / 12 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| java.io | 49 / 54 | 537 / 590 | 79 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  | 4 |  |
-| java.lang | 88 / 120 | 1062 / 1320 | 565 | 0 | 0 |  |  | 8 | 7 |  | 4 |  | 4 | 4 |  |  | 4 | 8 |  |
+| java.io | 49 / 54 | 537 / 590 | 54 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  | 4 |  |
+| java.lang | 88 / 120 | 1062 / 1320 | 345 | 0 | 0 |  |  | 6 | 8 |  | 4 |  | 4 | 2 |  |  | 3 | 7 |  |
 | java.lang.annotation | 7 / 7 | 10 / 10 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.lang.invoke | 10 / 11 | 30 / 31 | 1 | 0 | 1 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| java.lang.ref | 4 / 7 | 20 / 34 | 15 | 0 | 0 |  |  |  |  |  |  |  |  | 1 |  |  |  | 2 |  |
-| java.lang.reflect | 12 / 25 | 71 / 148 | 301 | 0 | 0 |  |  |  | 2 |  | 1 |  | 2 |  |  |  |  | 11 |  |
+| java.lang.ref | 4 / 7 | 20 / 34 | 15 | 0 | 0 |  |  |  |  |  |  |  | 1 | 1 |  |  |  | 2 |  |
+| java.lang.reflect | 12 / 25 | 71 / 148 | 78 | 0 | 0 |  |  |  |  |  | 1 |  |  |  |  |  |  | 11 |  |
 | java.math | 12 / 12 | 286 / 286 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.net | 14 / 14 | 190 / 190 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| java.net.impl | 2 / 3 | 18 / 22 | 18 | 0 | 0 |  |  |  |  |  |  |  | 1 | 1 |  |  |  |  |  |
-| java.nio | 41 / 79 | 788 / 1085 | 883 | 0 | 0 |  |  | 2 | 15 |  |  |  | 23 | 31 |  |  |  | 3 |  |
+| java.net.impl | 2 / 3 | 18 / 22 | 4 | 0 | 0 |  |  |  |  |  |  |  | 1 | 1 |  |  |  |  |  |
+| java.nio | 41 / 79 | 788 / 1085 | 326 | 0 | 0 |  |  |  | 15 |  |  |  | 15 | 23 |  |  |  |  |  |
 | java.nio.channels | 8 / 8 | 3 / 3 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.nio.charset | 15 / 15 | 97 / 97 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.nio.charset.impl | 16 / 16 | 57 / 57 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.nio.file | 31 / 32 | 149 / 150 | 2 | 0 | 1 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.nio.file.attribute | 3 / 3 | 11 / 11 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| java.nio.file.impl | 3 / 8 | 61 / 86 | 67 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  | 5 |  |
+| java.nio.file.impl | 3 / 8 | 61 / 86 | 25 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  | 5 |  |
 | java.nio.file.spi | 1 / 1 | 8 / 8 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| java.security | 10 / 11 | 30 / 32 | 7 | 0 | 0 |  |  |  | 1 |  |  |  |  | 1 |  |  |  |  |  |
-| java.text | 50 / 53 | 432 / 437 | 5 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  | 3 |  |  |
-| java.util | 255 / 265 | 2641 / 2689 | 183 | 0 | 0 |  |  |  | 2 |  |  |  |  | 5 |  |  | 3 |  |  |
+| java.security | 10 / 11 | 30 / 32 | 2 | 0 | 0 |  |  |  | 1 |  |  |  |  | 1 |  |  |  |  |  |
+| java.text | 50 / 53 | 432 / 437 | 14 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  | 3 |  |  |
+| java.util | 255 / 265 | 2641 / 2689 | 56 | 0 | 0 |  |  |  | 2 |  |  |  |  | 4 |  |  | 3 |  |  |
 | java.util.concurrent | 30 / 32 | 239 / 250 | 12 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  | 2 |  |
 | java.util.concurrent.atomic | 14 / 14 | 148 / 148 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.util.function | 43 / 43 | 75 / 75 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.util.jar | 13 / 13 | 100 / 100 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| java.util.logging | 3 / 5 | 67 / 69 | 20 | 0 | 0 |  |  |  | 1 |  |  |  |  | 1 |  |  |  |  |  |
+| java.util.logging | 3 / 5 | 67 / 69 | 2 | 0 | 0 |  |  |  | 1 |  |  |  |  |  |  |  |  |  |  |
 | java.util.random | 1 / 1 | 31 / 31 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.util.regex | 176 / 176 | 906 / 906 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.util.stream | 19 / 19 | 169 / 169 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
@@ -242,7 +242,7 @@ Coupling columns count the package's classes that reference each missing third-p
 | java.util.stream.impl | 44 / 44 | 216 / 216 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.util.stream.intimpl | 43 / 43 | 207 / 207 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.util.stream.longimpl | 38 / 38 | 185 / 185 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| java.util.zip | 18 / 22 | 152 / 179 | 46 | 0 | 0 | 4 |  |  |  |  |  |  |  |  |  |  |  |  |  |
+| java.util.zip | 11 / 22 | 145 / 179 | 36 | 0 | 0 | 11 |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | org.threeten.bp | 44 / 44 | 970 / 970 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | org.threeten.bp.chrono | 37 / 37 | 691 / 691 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | org.threeten.bp.format | 42 / 42 | 351 / 351 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
@@ -253,46 +253,46 @@ Coupling columns count the package's classes that reference each missing third-p
 
 | # | Gap | Classes | Methods | Occurrences |
 | --- | --- | --- | --- | --- |
-| 1 | `static org/teavm/classlib/PlatformDetector.isWebAssemblyGC()Z (missing class)` | 18 | 46 | 48 |
-| 2 | `virtual org/teavm/interop/Address.add(I)Lorg/teavm/interop/Address; (missing class)` | 16 | 121 | 186 |
-| 3 | `static org/teavm/classlib/PlatformDetector.isJavaScript()Z (missing class)` | 14 | 37 | 37 |
-| 4 | `static org/teavm/classlib/PlatformDetector.isC()Z (missing class)` | 12 | 26 | 26 |
-| 5 | `class org/teavm/jso/typedarrays/Int8Array` | 12 | 16 | 23 |
-| 6 | `special org/teavm/jso/typedarrays/Int8Array.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 9 | 13 | 20 |
-| 7 | `virtual org/teavm/interop/Address.toInt()I (missing class)` | 9 | 9 | 9 |
-| 8 | `virtual org/teavm/runtime/reflect/ClassInfo.classObject()Ljava/lang/Class; (missing class)` | 8 | 29 | 32 |
-| 9 | `special org/teavm/jso/typedarrays/DataView.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 8 | 14 | 14 |
-| 10 | `class org/teavm/jso/typedarrays/DataView` | 8 | 14 | 14 |
-| 11 | `virtual org/teavm/jso/typedarrays/Int8Array.set(Lorg/teavm/jso/typedarrays/ArrayBufferView;I)V (missing class)` | 7 | 10 | 11 |
-| 12 | `native method org/teavm/classlib/java/nio/TJSBufferHelper$WasmGC.getLinearMemory()Lorg/teavm/jso/typedarrays/ArrayBuffer;` | 7 | 7 | 7 |
-| 13 | `virtual org/teavm/jso/typedarrays/DataView.getByteOffset()I (missing class)` | 6 | 12 | 18 |
-| 14 | `virtual org/teavm/jso/typedarrays/DataView.getBuffer()Lorg/teavm/jso/typedarrays/ArrayBuffer; (missing class)` | 6 | 12 | 18 |
-| 15 | `interface org/teavm/runtime/fs/VirtualFile.isFile()Z (missing class)` | 6 | 11 | 13 |
-| 16 | `virtual org/teavm/jso/typedarrays/DataView.getByteLength()I (missing class)` | 6 | 6 | 6 |
-| 17 | `virtual org/teavm/interop/Address.diff(Lorg/teavm/interop/Address;)J (missing class)` | 6 | 6 | 6 |
-| 18 | `static org/teavm/classlib/PlatformDetector.isLowLevel()Z (missing class)` | 5 | 22 | 23 |
-| 19 | `interface org/teavm/platform/metadata/StringResource.getValue()Ljava/lang/String; (missing class)` | 5 | 14 | 14 |
-| 20 | `interface org/teavm/platform/metadata/ResourceMap.get(Ljava/lang/String;)Lorg/teavm/platform/metadata/Resource; (missing class)` | 5 | 10 | 19 |
-| 21 | `interface org/teavm/platform/metadata/ResourceMap.has(Ljava/lang/String;)Z (missing class)` | 5 | 9 | 14 |
-| 22 | `class org/teavm/jso/typedarrays/Int16Array` | 5 | 8 | 8 |
-| 23 | `virtual org/teavm/interop/Address.toStructure()Lorg/teavm/interop/Structure; (missing class)` | 5 | 5 | 6 |
-| 24 | `virtual org/teavm/runtime/reflect/ClassInfo.primitiveKind()I (missing class)` | 4 | 21 | 21 |
-| 25 | `interface org/teavm/runtime/fs/VirtualFile.isDirectory()Z (missing class)` | 4 | 12 | 12 |
-| 26 | `virtual org/teavm/interop/Address.putInt(I)V (missing class)` | 4 | 11 | 14 |
-| 27 | `virtual org/teavm/interop/Address.putLong(J)V (missing class)` | 4 | 11 | 14 |
-| 28 | `virtual org/teavm/interop/Address.getInt()I (missing class)` | 4 | 10 | 10 |
-| 29 | `virtual org/teavm/interop/Address.getLong()J (missing class)` | 4 | 10 | 10 |
-| 30 | `virtual org/teavm/runtime/StringInfo.getStringObject()Ljava/lang/String; (missing class)` | 4 | 8 | 10 |
-| 31 | `class org/teavm/platform/metadata/StringResource` | 4 | 8 | 10 |
-| 32 | `special org/teavm/jso/typedarrays/BigInt64Array.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 4 | 7 | 7 |
-| 33 | `special org/teavm/jso/typedarrays/Float32Array.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 4 | 7 | 7 |
-| 34 | `special org/teavm/jso/typedarrays/Float64Array.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 4 | 7 | 7 |
-| 35 | `special org/teavm/jso/typedarrays/Int16Array.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 4 | 7 | 7 |
-| 36 | `special org/teavm/jso/typedarrays/Int32Array.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 4 | 7 | 7 |
-| 37 | `special org/teavm/jso/typedarrays/Uint16Array.<init>(Lorg/teavm/jso/typedarrays/ArrayBuffer;II)V (missing class)` | 4 | 7 | 7 |
-| 38 | `class org/teavm/jso/typedarrays/BigInt64Array` | 4 | 7 | 7 |
-| 39 | `class org/teavm/jso/typedarrays/Float32Array` | 4 | 7 | 7 |
-| 40 | `class org/teavm/jso/typedarrays/Float64Array` | 4 | 7 | 7 |
+| 1 | `virtual org/teavm/interop/Address.add(I)Lorg/teavm/interop/Address; (missing class)` | 14 | 89 | 98 |
+| 2 | `static org/teavm/classlib/PlatformDetector.isJavaScript()Z (missing class)` | 14 | 37 | 37 |
+| 3 | `static org/teavm/classlib/PlatformDetector.isWebAssemblyGC()Z (missing class)` | 11 | 27 | 27 |
+| 4 | `class org/teavm/jso/typedarrays/Int8Array` | 9 | 13 | 14 |
+| 5 | `class org/teavm/jso/typedarrays/DataView` | 8 | 14 | 14 |
+| 6 | `class com/jcraft/jzlib/GZIPException` | 7 | 7 | 7 |
+| 7 | `static org/teavm/classlib/PlatformDetector.isLowLevel()Z (missing class)` | 6 | 21 | 21 |
+| 8 | `virtual org/teavm/jso/typedarrays/DataView.getByteLength()I (missing class)` | 6 | 6 | 6 |
+| 9 | `interface org/teavm/platform/metadata/ResourceMap.has(Ljava/lang/String;)Z (missing class)` | 5 | 13 | 13 |
+| 10 | `static org/teavm/classlib/PlatformDetector.isC()Z (missing class)` | 5 | 11 | 11 |
+| 11 | `interface org/teavm/runtime/fs/VirtualFile.isFile()Z (missing class)` | 5 | 6 | 6 |
+| 12 | `class org/teavm/jso/typedarrays/BigInt64Array` | 4 | 7 | 7 |
+| 13 | `class org/teavm/jso/typedarrays/Float32Array` | 4 | 7 | 7 |
+| 14 | `class org/teavm/jso/typedarrays/Float64Array` | 4 | 7 | 7 |
+| 15 | `class org/teavm/jso/typedarrays/Int16Array` | 4 | 7 | 7 |
+| 16 | `class org/teavm/jso/typedarrays/Int32Array` | 4 | 7 | 7 |
+| 17 | `class org/teavm/jso/typedarrays/Uint16Array` | 4 | 7 | 7 |
+| 18 | `interface org/teavm/platform/metadata/StringResource.getValue()Ljava/lang/String; (missing class)` | 3 | 7 | 7 |
+| 19 | `interface org/teavm/runtime/fs/VirtualFile.isDirectory()Z (missing class)` | 3 | 6 | 6 |
+| 20 | `missing class org/teavm/platform/metadata/MetadataGenerator, the superinterface of org/teavm/classlib/impl/WeekMetadataGenerator` | 3 | 6 | 6 |
+| 21 | `missing class org/teavm/platform/metadata/MetadataGenerator, the superinterface of org/teavm/classlib/impl/unicode/LocaleMetadataGenerator` | 3 | 6 | 6 |
+| 22 | `virtual org/teavm/runtime/reflect/MethodInfo.modifiers()I (missing class)` | 3 | 5 | 5 |
+| 23 | `interface org/teavm/interop/AsyncCallback.complete(Ljava/lang/Object;)V (missing class)` | 3 | 4 | 5 |
+| 24 | `static org/teavm/runtime/fs/VirtualFileSystemProvider.getInstance()Lorg/teavm/runtime/fs/VirtualFileSystem; (missing class)` | 3 | 3 | 3 |
+| 25 | `class org/teavm/interop/AsyncCallback` | 3 | 3 | 3 |
+| 26 | `native method org/teavm/classlib/java/lang/TThrowable.getCause()Lorg/teavm/classlib/java/lang/TThrowable;` | 3 | 3 | 3 |
+| 27 | `interface org/teavm/runtime/fs/VirtualFileSystem.isWindows()Z (missing class)` | 2 | 13 | 13 |
+| 28 | `interface org/teavm/runtime/fs/VirtualFileSystem.getFile(Ljava/lang/String;)Lorg/teavm/runtime/fs/VirtualFile; (missing class)` | 2 | 11 | 11 |
+| 29 | `native method org/teavm/classlib/java/lang/TDouble.isNaN(D)Z` | 2 | 9 | 9 |
+| 30 | `virtual org/teavm/runtime/reflect/ClassInfo.modifiers()I (missing class)` | 2 | 8 | 8 |
+| 31 | `native method org/teavm/classlib/java/lang/TFloat.isNaN(F)Z` | 2 | 7 | 7 |
+| 32 | `virtual org/teavm/jso/typedarrays/DataView.setUint16(IIZ)V (missing class)` | 2 | 6 | 6 |
+| 33 | `virtual org/teavm/runtime/reflect/ClassInfo.itemType()Lorg/teavm/runtime/reflect/ClassInfo; (missing class)` | 2 | 5 | 5 |
+| 34 | `virtual org/teavm/runtime/reflect/MethodInfo.reflection()Lorg/teavm/runtime/reflect/MethodReflectionInfo; (missing class)` | 2 | 5 | 5 |
+| 35 | `virtual org/teavm/jso/typedarrays/DataView.setFloat64(IDZ)V (missing class)` | 2 | 5 | 5 |
+| 36 | `virtual org/teavm/jso/typedarrays/DataView.setFloat32(IFZ)V (missing class)` | 2 | 5 | 5 |
+| 37 | `virtual org/teavm/jso/typedarrays/DataView.setInt16(IIZ)V (missing class)` | 2 | 5 | 5 |
+| 38 | `virtual org/teavm/jso/typedarrays/DataView.setInt32(IIZ)V (missing class)` | 2 | 5 | 5 |
+| 39 | `virtual org/teavm/jso/typedarrays/DataView.setBigInt64(IJZ)V (missing class)` | 2 | 5 | 5 |
+| 40 | `native method org/teavm/classlib/java/lang/TMath.exp(D)D` | 2 | 5 | 5 |
 
 ### Missing JDK Classes (Top 40)
 
@@ -308,17 +308,17 @@ Coupling columns count the package's classes that reference each missing third-p
 
 | Package | Missing classes | Referencing class count (summed) |
 | --- | --- | --- |
-| `com.jcraft.jzlib` | 5 | 6 |
-| `org.joda.time` | 8 | 8 |
-| `org.teavm.backend` | 13 | 25 |
-| `org.teavm.classlib` | 2 | 31 |
-| `org.teavm.common` | 8 | 8 |
-| `org.teavm.dependency` | 4 | 15 |
+| `com.jcraft.jzlib` | 5 | 13 |
+| `org.joda.time` | 3 | 3 |
+| `org.teavm.backend` | 7 | 14 |
+| `org.teavm.classlib` | 2 | 30 |
+| `org.teavm.common` | 6 | 6 |
+| `org.teavm.dependency` | 3 | 11 |
 | `org.teavm.extension` | 1 | 1 |
-| `org.teavm.interop` | 3 | 32 |
-| `org.teavm.jso` | 26 | 79 |
-| `org.teavm.model` | 20 | 45 |
-| `org.teavm.parsing` | 2 | 4 |
-| `org.teavm.platform` | 10 | 47 |
-| `org.teavm.runtime` | 33 | 87 |
+| `org.teavm.interop` | 2 | 21 |
+| `org.teavm.jso` | 17 | 55 |
+| `org.teavm.model` | 14 | 29 |
+| `org.teavm.parsing` | 1 | 1 |
+| `org.teavm.platform` | 7 | 40 |
+| `org.teavm.runtime` | 19 | 46 |
 | `org.teavm.vm` | 1 | 1 |

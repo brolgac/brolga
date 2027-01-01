@@ -21,12 +21,12 @@ public class AbsentTypeTests {
         System.out.println(Calls.goneArrayTest(o));
         System.out.println(Calls.goneCast(o));
         System.out.println(Calls.goneSwitchLabel(o));
-        System.out.println(Calls.goneCatching(args.length));
         System.out.println(Calls.classTest(o));
         System.out.println(Calls.goneClassTest(o));
         System.out.println(Calls.goneClassFirst(o));
         System.out.println(Calls.goneArrayClassTest(o));
         System.out.println(Calls.goneClassPassed(o));
+        System.out.println(CatchSite.goneCatching(args.length));
     }
 }
 
@@ -54,6 +54,23 @@ class CatchOnly {
 class Heard implements ActionListener {
     @Override
     public void actionPerformed(ActionEvent e) {}
+}
+
+// Verification resolves the catch type before any method of this class runs.
+class CatchSite {
+    // Two kinds of range share one handler, which is reported once.
+    static int goneCatching(int n) {
+        try {
+            Calls.check(n);
+            if (n == 0) {
+                return 0;
+            }
+            Calls.check(n);
+        } catch (GoneError e) {
+            return 1;
+        }
+        return 2;
+    }
 }
 
 class Calls {
@@ -155,20 +172,6 @@ class Calls {
         if (n > 0) {
             throw new IllegalStateException();
         }
-    }
-
-    // Two kinds of range share one handler, which is reported once.
-    static int goneCatching(int n) {
-        try {
-            check(n);
-            if (n == 0) {
-                return 0;
-            }
-            check(n);
-        } catch (GoneError e) {
-            return 1;
-        }
-        return 2;
     }
 
     static boolean neverCalled(Object o) {

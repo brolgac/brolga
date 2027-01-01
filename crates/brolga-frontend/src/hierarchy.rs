@@ -1563,6 +1563,12 @@ pub(crate) fn build_metadata_without(
     })
 }
 
+/// A dependency the program can resolve at run time, as opposed to a library
+/// gap or a defective class file.
+pub(crate) fn optional_dependency(name: &str, set_aside: &FxHashSet<String>) -> bool {
+    !crate::is_status_jdk_class(name) && !is_library_class(name) && !set_aside.contains(name)
+}
+
 /// Why the JVM could not load `info`, for a supertype it declares or inherits. `class_index` and
 /// `unloadable` hold every supertype of `info` that is in the program.
 ///
@@ -1593,7 +1599,9 @@ fn load_failure(
         .interfaces
         .iter()
         .map(|name| (name, SupertypeEdge::Superinterface));
-    superclass.chain(interfaces).find_map(|(name, edge)| {
+    // OpenJDK loads the interfaces in declaration order before the superclass.
+    // A missing dependency must not hide a defect in another supertype.
+    let failures = interfaces.chain(superclass).filter_map(|(name, edge)| {
         let Some(&idx) = class_index.get(name) else {
             // A name the class path holds a file for, which cannot be loaded, is no library gap.
             let tolerated = edge == SupertypeEdge::Superinterface
@@ -1615,7 +1623,18 @@ fn load_failure(
             }));
         }
         unloadable.get(name).cloned()
-    })
+    });
+    let mut missing = None;
+    for failure in failures {
+        if let LoadFailure::MissingSupertype(reason) = &failure
+            && optional_dependency(&reason.supertype, set_aside)
+        {
+            missing.get_or_insert(failure);
+        } else {
+            return Some(failure);
+        }
+    }
+    missing
 }
 
 /// The first supertype of `info` that it may not access, which stops the JVM from loading it

@@ -1743,6 +1743,7 @@ pub(crate) fn check(
     writes: &CallWrites,
     collections: &crate::collection_facts::Collections,
     accessors: &mut Accessors,
+    missing: Option<&FxHashSet<u32>>,
     mut nonnull_stores: Option<&mut FxHashSet<u32>>,
 ) -> Vec<Finding> {
     let cp = &cf.constant_pool;
@@ -1789,6 +1790,14 @@ pub(crate) fn check(
     }
     let locals = crate::null_marks::local_arrays(cf, attrs, files);
     let offsets = CodeOffsets::new(code);
+    // A failed resolution still reaches handlers. A null cast or type test can continue.
+    let stops = |pc: usize| {
+        missing.is_some_and(|sites| sites.contains(&offsets.byte_offset(pc)))
+            && !matches!(
+                code[pc],
+                Instruction::Checkcast(_) | Instruction::Instanceof(_)
+            )
+    };
     let lines =
         extract_line_table(attrs, &method.attributes, &offsets).expect("verified line table");
     let line = |pc| lookup_source_line(&lines, pc);
@@ -2098,6 +2107,9 @@ pub(crate) fn check(
                     );
                 }
             }
+            if stops(pc) {
+                break;
+            }
             let mut edges = step(
                 pc,
                 input,
@@ -2132,6 +2144,9 @@ pub(crate) fn check(
             let mut current = entry.clone().map(|frame| (start, frame));
             std::iter::from_fn(move || {
                 let (pc, mut input) = current.take()?;
+                if stops(pc) {
+                    return None;
+                }
                 local_arrays(&mut input, offsets_ref.byte_offset(pc), locals_ref);
                 let mut edges = step(
                     pc,

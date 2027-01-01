@@ -3766,3 +3766,46 @@ fn getter_checks_bound_distinct_fields_instead_of_receiver_classes() {
         );
     }
 }
+
+/// The instruction resolves before checking its receiver. Only its handler can continue.
+#[test]
+fn a_missing_dependency_leaves_only_the_handler_for_the_null_check() {
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("App.java");
+    fs::write(
+        &source,
+        r#"
+import org.jspecify.annotations.*;
+class Gone { void f() {} }
+@NullMarked class App {
+    static void use(@Nullable Gone g, @Nullable Object other) {
+        try {
+            g.f();
+            other.toString();
+        } catch (LinkageError e) {
+            other.hashCode();
+        }
+    }
+    public static void main(String[] args) { use(null, null); }
+}
+"#,
+    )
+    .expect("write source");
+    let classes = compile(&[source], &[]);
+    fs::remove_file(classes.path().join("Gone.class")).expect("omit dependency");
+    let checked =
+        check_from_main(&binaries(classes.path()), stdlib_classes(), "App").expect("check");
+    let sites: Vec<_> = checked
+        .program_classes
+        .iter()
+        .flat_map(|c| &c.methods)
+        .flat_map(|m| &m.findings)
+        .collect();
+    assert_eq!(sites.len(), 2, "{sites:?}");
+    assert_eq!(sites[0].kind.missing_class(), Some("Gone"));
+    assert!(matches!(
+        sites[1].kind,
+        brolga_frontend::FindingKind::NullDereference { .. }
+    ));
+    assert_eq!(sites[1].location.line, Some(10));
+}
