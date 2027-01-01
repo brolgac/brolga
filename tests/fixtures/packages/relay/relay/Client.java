@@ -261,9 +261,17 @@ public final class Client {
     private static void unread() throws IOException, InterruptedException {
         Client silent = new Client(4096);
         silent.send(get("/big"));
+        // On a busy machine it takes seconds until the relay has read the large answer from upstream
+        // and begins to write it.
+        long deadline = System.nanoTime() + 60_000_000_000L;
+        while (silent.in.available() == 0) {
+            if (System.nanoTime() > deadline) {
+                throw new IOException("the relay sent nothing of the large answer");
+            }
+            Thread.sleep(10);
+        }
         one("beside an unread answer", get("/items?min=9"), 200, "{\"count\":");
-        // Past the relay's time for a write, which is its idle limit of 1 s. With a collection at
-        // every allocation a relay on a busy machine takes seconds until it writes the answer.
+        // Past the relay's time for that write, which is its idle limit of 1 s.
         Thread.sleep(System.getenv("JRT_GC_STRESS") == null ? 3000 : 12_000);
         byte[] some = new byte[65536];
         long read = 0;
