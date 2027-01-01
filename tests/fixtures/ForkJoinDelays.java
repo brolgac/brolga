@@ -278,6 +278,28 @@ public class ForkJoinDelays {
         kept.cancel(false);
     }
 
+    /**
+     * A task that has begun, which is cancelled when its time is up. On a busy machine the time
+     * can be up before a task begins. Such a task never runs, and another gets more time.
+     */
+    private static <V> ForkJoinTask<V> begun(ForkJoinPool pool, int limit, Callable<V> body)
+            throws InterruptedException {
+        for (int ms = limit; ; ms *= 2) {
+            CountDownLatch begun = new CountDownLatch(1);
+            ForkJoinTask<V> task = pool.submitWithTimeout(() -> {
+                begun.countDown();
+                return body.call();
+            }, ms, MS, null);
+            boolean ran = begun.await(1, MS);
+            while (!ran && !task.isDone()) {
+                ran = begun.await(1, MS);
+            }
+            if (ran || begun.getCount() == 0) {
+                return task;
+            }
+        }
+    }
+
     private static void limits() throws Exception {
         System.out.println("-- limits");
         ForkJoinPool pool = new ForkJoinPool(1);
@@ -286,14 +308,14 @@ public class ForkJoinDelays {
             throw new IOException("x");
         }, 1, HOURS, null).get());
         CountDownLatch told = new CountDownLatch(1);
-        show("cancelled", () -> pool.submitWithTimeout(() -> {
+        show("cancelled", () -> begun(pool, 5, () -> {
             try {
                 Thread.sleep(100_000);
             } finally {
                 told.countDown();
             }
             return 1;
-        }, 5, MS, null).get());
+        }).get());
         told.await();
         boolean[] done = new boolean[1];
         show("completed", () -> pool.submitWithTimeout(() -> {
@@ -308,10 +330,29 @@ public class ForkJoinDelays {
             Thread.sleep(100_000);
             return 1;
         }, 5, MS, task -> task.completeExceptionally(new IllegalStateException("late"))).get());
-        show("left alone", () -> pool.submitWithTimeout(() -> {
-            Thread.sleep(100_000);
-            return 1;
-        }, 5, MS, task -> {}).get());
+        show("left alone", () -> {
+            // On a busy machine the time can be up before the task begins. Nothing interrupts it
+            // then, so it ends at once and gets more time.
+            for (int limit = 5; ; limit *= 2) {
+                boolean[] timeIsUp = new boolean[1];
+                int result = pool.submitWithTimeout(() -> {
+                    synchronized (timeIsUp) {
+                        if (timeIsUp[0]) {
+                            return 0;
+                        }
+                    }
+                    Thread.sleep(100_000);
+                    return 1;
+                }, limit, MS, task -> {
+                    synchronized (timeIsUp) {
+                        timeIsUp[0] = true;
+                    }
+                }).get();
+                if (result != 0) {
+                    return result;
+                }
+            }
+        });
         show("the action throws", () -> pool.submitWithTimeout(() -> {
             Thread.sleep(60);
             return 1;
@@ -324,13 +365,10 @@ public class ForkJoinDelays {
         show("still queued", () -> pool.submitWithTimeout(() -> ran.add("ran"), 5, MS, null).get());
         held.countDown();
         holds.get();
-        CountDownLatch begun = new CountDownLatch(1);
-        ForkJoinTask<Integer> late = pool.submitWithTimeout(() -> {
-            begun.countDown();
+        ForkJoinTask<Integer> late = begun(pool, 300, () -> {
             Thread.sleep(100_000);
             return 1;
-        }, 300, MS, null);
-        begun.await();
+        });
         pool.shutdown();
         System.out.println("holds after shutdown: " + ends(pool) + " " + late.state() + " " + ran);
 
