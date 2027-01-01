@@ -87,6 +87,15 @@ public final class NativeSockets {
 
     public static native int channelShutdown(long socket, boolean output);
 
+    /** A channel attempt needs another try. A send returns zero for a full queue. */
+    public static final int WOULD_BLOCK = -10004;
+
+    public static native int connectNow(long socket, byte[] address, int port, int scope);
+    public static native int finishConnect(long socket);
+    public static native long acceptNow(long socket, byte[] address, int[] out);
+    public static native int readNow(long socket, byte[] buffer, int offset, int length);
+    public static native int sendNow(long socket, byte[] buffer, int offset, int length, boolean urgent);
+
     public static native int vectorLimit();
 
     /** Waits for space if needed and sends a nonempty prefix. */

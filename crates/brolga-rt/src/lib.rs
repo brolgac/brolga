@@ -5553,6 +5553,14 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             $arity(stringify!($entry), deflate::$entry, MayThrow::No).never_allocates()
         };
     }
+
+    // Immediate network calls return codes and keep the current task.
+    macro_rules! net_now {
+        ($arity:ident, $entry:ident) => {
+            $arity(stringify!($entry), net::$entry, MayThrow::No).never_allocates()
+        };
+    }
+
     static SPECS: &[RuntimeFnSpec] = &[
         // `jrt_exit` diverges (`-> !`), so its return type is declared explicitly as void.
         RuntimeFnSpec {
@@ -5879,6 +5887,12 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         .never_allocates(),
         rt1("jrt_set_io_paths", net::jrt_set_io_paths, MayThrow::No).never_allocates(),
         // Socket calls report failure as a code, which Java turns into the exception.
+        // Immediate attempts also distinguish a pending result from a failed call.
+        net_now!(rt4, jrt_net_connect_now),
+        net_now!(rt1, jrt_net_finish_connect),
+        net_now!(rt3, jrt_net_accept_now),
+        net_now!(rt4, jrt_net_channel_read_now),
+        net_now!(rt5, jrt_net_channel_send_now),
         rt0("jrt_net_iov_max", net::jrt_net_iov_max, MayThrow::No).never_allocates(),
         rt5(
             "jrt_net_channel_send",
@@ -5905,24 +5919,10 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         rt4("jrt_net_name", net::jrt_net_name, MayThrow::No).never_allocates(),
         rt3("jrt_net_set_option", net::jrt_net_set_option, MayThrow::No).never_allocates(),
         rt2("jrt_net_get_option", net::jrt_net_get_option, MayThrow::No).never_allocates(),
-        rt2(
-            "jrt_interface_scope",
-            net::jrt_interface_scope,
-            MayThrow::No,
-        )
-        .never_allocates(),
-        rt0(
-            "jrt_interfaces_list",
-            net::jrt_interfaces_list,
-            MayThrow::No,
-        )
-        .never_allocates(),
-        rt1(
-            "jrt_interfaces_copy",
-            net::jrt_interfaces_copy,
-            MayThrow::No,
-        )
-        .never_allocates(),
+        // Reading interface addresses is synchronous.
+        net_now!(rt2, jrt_interface_scope),
+        net_now!(rt0, jrt_interfaces_list),
+        net_now!(rt1, jrt_interfaces_copy),
         // Name lookups wait on a helper. Reading the answer does not switch tasks.
         rt2("jrt_names_lookup", net::jrt_names_lookup, MayThrow::No).io_wait(),
         rt2("jrt_names_reverse", net::jrt_names_reverse, MayThrow::No).io_wait(),

@@ -9808,5 +9808,6 @@ fn tcp_channel_selection_calls_name_their_issue() {
         .split("Missing JDK classes:\n")
         .next()
         .expect("ranked gaps");
-    assert_eq!(gaps.matches("#106").count(), 7, "{report}");
+    assert!(!gaps.contains("configureBlocking"), "{report}");
+    assert_eq!(gaps.matches("#106").count(), 6, "{report}");
 }

@@ -3549,3 +3549,18 @@ fn tcp_channel_interrupts_and_concurrent_close_match_the_jvm() {
 fn tcp_channel_provider_property_cannot_be_ignored() {
     assert_fixture_parity_all_modes("ChannelProvider", &[("CHANNEL_PROPERTY", "set")]);
 }
+
+#[test]
+fn tcp_channel_modes_and_pending_states_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelModes", &[]);
+}
+
+#[test]
+fn tcp_channel_mode_changes_and_waiters_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelModeThreads", &[]);
+}
+
+#[test]
+fn tcp_channel_polling_proxy_matches_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelPollingProxy", &[]);
+}
