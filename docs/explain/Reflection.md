@@ -6,6 +6,11 @@ The compiler does not support finding methods, fields or constructors at run tim
 
 Call a known member directly, such as `text.length()`. For a choice among known members, write a `switch` or generate direct calls before the build. A dynamic name that can select any member cannot be handled this way.
 
+Two libraries replace common uses of reflection with code that an annotation processor writes when `javac` runs:
+
+- **JSON:** avaje-jsonb
+- **Dependency injection:** avaje-inject. Its aspects do not work here, because they look up methods by name.
+
 ```java
 static void exampleReflection() throws Exception {
     String text = "abc"; System.out.println(text.length());

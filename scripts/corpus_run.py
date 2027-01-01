@@ -306,11 +306,13 @@ def copy_resources(checkout, folder, dest):
 
 def stage_unit(checkout, unit, dest):
     """Copies the unit's files into dest/src, each in the folder its package declares, and the
-    unit's resource folders into dest/resources."""
+    unit's resource folders into dest/resources. A unit that includes no files runs its drivers
+    against its jars alone."""
     for folder in unit.get("resources", []):
         copy_resources(checkout, folder, dest / "resources")
     files = corpus_lib.unit_sources(checkout, unit, dest / "renamed")
     src = dest / "src"
+    src.mkdir(parents=True)
     for f in files:
         target = src.joinpath(*package_of(f).split(".")) / f.name if package_of(f) else src / f.name
         if target.exists():
@@ -320,16 +322,32 @@ def stage_unit(checkout, unit, dest):
     return src
 
 
-def find_entry(main, roots):
-    relative = pathlib.Path(*main.split(".")).with_suffix(".java")
+def stage_drivers(unit, dest):
+    """Copies what the unit's driver folders hold beside their Java sources, such as a service file
+    under META-INF, into dest/resources."""
+    for folder in unit.get("drivers", []):
+        for f in sorted((REPO / folder).rglob("*")):
+            if f.is_file() and f.suffix != ".java":
+                target = dest / "resources" / f.relative_to(REPO / folder)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(f, target)
+
+
+def find_source(relative, roots):
     for root in roots:
         if (root / relative).is_file():
             return root / relative
-    raise SystemExit(f"no source for main class {main} in {[str(r) for r in roots]}")
+    raise SystemExit(f"no source file {relative} in {[str(r) for r in roots]}")
+
+
+def find_entry(main, roots):
+    return find_source(pathlib.Path(*main.split(".")).with_suffix(".java"), roots)
 
 
 def count_findings(report):
-    return sum(len(m["findings"]) for c in report["program_classes"] for m in c["methods"])
+    """The findings that fail a build. A use of a class whose jar is missing only warns."""
+    return sum(f["category"] != "Ignored" for c in report["program_classes"] for m in c["methods"]
+               for f in m["findings"])
 
 
 def first_difference(expected, actual):
@@ -382,12 +400,14 @@ def run_program(ctx, source, unit, run_entry):
     roots = [staged] + [REPO / d for d in unit.get("drivers", [])] + [REPO / s for s in unit.get("stubs", [])]
     classes = work / "classes"
     classes.mkdir()
+    jars = [corpus_lib.jar_path(ctx.cache, ctx.jars[j]) for j in unit.get("jars", [])]
     cmd = [
         "javac", *RUN_JAVAC_FLAGS,
+        *(["-cp", os.pathsep.join(str(j) for j in jars)] if jars else []),
         "-sourcepath", os.pathsep.join(str(r) for r in roots),
         "-d", str(classes),
         str(find_entry(main, roots)),
-        *(str(staged / f) for f in run_entry.get("sources", [])),
+        *(str(find_source(f, roots)) for f in run_entry.get("sources", [])),
     ]
     if corpus_lib.cached_javac(cmd, classes, work / "javac.log") != 0:
         log = corpus_lib.scrub((work / "javac.log").read_text(), scrub_paths)
@@ -395,12 +415,20 @@ def run_program(ctx, source, unit, run_entry):
         return done("javac-fail", clip(errors[0]) if errors else "javac failed")
     result["classes"] = len(list(classes.rglob("*.class")))
 
-    # Resources sit beside the classes on both class paths; staged files are outside /work.
+    # Resources and jars sit beside the classes on both class paths; staged files and the cache are
+    # outside /work.
     resources = staged.parent / "resources"
-    classpath = "/work/classes"
+    beside = []
     if resources.is_dir():
         shutil.copytree(resources, work / "resources")
-        classpath += ":/work/resources"
+        beside.append("resources")
+    for jar in jars:
+        (work / "jars").mkdir(exist_ok=True)
+        shutil.copyfile(jar, work / "jars" / jar.name)
+        beside.append(f"jars/{jar.name}")
+    classpath = ":".join(["/work/classes", *(f"/work/{b}" for b in beside)])
+    class_inputs = ["-cp", os.pathsep.join([str(classes), *(str(work / b) for b in beside)])] if beside \
+        else [str(classes)]
 
     def container_failed(side, error):
         return done("container-fail", clip(f"{side}: {corpus_lib.scrub(str(error), scrub_paths)}"))
@@ -426,7 +454,7 @@ def run_program(ctx, source, unit, run_entry):
 
     entry = main.replace(".", "/")
     check_cmd = [str(ctx.brolgac), "--no-project", "--check", "--format=json", "--main", entry,
-                 *(["--perf"] if ctx.perf else []), "--stdlib", str(ctx.stdlib), str(classes)]
+                 *(["--perf"] if ctx.perf else []), "--stdlib", str(ctx.stdlib), *class_inputs]
     try:
         check = subprocess.run(check_cmd, capture_output=True, timeout=COMPILE_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
@@ -440,12 +468,8 @@ def run_program(ctx, source, unit, run_entry):
     result["check_findings"] = count_findings(report)
 
     binary = work / "bin"
-    if resources.is_dir():
-        inputs = ["-cp", f"{classes}:{work / 'resources'}", "--stdlib", str(ctx.stdlib)]
-    else:
-        inputs = ["--stdlib", str(ctx.stdlib), str(classes)]
     compile_cmd = [
-        str(ctx.brolgac), "--no-project", *inputs, *enable_assertions,
+        str(ctx.brolgac), "--no-project", "--stdlib", str(ctx.stdlib), *class_inputs, *enable_assertions,
         *(["--trap-proofs"] if ctx.trap_proofs else []),
         *(["--verify-codegen"] if ctx.verify_codegen else []),
         "--main", entry,
@@ -488,7 +512,7 @@ def run_program(ctx, source, unit, run_entry):
         return done("run-mismatch", f"exit {native[0].exit_code}, expected {jvm[0].exit_code}: "
                                     f"{stderr_head(native[0], scrub_paths)} {statuses}")
 
-    mode_inputs = ["-cp", f"/work/classes:/work/resources"] if resources.is_dir() else ["/work/classes"]
+    mode_inputs = ["-cp", classpath] if beside else ["/work/classes"]
     for mode in run_entry.get("modes", []):
         failure = run_mode(ctx, work, mode, run_entry, entry, compile_cmd, mode_inputs, jvm[0],
                            [*enable_assertions, "-cp", classpath, main], scrub_paths)
@@ -889,6 +913,8 @@ def selftest():
     assert finished(EXIT_UNSUPPORTED, '{"summary": {}}') is not None
     assert finished(EXIT_UNSUPPORTED, '{"outcome": "refused"}') is None
     assert finished(1, "") is None
+    categories = [{"category": c} for c in ("Ignored", "Unsupported", "Ignored")]
+    assert count_findings({"program_classes": [{"methods": [{"findings": categories}]}]}) == 1
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         checkout = tmp / "checkout"
@@ -951,12 +977,15 @@ def main():
     ctx.verify_codegen = args.verify_codegen
     ctx.out = args.out.resolve()
     ctx.cache = args.cache.resolve()
+    ctx.jars = corpus_lib.jars_by_name(manifest)
     for source in sources:
         if not corpus_lib.source_dir(ctx.cache, source).is_dir():
             raise SystemExit(f"{source['name']} is not fetched; run scripts/guards/corpus_fetch.py first")
         for unit in source["unit"]:
-            if unit.get("runs") and (unit.get("jars") or unit.get("sourcepath")):
-                raise SystemExit(f"{source['name']}/{unit['name']}: runs with jars or sourcepath are not supported")
+            if unit.get("runs") and unit.get("sourcepath"):
+                raise SystemExit(f"{source['name']}/{unit['name']}: runs with sourcepath are not supported")
+            for name in unit.get("jars", []) if unit.get("runs") else []:
+                corpus_lib.verify_digest(corpus_lib.jar_path(ctx.cache, ctx.jars[name]), ctx.jars[name]["sha256"], name)
     java = shutil.which("java")
     if java is None:
         raise SystemExit("java is not on PATH")
@@ -984,6 +1013,7 @@ def main():
             dest = ctx.out / "work" / source["name"] / f"unit-{unit['name']}"
             try:
                 ctx.staged[(source["name"], unit["name"])] = stage_unit(checkout, unit, dest)
+                stage_drivers(unit, dest)
             except StagingError as e:
                 # Reported as javac-fail: the unit's inputs never reach either compiler.
                 failed = {"outcome": "javac-fail", "detail": clip(f"staging refused: {e}")}

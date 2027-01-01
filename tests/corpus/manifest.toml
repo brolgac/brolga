@@ -94,6 +94,7 @@ candidate_names = [
 #
 # Unit fields:
 #   include     files, or folders ending in "/" (every .java file below them, recursively).
+#               An empty list means that the unit only runs its drivers against its jars.
 #               A table { path, as } copies one file under a new name before compiling.
 #   exclude     files to drop from the expanded folders
 #   sourcepath  folders javac reads referenced classes from. Their classes are not output
@@ -102,12 +103,13 @@ candidate_names = [
 #   javac_args  extra javac options for the pinned source level or JDK modules
 #   binary      check the source's pinned release jar instead of compiling Java sources
 #
-#   drivers     folders in this repository with programs we wrote to run a library or benchmark
+#   drivers     folders in this repository with programs we wrote to run a library or benchmark.
+#               Their other files, such as a service file under META-INF, go on the class path
 #   runs        programs to execute, each { name, main, args, exit_code, sources, assertions }.
 #               args defaults to [] and exit_code, the JVM exit code that makes the reference
 #               usable, to 0. sources lists extra files, relative to the package root, that javac
 #               must be given because they declare a top-level class whose name differs from the
-#               file name. assertions = true runs both sides with -ea. modes lists build modes run
+#               file name, or because only a service file names their class. assertions = true runs both sides with -ea. modes lists build modes run
 #               once more after the default binary matches: unopt (optimizer off), jit (`--run`)
 #               and gc-stress (a collection on every allocation). stress_args replaces args for
 #               gc-stress, and the JVM runs again with them. A unit without runs is only checked
@@ -579,6 +581,67 @@ drivers = ["tests/corpus/drivers/minimal-json"]
 runs = [{ name = "JsonRoundTrip", main = "JsonRoundTrip" }]
 
 [[source]]
+name = "avaje-jex"
+tier = "hard"
+kind = "program"
+repository = "https://github.com/avaje/avaje-jex.git"
+commit = "7617e75eb750f00b3eb95fdfc40721d631bbf87b"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE"]
+notes = "Tag 3.7. The published jars run as they are, because Jex's sources also need Jackson to compile. Jackson stays off the class path, as in a program that uses avaje-jsonb. JexShop's JSON adapters are what avaje-jsonb-generator 3.17 writes for it, since no annotation processor runs here."
+
+[[source.unit]]
+name = "web"
+include = []
+drivers = ["tests/corpus/drivers/avaje-jex"]
+jars = ["avaje-jex", "avaje-applog", "avaje-jsonb", "avaje-json-core", "jspecify"]
+runs = [
+    { name = "JexHello", main = "JexHello", modes = ["unopt", "jit"] },
+    { name = "JexShop", main = "shop.JexShop", sources = ["shop/jsonb/GeneratedJsonComponent.java"], modes = ["unopt", "jit"] },
+]
+
+[[source]]
+name = "avaje-jsonb"
+tier = "hard"
+kind = "library"
+repository = "https://github.com/avaje/avaje-jsonb.git"
+commit = "8173084db755bdc31ba284b831a785c40d7f1833"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE"]
+notes = "Tag 3.17. The published jars run as they are. The JSON adapters beside JsonDemo are what avaje-jsonb-generator 3.17 writes for it, since no annotation processor runs here."
+
+[[source.unit]]
+name = "json"
+include = []
+drivers = ["tests/corpus/drivers/avaje-jsonb"]
+jars = ["avaje-jsonb", "avaje-json-core", "jspecify"]
+runs = [
+    { name = "JsonDemo", main = "demo.JsonDemo", sources = ["demo/jsonb/GeneratedJsonComponent.java"], modes = ["unopt", "jit"] },
+]
+
+[[source]]
+name = "avaje-inject"
+tier = "hard"
+kind = "library"
+repository = "https://github.com/avaje/avaje-inject.git"
+commit = "5109b8d16c88b366f38be359a715da6fc77dcf1d"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE"]
+notes = "Tag 12.8. The published jars run as they are. DemoModule and the classes whose names end in $DI are what avaje-inject-generator 12.8 writes for DiDemo and Settings, since no annotation processor runs here. The library reads the name of a Lamp from its class while the program runs."
+
+[[source.unit]]
+name = "inject"
+include = []
+drivers = ["tests/corpus/drivers/avaje-inject"]
+jars = ["avaje-inject", "avaje-applog", "jakarta-inject", "jspecify"]
+runs = [
+    { name = "DiDemo", main = "demo.DiDemo", sources = ["demo/DemoModule.java"], modes = ["unopt", "jit"] },
+]
+
+[[source]]
 name = "exp4j"
 tier = "hard"
 kind = "program"
@@ -663,7 +726,7 @@ commit = "fcd416909db2bea96eb916bcfb2d0a83cb9b86c3"
 licence = "Apache-2.0"
 licence_files = ["LICENSE"]
 fetch = ["/LICENSE", "/gson/src/main/java/"]
-notes = "Tag gson-parent-2.15.0. Only the gson module's main sources; module-info.java is left out so the classes compile on the class path. tests/corpus/stubs/gson provides the filled-in GsonBuildConfig template (2.15.0) and empty marker stubs for com.google.errorprone:error_prone_annotations:2.50.0, because corpus_run.py does not support jars on runnable units."
+notes = "Tag gson-parent-2.15.0. Only the gson module's main sources; module-info.java is left out so the classes compile on the class path. tests/corpus/stubs/gson provides the filled-in GsonBuildConfig template (2.15.0) and empty marker stubs for com.google.errorprone:error_prone_annotations:2.50.0, so that the unit needs no jar."
 
 [[source.unit]]
 name = "core"
@@ -728,8 +791,51 @@ sourcepath = [
 ]
 jars = ["hppc", "jackson-annotations", "joda-time", "rhino", "asm", "asm-tree", "asm-commons", "jzlib", "jetbrains-annotations"]
 
-# Jars from Maven Central, used only on the javac class path. Nothing in them is executed.
+# Jars from Maven Central. They go on the javac class path, and on the class path of a unit's `runs`,
+# which execute in the container only.
 # A jar licence is information, never a condition for checking or running the corpus.
+
+[[jar]]
+name = "avaje-jex"
+coordinates = "io.avaje:avaje-jex:3.7"
+sha256 = "662172bdd7ff96bf693a25bdd02655cee955e2d041e4e950aa27954f37dab9a9"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "avaje-applog"
+coordinates = "io.avaje:avaje-applog:1.2"
+sha256 = "d1aa0ba97c77ee4428e3feb23d62231cfd00e2771b3fe4b79e7393f854273353"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "avaje-inject"
+coordinates = "io.avaje:avaje-inject:12.8"
+sha256 = "53ada770929e8718e10b2c43ec73f9954305a306a3ed1948bc4a71d627e610e8"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "jakarta-inject"
+coordinates = "jakarta.inject:jakarta.inject-api:2.0.1"
+sha256 = "f7dc98062fccf14126abb751b64fab12c312566e8cbdc8483598bffcea93af7c"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "avaje-jsonb"
+coordinates = "io.avaje:avaje-jsonb:3.17"
+sha256 = "abca9a916ca5b48a7917a6d1851bf1df8ff44e2c2808d9c0a9536e4907c0fa89"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "avaje-json-core"
+coordinates = "io.avaje:avaje-json-core:3.17"
+sha256 = "86c7f4328faeef9e75b562968b714a86fdf368b55e0d28aa950b72bd1c07576d"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "jspecify"
+coordinates = "org.jspecify:jspecify:1.0.1"
+sha256 = "070d75f261fe4c5b8202508366715f7f2d4660f88c8ef7e6d3575e48c9683b66"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "hppc"
