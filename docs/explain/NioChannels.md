@@ -1,8 +1,14 @@
 # NioChannels
 
-Use `SocketChannel.open()` followed by `connect` for blocking TCP, or `ServerSocketChannel.open()` followed by `bind` and `accept` for a listener. The built-in provider supports heap buffers and socket views. Use `configureBlocking(false)` to poll a channel. If `connect` returns false, call `finishConnect` until it returns true or throws. An idle `accept` returns null and a transfer that would block returns zero. Accepted channels start in blocking mode. Selector registration, explicit protocol families and file channels are unavailable.
+The program uses a part of `java.nio.channels` that isn't supported yet, such as direct buffers, file channels, pipes, datagrams, or a channel opened for IPv4 or IPv6 by name. TCP channels and selectors work, with these limits:
 
-For ordinary in-memory bytes use `ByteBuffer.allocate(4)` instead of `allocateDirect`. A heap buffer works with socket channels in either mode. It cannot provide a native address.
+- **Opening.** Use `SocketChannel.open()` followed by `connect`, or `ServerSocketChannel.open()` followed by `bind`.
+- **Buffers.** Use `ByteBuffer.allocate` and not `allocateDirect`.
+- **Selectors.** They are supported on Linux.
+
+A cancelled key keeps its channel registered until the selector's next selection, as the documentation of `SelectableChannel` says. Until then `configureBlocking(true)` throws an `IllegalBlockingModeException`. Call `selectNow()` first.
+
+A buffer from `ByteBuffer.allocate` works with every channel here. It can't be passed to C code.
 
 ```java
 static void exampleNioChannels() throws Exception {

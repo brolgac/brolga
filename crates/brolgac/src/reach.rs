@@ -1100,9 +1100,12 @@ impl Analysis<'_> {
                 self.reach(&crate::tasks::RUNNER_SYMBOL);
             }
             // Whichever method is reached second makes the interrupt action callable.
-            use crate::tasks::{CHANNEL_BEGIN, INTERRUPT, INTERRUPT_CHANNEL};
-            if (symbol == *CHANNEL_BEGIN && self.result.methods.contains(INTERRUPT.as_str()))
-                || (symbol == *INTERRUPT && self.result.methods.contains(CHANNEL_BEGIN.as_str()))
+            use crate::tasks::{CHANNEL_BEGIN, INTERRUPT, INTERRUPT_CHANNEL, SELECTOR_BEGIN};
+            if ((symbol == *CHANNEL_BEGIN || symbol == *SELECTOR_BEGIN)
+                && self.result.methods.contains(INTERRUPT.as_str()))
+                || (symbol == *INTERRUPT
+                    && (self.result.methods.contains(CHANNEL_BEGIN.as_str())
+                        || self.result.methods.contains(SELECTOR_BEGIN.as_str())))
             {
                 self.reach(&INTERRUPT_CHANNEL);
             }

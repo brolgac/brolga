@@ -9792,7 +9792,7 @@ class Gone { static void away() {} }
 }
 
 #[test]
-fn tcp_channel_selection_calls_name_their_issue() {
+fn tcp_channel_selection_leaves_family_pipe_and_datagram_findings() {
     let source = workspace_root().join("tests/fixtures/findings/ChannelSelection.java");
     let (classes, _) = compile_java_sources(&[source], &[]);
     let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
@@ -9808,6 +9808,14 @@ fn tcp_channel_selection_calls_name_their_issue() {
         .split("Missing JDK classes:\n")
         .next()
         .expect("ranked gaps");
-    assert!(!gaps.contains("configureBlocking"), "{report}");
-    assert_eq!(gaps.matches("#106").count(), 6, "{report}");
+    for supported in [
+        "configureBlocking",
+        "register(",
+        "keyFor",
+        "isRegistered",
+        "openSelector",
+    ] {
+        assert!(!gaps.contains(supported), "{report}");
+    }
+    assert_eq!(gaps.matches("#106").count(), 4, "{report}");
 }

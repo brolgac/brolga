@@ -30,6 +30,9 @@ pub(crate) static CHANNEL_BEGIN: LazyLock<String> = LazyLock::new(|| {
         "()V",
     )
 });
+pub(crate) static SELECTOR_BEGIN: LazyLock<String> = LazyLock::new(|| {
+    mangle_method_symbol("java/nio/channels/spi/AbstractSelector", "begin", "()V")
+});
 pub(crate) static INTERRUPT: LazyLock<String> =
     LazyLock::new(|| mangle_method_symbol("java/lang/Thread", "interrupt", "()V"));
 pub(crate) static INTERRUPT_CHANNEL: LazyLock<String> =
@@ -39,13 +42,19 @@ pub(crate) static INTERRUPT_CHANNEL: LazyLock<String> =
 /// observe who holds a monitor, which only a program that tracks monitors can answer as the JVM
 /// does, and every registration of a shutdown hook, logging's included. A program with a hook runs its hooks as tasks
 /// beside its threads, so its monitors must be real even when it starts no thread.
-pub(crate) static RUNNER_CALLERS: LazyLock<[String; 13]> = LazyLock::new(|| {
+pub(crate) static RUNNER_CALLERS: LazyLock<[String; 15]> = LazyLock::new(|| {
     [
         crate::shutdown::ADD_SYMBOL.clone(),
         crate::shutdown::AT_END_SYMBOL.clone(),
         START_SYMBOL.clone(),
         // Channel descriptors use the poller even in a program with no Thread.start.
         CHANNEL_BEGIN.clone(),
+        SELECTOR_BEGIN.clone(),
+        mangle_method_symbol(
+            "java/nio/channels/spi/SocketSelector",
+            "<init>",
+            "(Ljava/nio/channels/spi/SelectorProvider;)V",
+        ),
         mangle_method_symbol("java/net/SocketHandle", "openChannel", "()V"),
         mangle_method_symbol(LOCK_SUPPORT_CLASS, "parkFor", "(Ljava/lang/Object;J)V"),
         mangle_method_symbol(LOCK_SUPPORT_CLASS, "unpark", "(Ljava/lang/Thread;)V"),

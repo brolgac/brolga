@@ -317,5 +317,6 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0283](0283-the-mode-of-a-channel-is-kept-in-java.md) | The blocking mode of a channel is kept in Java, and the socket itself never blocks (issue 106) | Adopted |
 | [0282](0282-a-program-can-read-the-annotations-of-a-class.md) | The methods of `Class` that read annotations work for every class and annotation; reading one annotation does not initialize the enums of the others, and annotations on members stay not planned (issue 1273) | Adopted |
 | [0284](0284-a-loop-over-a-list-tests-the-lists-class-once.md) | A loop over a list tests the list's class once, before the loop, and runs a copy made for `ArrayList` or `List.of` (issue 1253) | Adopted |
+| [0286](0286-a-selector-asks-for-readiness-itself.md) | A selector takes reports of the shared poller as hints and asks for readiness itself; only the built-in provider is supported (issue 106) | Adopted |
 | [0288](0288-a-small-for-each-loop-gets-a-copy-for-arraylist.md) | A small for-each loop over an interface tests once for `ArrayList` and then runs a copy without an iterator (issue 1290) | Adopted |
 | [0287](0287-a-judge-with-openjdks-source-settles-disputed-methods.md) | When the judges of a library method disagree, one more judge sees OpenJDK's source in a closed container and answers with a form | Adopted |

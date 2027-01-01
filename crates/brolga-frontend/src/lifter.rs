@@ -3795,8 +3795,36 @@ impl<'a> MethodLifter<'a> {
                 {
                     site.owner = Cow::Borrowed(logging_format::LOG_ZONE);
                 }
+                if site.owner == logging_format::SYSTEM
+                    && site.name == logging_format::SET_PROPERTY
+                    && site.descriptor == logging_format::SET_PROPERTY_DESCRIPTOR
+                    && self.merged_constant_text(site.args[0]).is_some_and(|key| {
+                        key.iter()
+                            .copied()
+                            .eq("java.nio.channels.spi.SelectorProvider".encode_utf16())
+                    })
+                {
+                    self.findings.push(Finding::ignored(
+                        FindingKind::CustomSelectorProvider {
+                            service_file: false,
+                        },
+                        self.location_for_pc(pc),
+                    ));
+                }
                 self.choose_regex_variant(*bb, &mut site);
                 self.keep_dates_out(&mut site, false);
+                if site.owner == services::CLASS_PATH_PROVIDERS
+                    && site.name == "selectorProviderListed"
+                    && self
+                        .metadata
+                        .get(services::LISTED_SELECTOR_PROVIDER)
+                        .is_some()
+                {
+                    return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
+                        FindingKind::CustomSelectorProvider { service_file: true },
+                        self.location_for_pc(pc),
+                    ))));
+                }
                 if services::needs_logger_finder(self.metadata, &site.owner, &site.name) {
                     return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
                         FindingKind::ListedLoggerFinder,

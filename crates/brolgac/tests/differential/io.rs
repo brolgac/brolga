@@ -3547,7 +3547,41 @@ fn tcp_channel_interrupts_and_concurrent_close_match_the_jvm() {
 
 #[test]
 fn tcp_channel_provider_property_cannot_be_ignored() {
-    assert_fixture_parity_all_modes("ChannelProvider", &[("CHANNEL_PROPERTY", "set")]);
+    let work = TempDir::new().expect("classes");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("findings/ChannelProvider.java")]],
+        work.path(),
+    );
+    super::common::assert_class_dir_parity_in_with(
+        work.path(),
+        "ChannelProvider",
+        &[Invocation {
+            env: &[("CHANNEL_PROPERTY", "set")],
+            ..Default::default()
+        }],
+        Default::default(),
+        None,
+        IrText::Drop,
+        |_, label, actual, jvm| {
+            let mut actual = actual.clone();
+            if label.contains("JIT") {
+                let text = String::from_utf8(actual.stderr).expect("UTF-8 diagnostics");
+                let mut lines = text.lines();
+                assert!(
+                    lines.next().is_some_and(|line| line
+                        .starts_with("warning[CustomSelectorProvider]: ChannelProvider.main,")),
+                    "{text}"
+                );
+                assert_eq!(
+                    lines.next(),
+                    Some("  More: brolgac --explain CustomSelectorProvider")
+                );
+                assert_eq!(lines.next(), None);
+                actual.stderr = Vec::new();
+            }
+            assert_same_output(label, &actual, jvm);
+        },
+    );
 }
 
 #[test]
@@ -3563,4 +3597,230 @@ fn tcp_channel_mode_changes_and_waiters_match_the_jvm() {
 #[test]
 fn tcp_channel_polling_proxy_matches_the_jvm() {
     assert_fixture_parity_all_modes("ChannelPollingProxy", &[]);
+}
+
+#[test]
+fn selector_keys_live_until_deregistration() {
+    let work = TempDir::new().expect("classes");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("SelectorKeys.java")]],
+        work.path(),
+    );
+    super::common::assert_class_dir_parity_in_with(
+        work.path(),
+        "SelectorKeys",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Drop,
+        |_, label, actual, jvm| {
+            assert!(jvm.status.success(), "{jvm:?}");
+            let mut expected = jvm.clone();
+            let text = String::from_utf8(jvm.stdout.clone()).expect("fixture output");
+            assert_eq!(text.matches("before purge true\n").count(), 1);
+            expected.stdout = text
+                .replace("before purge true\n", "IllegalBlockingModeException\n")
+                .into_bytes();
+            assert_same_output(label, actual, &expected);
+        },
+    );
+}
+
+#[test]
+fn selector_actions_hold_both_monitors_and_can_change_registrations() {
+    assert_fixture_parity_all_modes("SelectorActions", &[]);
+}
+
+#[test]
+fn exceptions_of_selectors_and_keys_have_the_messages_of_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelMessages", &[]);
+}
+
+#[test]
+fn selector_registration_checks_and_locks_match_the_jvm() {
+    let work = TempDir::new().expect("classes");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("SelectorRegister.java")]],
+        work.path(),
+    );
+    super::common::assert_class_dir_parity_in_with(
+        work.path(),
+        "SelectorRegister",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Drop,
+        |_, label, actual, jvm| {
+            assert!(jvm.status.success(), "{jvm:?}");
+            // The listed differences, each as OpenJDK prints it and as it is here.
+            let mut text = String::from_utf8(jvm.stdout.clone()).expect("fixture output");
+            for (theirs, ours) in [
+                (
+                    "closeChannel: key true a [validOps] [register 1 a mode - true] true key true a true false\n",
+                    "closeChannel: key false a [validOps] [register 1 a mode - true] true key false a true false\n",
+                ),
+                (
+                    "foreign key closed while added: blocked true closed 1\n",
+                    "foreign key closed while added: blocked true closed 2\n",
+                ),
+            ] {
+                assert_eq!(text.matches(theirs).count(), 1, "{theirs}");
+                text = text.replace(theirs, ours);
+            }
+            let mut expected = jvm.clone();
+            expected.stdout = text.into_bytes();
+            assert_same_output(label, actual, &expected);
+        },
+    );
+}
+
+#[test]
+fn selector_default_actions_make_the_calls_the_documentation_asks_for() {
+    let work = TempDir::new().expect("classes");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("SelectorDefaults.java")]],
+        work.path(),
+    );
+    super::common::assert_class_dir_parity_in_with(
+        work.path(),
+        "SelectorDefaults",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Drop,
+        |_, label, actual, jvm| {
+            assert!(jvm.status.success(), "{jvm:?}");
+            // The listed differences, each as OpenJDK prints it and as it is here.
+            let mut text = String::from_utf8(jvm.stdout.clone()).expect("fixture output");
+            for (theirs, ours, lines) in [
+                ("two keys, answer 0: 0 0\n", "two keys, answer 0: 2 2\n", 1),
+                ("no key, answer 7: 7 7\n", "no key, answer 7: 0 0\n", 1),
+                (
+                    "afterwards: [] clears 2\n",
+                    "afterwards: [A, B] clears 1\n",
+                    2,
+                ),
+                (
+                    "a null key: NullPointerException []\n",
+                    "a null key: returns 2 [A, null]\n",
+                    2,
+                ),
+            ] {
+                assert_eq!(text.matches(theirs).count(), lines, "{theirs}");
+                text = text.replace(theirs, ours);
+            }
+            let mut expected = jvm.clone();
+            expected.stdout = text.into_bytes();
+            assert_same_output(label, actual, &expected);
+        },
+    );
+}
+
+#[test]
+fn selector_deregisters_keys_cancelled_by_an_action() {
+    let work = TempDir::new().expect("classes");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("SelectorCancel.java")]],
+        work.path(),
+    );
+    super::common::assert_class_dir_parity_in_with(
+        work.path(),
+        "SelectorCancel",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Drop,
+        |_, label, actual, jvm| {
+            assert!(jvm.status.success(), "{jvm:?}");
+            let mut expected = jvm.clone();
+            // Selector, actions, step 3 processes cancellations from step 2.
+            let text = String::from_utf8(jvm.stdout.clone())
+                .expect("fixture output")
+                .replace(
+                    "after false\nregistered true true true\n",
+                    "after false\nregistered false false false\n",
+                );
+            assert_eq!(
+                text.matches("after false\nregistered false false false\n")
+                    .count(),
+                2
+            );
+            expected.stdout = text.into_bytes();
+            assert_same_output(label, actual, &expected);
+        },
+    );
+}
+
+#[test]
+fn selector_wakes_for_close_interrupt_and_explicit_wakeup() {
+    let work = TempDir::new().expect("classes");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("SelectorWake.java")]],
+        work.path(),
+    );
+    super::common::assert_class_dir_parity_in_with(
+        work.path(),
+        "SelectorWake",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Drop,
+        |_, label, actual, jvm| {
+            assert!(jvm.status.success(), "{jvm:?}");
+            let mut expected = jvm.clone();
+            // Selector, Concurrency: the in-flight wait uses the original OP_ACCEPT.
+            let text = String::from_utf8(jvm.stdout.clone())
+                .expect("fixture output")
+                .replace(
+                    "interest 0 false\nset 0 0\n",
+                    "interest 1 false\nset 16 1\n",
+                )
+                .replace(
+                    "interest 0 false\naction 0 0\n",
+                    "interest 1 false\naction 16 0\n",
+                );
+            assert!(text.contains("interest 1 false\nset 16 1\n"));
+            assert!(text.contains("interest 1 false\naction 16 0\n"));
+            expected.stdout = text.into_bytes();
+            assert_same_output(label, actual, &expected);
+        },
+    );
+}
+
+#[test]
+fn selector_without_channels_waits_for_a_producer() {
+    assert_fixture_parity_all_modes("SelectorIdle", &[]);
+    let work = TempDir::new().expect("classes");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("SelectorIdle.java")]],
+        work.path(),
+    );
+    check_natively_in_all_modes_within(
+        work.path(),
+        "SelectorIdle",
+        &[("STALL", "1")],
+        None,
+        |label, run| {
+            assert_eq!(run.status.code(), Some(1), "{label}: {run:?}");
+            assert!(
+                String::from_utf8_lossy(&run.stderr).contains("Deadlock: no runnable threads"),
+                "{label}: {run:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn selector_connect_accept_fin_and_reset_preserve_pending_errors() {
+    assert_fixture_parity_all_modes("SelectorConnect", &[]);
+}
+
+#[test]
+fn selector_batches_reach_every_observer_alongside_blocking_calls() {
+    assert_fixture_parity_all_modes("SelectorSharing", &[]);
+}
+
+#[test]
+fn selector_key_keeps_its_owners_alive_until_the_graph_is_abandoned() {
+    assert_fixture_parity_all_modes("SelectorLifetime", &[]);
 }

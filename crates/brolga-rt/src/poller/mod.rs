@@ -39,7 +39,7 @@ pub(crate) type Errno = i32;
 
 /// A slot of a [`Table`] and how often it has been filled, so a key kept past its entry's end
 /// finds nothing, also once the slot is in use again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Key {
     slot: u32,
     /// Below 2^31, so [`Key::to_bits`] is not negative.
@@ -143,7 +143,7 @@ impl<T> Table<T> {
 }
 
 /// What the runtime and Java name an open socket by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Handle(pub(crate) Key);
 
 /// An operation that has not finished.

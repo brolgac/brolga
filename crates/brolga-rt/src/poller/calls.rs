@@ -63,7 +63,7 @@ pub(crate) struct Calls<B: Backend> {
     queues: BTreeMap<(Handle, Direction), VecDeque<Call>>,
     /// The task that waits for each operation.
     owners: BTreeMap<OpId, TaskRef>,
-    events: Vec<Event>,
+    pub(super) events: Vec<Event>,
 }
 
 impl<B: Backend> Calls<B> {
@@ -264,6 +264,10 @@ impl<B: Backend> Calls<B> {
     ) -> Option<i32> {
         self.events.clear();
         self.backend.wait(until, &mut self.events);
+        self.dispatch(ready)
+    }
+
+    pub(super) fn dispatch(&self, ready: &mut dyn FnMut(TaskRef)) -> Option<i32> {
         let mut signal = None;
         for &event in &self.events {
             match event {

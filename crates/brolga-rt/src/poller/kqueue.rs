@@ -95,9 +95,9 @@ impl Watcher for Kqueue {
         }
     }
 
-    fn take(&mut self, news: &mut dyn FnMut(u64, Directions)) {
+    fn take(&mut self, news: &mut dyn FnMut(u64, Directions)) -> bool {
         // SAFETY: All zeroes is a `kevent`.
-        let mut ready: [libc::kevent; 64] = unsafe { mem::zeroed() };
+        let mut ready: [libc::kevent; Self::BATCH] = unsafe { mem::zeroed() };
         let now = libc::timespec {
             tv_sec: 0,
             tv_nsec: 0,
@@ -123,5 +123,6 @@ impl Watcher for Kqueue {
                 },
             );
         }
+        count == ready.len()
     }
 }

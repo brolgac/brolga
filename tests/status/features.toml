@@ -685,9 +685,9 @@ size = "L"
 library_issues = [51, 106]
 issue_by = { "java/nio/channels/SocketChannel" = 106, "java/nio/channels/ServerSocketChannel" = 106, "java/nio/channels/SelectableChannel" = 106, "java/nio/channels/spi/AbstractSelectableChannel" = 106, "java/nio/channels/spi/SelectorProvider" = 106, "java/nio/channels/Selector" = 106, "java/nio/channels/SelectionKey" = 106 }
 decision = "0153"
-note = "Blocking and non-blocking TCP channels use heap buffers and share the connection with their socket views. A half-close wakes the waiting reader or writer on that side and leaves the other direction usable. Both platform and virtual threads can interrupt a transfer or accept. Only the built-in provider and the no-argument factories work. A connection started in non-blocking mode can finish in either mode. Selection, file and seekable channels and `ByteBuffer.allocateDirect` are missing."
-fixtures = ["ChannelModes", "ChannelModeThreads", "ChannelPollingProxy", "ChannelEcho", "ChannelConnect", "ChannelVectors", "ChannelEnds", "ChannelSocketErrors", "ChannelInterrupt", "ChannelWaits", "ClosedSockets"]
-probes = [{ file = "SocketChannels", finding = { type = "UnresolvedMethod", owner = "java/nio/channels/SocketChannel", name = "isRegistered" } }, { file = "NioChannels", finding = { type = "UnresolvedMethod", owner = "java/nio/ByteBuffer", name = "allocateDirect" } }]
+note = "Blocking and non-blocking TCP channels use heap buffers and share the connection with their socket views. A half-close wakes the waiting reader or writer on that side and leaves the other direction usable. Both platform and virtual threads can interrupt a transfer or accept. Only the built-in provider and the no-argument factories work. A connection started in non-blocking mode can finish in either mode. On Linux, selectors multiplex non-blocking TCP channels, including consumer actions, wakeup, interruption and close. A program's own `Selector` gets the default consumer actions, and a channel registers with a program's own `AbstractSelector`. Explicit protocol families, pipes, datagrams, file and seekable channels and `ByteBuffer.allocateDirect` are missing."
+fixtures = ["SelectorLifetime", "SelectorKeys", "SelectorActions", "SelectorRegister", "SelectorDefaults", "ChannelMessages", "SelectorCancel", "SelectorConnect", "SelectorSharing", "SelectorWake", "SelectorIdle", "SelectorStop", "ChannelModes", "ChannelModeThreads", "ChannelPollingProxy", "ChannelEcho", "ChannelConnect", "ChannelVectors", "ChannelEnds", "ChannelSocketErrors", "ChannelInterrupt", "ChannelWaits", "ClosedSockets"]
+probes = [{ file = "SocketChannels", finding = { type = "UnresolvedMethod", owner = "java/nio/channels/SocketChannel", name = "open" } }, { file = "NioChannels", finding = { type = "UnresolvedMethod", owner = "java/nio/ByteBuffer", name = "allocateDirect" } }]
 
 [[runtime]]
 covers = { packages = ["java/sql", "javax/sql"], members = ["java/sql/DriverManager.getConnection"] }
@@ -2891,3 +2891,75 @@ text = "When a program implements a repeatable annotation's container itself and
 quote = "Constructs a new AnnotationFormatError with the specified detail message and cause."
 page = "java.base/java/lang/annotation/AnnotationFormatError.html"
 run_probes = ["AnnotationContainerCause"]
+
+[[difference]]
+row = "Socket channels, selection, file channels and direct buffers"
+category = "allowed"
+decision = "0210"
+page = "java.base/java/nio/channels/SelectableChannel.html"
+quote = "may not be returned to blocking mode until it has been deregistered"
+text = "A program cancels a channel's key and calls `configureBlocking(true)` before the selector's next selection. Here that throws an `IllegalBlockingModeException`, because the channel is still registered until then. OpenJDK 25 allows the call. The same holds where the only key is a `null` that a program's own selector returned from `register`."
+tests = ["crates/brolgac/tests/differential/io.rs::selector_keys_live_until_deregistration"]
+
+[[difference]]
+row = "Socket channels, selection, file channels and direct buffers"
+category = "allowed"
+decision = "0210"
+page = "java.base/java/nio/channels/Selector.html"
+quote = "Changes made to the interest sets of a selector's keys while a selection operation is in progress have no effect upon that operation"
+text = "While one thread waits in `select`, another removes an operation from a key's interest set. Here the change counts from the next selection on, so the running one still reports that operation. OpenJDK 25 can leave it out at once."
+tests = ["crates/brolgac/tests/differential/io.rs::selector_wakes_for_close_interrupt_and_explicit_wakeup"]
+
+[[difference]]
+row = "Socket channels, selection, file channels and direct buffers"
+category = "allowed"
+decision = "0210"
+page = "java.base/java/nio/channels/Selector.html"
+quote = "If any keys were added to the cancelled-key set while step (2) was in progress then they are processed as in step (1)."
+text = "The action given to `select` cancels a key. Here the channel isn't registered any more when that call ends, even if the action throws. On OpenJDK 25 it can stay registered until the next selection."
+tests = ["crates/brolgac/tests/differential/io.rs::selector_deregisters_keys_cancelled_by_an_action"]
+
+[[difference]]
+row = "Socket channels, selection, file channels and direct buffers"
+category = "allowed"
+decision = "0210"
+page = "java.base/java/nio/channels/Selector.html"
+quote = "The number of unique keys consumed, possibly zero"
+text = "The default `select(Consumer)` and `selectNow(Consumer)` methods of a program's own `Selector` return the number of keys the action ran for. OpenJDK 25 returns what the selector's `select` or `selectNow` returned."
+tests = ["crates/brolgac/tests/differential/io.rs::selector_default_actions_make_the_calls_the_documentation_asks_for"]
+
+[[difference]]
+row = "Socket channels, selection, file channels and direct buffers"
+category = "allowed"
+decision = "0210"
+page = "java.base/java/nio/channels/Selector.html"
+quote = "The selected-key set may or may not be empty on completion of the default implementation."
+text = "After the default consumer methods of a program's own `Selector`, the selected-key set still holds the keys that the selection added. OpenJDK 25 clears the set a second time, before the first action. If the program wrote the set itself, the methods called to read it can differ too."
+tests = ["crates/brolgac/tests/differential/io.rs::selector_default_actions_make_the_calls_the_documentation_asks_for"]
+
+[[difference]]
+row = "Socket channels, selection, file channels and direct buffers"
+category = "allowed"
+decision = "0210"
+page = "java.base/java/nio/channels/Selector.html"
+quote = "performs the action for each key added to the selected-key set"
+text = "A program's own selected-key set holds `null` after its selection. The default consumer methods pass it to the action and count it. OpenJDK 25 throws a `NullPointerException` before the first action."
+tests = ["crates/brolgac/tests/differential/io.rs::selector_default_actions_make_the_calls_the_documentation_asks_for"]
+
+[[difference]]
+row = "Socket channels, selection, file channels and direct buffers"
+category = "allowed"
+decision = "0210"
+page = "java.base/java/nio/channels/SelectableChannel.html"
+quote = "If this channel is closed while this operation is in progress then the key returned by this method will have been cancelled and will therefore be invalid."
+text = "A program's own selector closes the channel inside its `register`. Here the returned key is cancelled. OpenJDK 25 returns a valid key."
+tests = ["crates/brolgac/tests/differential/io.rs::selector_registration_checks_and_locks_match_the_jvm"]
+
+[[difference]]
+row = "Socket channels, selection, file channels and direct buffers"
+category = "allowed"
+decision = "0210"
+page = "java.base/java/nio/channels/SelectionKey.html"
+quote = "If this key has already been cancelled then invoking this method has no effect."
+text = "Another thread closes a channel while a program's own selector runs `register` and returns a key that is no `AbstractSelectionKey`. Here `register` cancels the key before it returns and `close` cancels it again, so its `cancel` runs twice. OpenJDK 25 calls it once."
+tests = ["crates/brolgac/tests/differential/io.rs::selector_registration_checks_and_locks_match_the_jvm"]

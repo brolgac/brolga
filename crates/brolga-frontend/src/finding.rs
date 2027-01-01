@@ -442,6 +442,8 @@ pub enum FindingKind {
     /// `System.getLogger` while the class path lists a `System.LoggerFinder` provider. The JVM
     /// gets the logger from the provider, which the compiler cannot do.
     ListedLoggerFinder,
+    /// A provider configured by a service file or a system property.
+    CustomSelectorProvider { service_file: bool },
     /// A qualified enum label of a pattern `switch` whose class does not have the enum shape the
     /// compiler's label matching relies on (`EnumLabelDefect`).
     UnsupportedEnumLabel {
@@ -1277,6 +1279,19 @@ impl fmt::Display for FindingKind {
                     ),
                 }
             }
+            Self::CustomSelectorProvider { service_file } => {
+                if *service_file {
+                    write!(
+                        f,
+                        "META-INF/services/java.nio.channels.spi.SelectorProvider lists a custom provider. Only the built-in provider is supported (#106). Remove the listing to use the default provider"
+                    )
+                } else {
+                    write!(
+                        f,
+                        "the java.nio.channels.spi.SelectorProvider property requests a custom provider. Only the built-in provider is supported (#106). Provider initialization will throw ServiceConfigurationError while configured"
+                    )
+                }
+            }
             Self::ListedLoggerFinder => write!(
                 f,
                 "System.getLogger with a System.LoggerFinder provider listed in \
@@ -1813,6 +1828,7 @@ mod tests {
                 remedy: ProvidesRemedy::ServiceFile,
             },
             FindingKind::ListedLoggerFinder,
+            FindingKind::CustomSelectorProvider { service_file: true },
             FindingKind::UnsupportedEnumLabel {
                 class: s("app/E"),
                 constant: s("A"),

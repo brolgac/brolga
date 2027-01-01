@@ -46,7 +46,7 @@ pub(crate) fn is_open(handle: Handle) -> bool {
 }
 
 /// The descriptor of an open handle, and whether it is dual-stack.
-fn find(handle: i64) -> Result<(Source, bool), i32> {
+pub(crate) fn find(handle: i64) -> Result<(Source, bool), i32> {
     let key = Key::from_bits(handle);
     SOCKETS
         .with_borrow_mut(|sockets| {
@@ -83,7 +83,7 @@ fn status(result: Result<(), Errno>) -> i32 {
 /// # Safety
 ///
 /// `array` must be a live array.
-pub(super) unsafe fn payload(array: *mut JrtObjectHeader) -> (NonNull<u8>, usize) {
+pub(crate) unsafe fn payload(array: *mut JrtObjectHeader) -> (NonNull<u8>, usize) {
     // SAFETY: Every array begins with this header, and the payload follows at the offset.
     unsafe {
         let length = (*array.cast::<JrtArrayHeader>()).length;
@@ -810,6 +810,8 @@ pub unsafe extern "C" fn jrt_net_channel_send_now(
         Err(error) => failed(error),
     }
 }
+
+pub use crate::poller::paths::selectors::*;
 
 #[cfg(test)]
 mod tests {

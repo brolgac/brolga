@@ -32,6 +32,8 @@ final class SocketHandle {
         this.handle = handle;
     }
 
+    long channelToken() { return handle; }
+
     boolean isClosed() {
         return closed;
     }

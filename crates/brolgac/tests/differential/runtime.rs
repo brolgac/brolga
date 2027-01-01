@@ -10558,3 +10558,18 @@ fn gzip_shutdown_write_close_does_not_wait_for_the_stream_monitor() {
     let fixture = ModalFixture::new("DeflaterCallbackShutdown");
     deflater_callback_shutdown_matches(&fixture, "gzipHookClose");
 }
+
+#[test]
+fn selector_shutdown_hooks_can_close_or_wake_and_wait_for_the_loop() {
+    let cases = ["close", "wake"].map(|mode| SignalCase {
+        mode,
+        setup: &[],
+        steps: vec![
+            Step::Await("ready"),
+            Step::Signal(libc::SIGTERM),
+            Step::AwaitEnd,
+        ],
+        jit: true,
+    });
+    assert_signal_parity(&ModalFixture::new("SelectorStop"), &cases);
+}

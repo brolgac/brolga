@@ -38,6 +38,13 @@ public final class NativeSockets {
     /** {@link #getOption} gives a failure's code added to this. */
     public static final long OPTION_FAILED = -1_000_000L;
 
+    public static native long selector();
+    public static native void releaseSelector(long token);
+    /** A negative mask denotes a pending connection. Zero disarms the watch. */
+    public static native int interest(long token, long socket, int mask);
+    public static native void wakeup(long token);
+    public static native int query(long token, long[] results, long millis);
+
     public static native long open(boolean ipv4Only);
 
     public static native int bind(long socket, byte[] address, int port, int scope);
