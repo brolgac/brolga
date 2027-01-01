@@ -221,7 +221,7 @@ pub struct DecisionLog {
     pub load: FxHashMap<Ptr<Operation>, LoadRecord>,
     /// The operations of peeled first iterations. Each runs once when its loop is entered and is
     /// no place of its own, so none is a finding. So are the operations of a loop's copy
-    /// without bounds checks.
+    /// without bounds checks or with direct calls for a particular receiver class.
     pub peeled: FxHashSet<Ptr<Operation>>,
     /// Functions whose code was moved into another or has no caller left, by symbol. Their
     /// sites are reported where the copies are.

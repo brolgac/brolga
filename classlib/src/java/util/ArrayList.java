@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import brolga.internal.InlineOften;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
@@ -146,6 +147,7 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
     }
 
     @Override
+    @InlineOften
     public E get(int index) {
         checkIndex(index);
         return array[index];
@@ -170,6 +172,7 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
     }
 
     @Override
+    @InlineOften
     public int size() {
         return size;
     }

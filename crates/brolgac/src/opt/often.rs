@@ -94,6 +94,11 @@ pub(super) struct Sites {
 }
 
 impl Sites {
+    /// Whether any call in this method can run often, including calls in loops.
+    pub(super) fn can_run_often(self) -> bool {
+        self.all || self.in_loops
+    }
+
     /// Whether a site at loop depth `depth` runs often.
     pub(super) fn runs_often(self, depth: u32) -> bool {
         self.all || (self.in_loops && depth > 0)

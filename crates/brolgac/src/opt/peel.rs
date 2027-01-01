@@ -28,7 +28,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use brolga_frontend::java_dialect::{
     JavaBrOp, JavaCCallOp, JavaCheckCastOp, JavaCheckExceptionOp, JavaCheckReceiverOp,
-    JavaInitClassOp, JavaInvokeInterfaceOp, JavaNewOp, JavaReturnOp,
+    JavaCondBrOp, JavaHasClassOp, JavaInitClassOp, JavaInvokeInterfaceOp, JavaNewOp, JavaReturnOp,
 };
 use pliron::{
     basic_block::BasicBlock,
@@ -170,16 +170,8 @@ impl Loop<'_> {
         headers: &FxHashSet<Ptr<BasicBlock>>,
         position: &FxHashMap<Ptr<BasicBlock>, usize>,
     ) -> Option<Vec<Ptr<BasicBlock>>> {
-        let handler = self.header.preds(ctx).into_iter().any(|pred| {
-            let term = pred
-                .deref(ctx)
-                .get_terminator(ctx)
-                .expect("a predecessor ends in a terminator");
-            Operation::is_op::<JavaCheckExceptionOp>(term, ctx)
-                && term.deref(ctx).get_successor(1) == self.header
-        });
         let mut size: usize = self.blocks.iter().map(|&bb| work(ctx, bb)).sum();
-        if handler || size > MAX_PEELED_OPS {
+        if is_handler(ctx, self.header) || size > MAX_PEELED_OPS {
             return None;
         }
 
@@ -213,22 +205,7 @@ impl Loop<'_> {
         copied.sort_unstable_by_key(|bb| position[bb]);
 
         let inside: FxHashSet<Ptr<BasicBlock>> = copied.iter().copied().collect();
-        let read_outside = |value: Value| {
-            value.uses(ctx).iter().any(|u| {
-                u.user_op()
-                    .deref(ctx)
-                    .get_parent_block()
-                    .is_some_and(|bb| !inside.contains(&bb))
-            })
-        };
-        let escapes = copied.iter().any(|bb| {
-            bb.deref(ctx).arguments().any(read_outside)
-                || bb
-                    .deref(ctx)
-                    .iter(ctx)
-                    .any(|op| op.deref(ctx).results().any(read_outside))
-        });
-        (!escapes).then_some(copied)
+        (!values_escape(ctx, &copied, &inside)).then_some(copied)
     }
 
     /// The blocks `start` dominates and their weight, when they read a value of the loop, hold no
@@ -285,8 +262,8 @@ impl Loop<'_> {
     }
 
     /// Whether every iteration checks an object from outside the loop for an interface, and the
-    /// check costs something. One before a dispatched call does not, because the lookup of the
-    /// method makes it. The class of a new or cast object is known.
+    /// check costs something. A dispatched call shares the check with its lookup, but on
+    /// the fallback of a class test we want the lookup itself to lose those checks.
     fn repeats_a_receiver_check(&self, ctx: &Context, dom: &DomTree) -> bool {
         let checked: Vec<Value> = self
             .blocks
@@ -297,6 +274,21 @@ impl Loop<'_> {
             .collect();
         if checked.is_empty() {
             return false;
+        }
+        // The test proved nothing on a miss. One iteration can prove the interface.
+        for &pred in dom.preds(self.header) {
+            let term = pred
+                .deref(ctx)
+                .get_terminator(ctx)
+                .expect("a predecessor ends in a terminator");
+            if Operation::is_op::<JavaCondBrOp>(term, ctx)
+                && term.deref(ctx).get_successor(1) == self.header
+                && let Some(test) = term.deref(ctx).get_operand(0).defining_op()
+                && Operation::is_op::<JavaHasClassOp>(test, ctx)
+                && checked.contains(&unwrap_upcast(ctx, test.deref(ctx).get_operand(0)))
+            {
+                return true;
+            }
         }
         let mut dispatched = FxHashSet::default();
         for &bb in self.blocks {
@@ -349,21 +341,7 @@ impl Loop<'_> {
             .filter(|pred| !self.body.contains(pred))
             .collect();
         let region = func.get_region(ctx);
-        let mut mapping = IrMapping::new();
-        let mut rewriter = IRRewriter::<DummyListener>::default();
-        clone_blocks_into(copied, region, ctx, &mut rewriter, &mut mapping);
-        for &bb in copied {
-            let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-            for op in ops {
-                let copy = mapping
-                    .lookup_op(op)
-                    .expect("every op of the loop is copied");
-                provenance.replace(op, copy);
-                if log.is_on() {
-                    log.peeled.insert(copy);
-                }
-            }
-        }
+        let mapping = copy_blocks(ctx, func, copied, provenance, log);
         let copy_of = |bb| {
             mapping
                 .lookup_block(bb)
@@ -396,6 +374,73 @@ impl Loop<'_> {
             }
         }
     }
+}
+
+/// A handler must stay the immediate target of its exception edges.
+pub(super) fn is_handler(ctx: &Context, header: Ptr<BasicBlock>) -> bool {
+    header.preds(ctx).into_iter().any(|pred| {
+        let term = pred
+            .deref(ctx)
+            .get_terminator(ctx)
+            .expect("a predecessor ends in a terminator");
+        Operation::is_op::<JavaCheckExceptionOp>(term, ctx)
+            && term.deref(ctx).get_successor(1) == header
+    })
+}
+
+/// Whether copying these blocks would give an outside use two definitions.
+pub(super) fn values_escape(
+    ctx: &Context,
+    copied: &[Ptr<BasicBlock>],
+    inside: &FxHashSet<Ptr<BasicBlock>>,
+) -> bool {
+    let read_outside = |value: Value| {
+        value.uses(ctx).iter().any(|u| {
+            u.user_op()
+                .deref(ctx)
+                .get_parent_block()
+                .is_some_and(|bb| !inside.contains(&bb))
+        })
+    };
+    copied.iter().any(|bb| {
+        bb.deref(ctx).arguments().any(read_outside)
+            || bb
+                .deref(ctx)
+                .iter(ctx)
+                .any(|op| op.deref(ctx).results().any(read_outside))
+    })
+}
+
+/// A loop copy keeps the original locations and frames. Only the original reports findings.
+pub(super) fn copy_blocks(
+    ctx: &mut Context,
+    func: FuncOp,
+    copied: &[Ptr<BasicBlock>],
+    provenance: &mut OpProvenance<'_>,
+    log: &mut DecisionLog,
+) -> IrMapping {
+    let mut mapping = IrMapping::new();
+    let mut rewriter = IRRewriter::<DummyListener>::default();
+    clone_blocks_into(
+        copied,
+        func.get_region(ctx),
+        ctx,
+        &mut rewriter,
+        &mut mapping,
+    );
+    for &bb in copied {
+        let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
+        for op in ops {
+            let copy = mapping
+                .lookup_op(op)
+                .expect("every op of the loop is copied");
+            provenance.replace(op, copy);
+            if log.is_on() {
+                log.peeled.insert(copy);
+            }
+        }
+    }
+    mapping
 }
 
 /// What `bb` weighs against [`MAX_PEELED_OPS`].

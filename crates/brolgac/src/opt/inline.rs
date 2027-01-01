@@ -304,7 +304,15 @@ pub(super) fn inline_round(
 
     let mut inlined_count = 0;
 
+    // A hot-only request cannot cause any inlining in a cold library body.
+    let only_often = round == Round::Requested
+        && summaries
+            .values()
+            .all(|s| s.requested == Some(InlineRequest::WhereOften));
     for (caller_sym, caller_func) in func_list {
+        if only_often && !often.sites(provenance, &caller_sym).can_run_often() {
+            continue;
+        }
         let concerned = match round {
             Round::Direct | Round::Checked => true,
             Round::Requested => direct_targets(ctx, caller_func, metadata)
