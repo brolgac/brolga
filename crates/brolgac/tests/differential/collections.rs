@@ -330,6 +330,11 @@ fn a_tree_map_whose_comparator_throws_is_left_as_openjdk_leaves_it() {
 }
 
 #[test]
+fn a_tree_map_in_natural_order_calls_compare_to_as_openjdk_does() {
+    assert_fixture_parity_all_modes("TreeMapNaturalOrder", &[]);
+}
+
+#[test]
 fn a_tree_map_asks_an_overridden_size_where_openjdk_does() {
     assert_fixture_parity_all_modes("TreeMapOverriddenSize", &[]);
 }

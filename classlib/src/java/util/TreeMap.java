@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import brolga.internal.Inline;
 import java.io.Serializable;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -101,7 +102,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     }
 
     TreeNode<K, V> root;
-    private Comparator<? super K> comparator;
+    // The comparator the map was made with, or null for the keys' natural order.
     private Comparator<? super K> originalComparator;
     private Comparator<? super K> revertedComparator;
     private int modCount;
@@ -117,10 +118,6 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
 
     public TreeMap(Comparator<? super K> comparator) {
         this.originalComparator = comparator;
-        if (comparator == null) {
-            comparator = NaturalOrder.instance();
-        }
-        this.comparator = comparator;
     }
 
     // Through putAll(), which a subclass may override (fixture CollectionConstructorCalls).
@@ -142,6 +139,15 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         if (revertedComparator == null) {
             revertedComparator = Collections.reverseOrder(originalComparator);
         }
+    }
+
+    // Every comparison of keys. Without a comparator of its own the map asks NaturalOrder directly
+    // (fixture TreeMapNaturalOrder).
+    @SuppressWarnings("unchecked")
+    private int order(Object key, Object other) {
+        return originalComparator == null
+                ? NaturalOrder.between(key, other)
+                : originalComparator.compare((K) key, (K) other);
     }
 
     private void fillMap(Entry<? extends K, ? extends V>[] entries) {
@@ -178,7 +184,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     private V insert(K key, V value) {
         // The first key is compared with itself, so a key the ordering rejects throws before it is stored.
         if (root == null) {
-            comparator.compare(key, key);
+            order(key, key);
         }
         int sizeBefore = sizeOf(root);
         root = getOrCreateNode(root, key);
@@ -216,16 +222,16 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
 
     // The position in key order of the key's node, which take() then gives, or else the complement
     // of the position the key would take.
-    @SuppressWarnings("unchecked")
     private int search(Object key) {
         // Natural ordering refuses a null or incomparable key even when there is nothing to compare.
-        if (originalComparator == null) {
+        // A comparison refuses them too, so only an empty map asks here (fixture TreeMapNaturalOrder).
+        if (root == null && originalComparator == null) {
             Objects.requireNonNull((Comparable<?>) key);
         }
         int before = 0;
         TreeNode<K, V> node = root;
         while (node != null) {
-            int order = comparator.compare((K) key, node.getKey());
+            int order = order(key, node.getKey());
             if (order < 0) {
                 node = node.left;
                 continue;
@@ -421,14 +427,16 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     }
 
     @SuppressWarnings("unchecked")
+    @Inline
     final TreeNode<?, V> findExact(Object key) {
         // Natural ordering refuses a null or incomparable key even when there is nothing to compare.
-        if (originalComparator == null) {
+        // A comparison refuses them too, so only an empty map asks here (fixture TreeMapNaturalOrder).
+        if (root == null && originalComparator == null) {
             Objects.requireNonNull((Comparable<?>) key);
         }
         TreeNode<K, V> node = root;
         while (node != null) {
-            int order = comparator.compare((K) key, node.getKey());
+            int order = order(key, node.getKey());
             if (order == 0) {
                 return node;
             }
@@ -440,7 +448,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     /** Whether key is outside a range at the end given, which is its upper one or its lower one. */
     @SuppressWarnings("unchecked")
     final boolean isOutside(Object key, K end, boolean included, boolean upper) {
-        int order = comparator.compare((K) key, end);
+        int order = order(key, end);
         if (order == 0) {
             return !included;
         }
@@ -464,7 +472,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         int before = 0;
         TreeNode<K, V> node = root;
         while (node != null) {
-            int cmp = comparator.compare((K) key, node.getKey());
+            int cmp = order(key, node.getKey());
             if (reverse) {
                 cmp = -Integer.signum(cmp);
             }
@@ -492,7 +500,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             reached = node;
             return node;
         }
-        int cmp = comparator.compare(key, root.getKey());
+        int cmp = order(key, root.getKey());
         if (cmp == 0) {
             reached = root;
             return root;
@@ -1122,15 +1130,15 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         private void check(TreeMap<K, V> owner, K from, boolean fromChecked, K to, boolean toChecked) {
             if (fromChecked) {
                 if (toChecked) {
-                    if (owner.comparator.compare(from, to) > 0) {
+                    if (owner.order(from, to) > 0) {
                         throw new IllegalArgumentException("fromKey > toKey");
                     }
                 } else {
-                    owner.comparator.compare(from, from);
+                    owner.order(from, from);
                 }
             } else {
                 if (toChecked) {
-                    owner.comparator.compare(to, to);
+                    owner.order(to, to);
                 }
             }
         }
@@ -1160,12 +1168,12 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         // key, as on the JVM.
         private boolean keyInClosedRange(K key) {
             if (fromChecked) {
-                if (owner.comparator.compare(key, from) < 0) {
+                if (owner.order(key, from) < 0) {
                     return false;
                 }
             }
             if (toChecked) {
-                if (owner.comparator.compare(to, key) < 0) {
+                if (owner.order(to, key) < 0) {
                     return false;
                 }
             }
