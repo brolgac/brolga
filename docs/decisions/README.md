@@ -311,6 +311,7 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0278](0278-a-missing-library-is-a-warning.md) | A library missing from the class path is a warning, and the program throws `NoClassDefFoundError` when it needs it; a project can make the build stop (issue 110) | Adopted |
 | [0279](0279-decompressing-uses-zlib-rs.md) | The engine behind `Inflater`, gzip and zip reading is zlib-rs, in memory that the Java heap owns (issue 1150) | Adopted |
 | [0280](0280-an-https-server-without-a-key-refuses-every-client.md) | An HTTPS server without a key refuses every client, and anonymous cipher suites are not supported (issue 1243) | Adopted |
+| [0290](0290-getbytes-counts-and-writes-utf-8-in-the-runtime.md) | `String.getBytes` counts and writes UTF-8 in the runtime, from 16 characters on (issue 1285) | Adopted |
 | [0281](0281-a-program-fills-in-its-own-table-addresses.md) | A program for Linux fills in the addresses in its own tables when it starts, which makes it 6% to 12% smaller (issue 1034) | Adopted |
 | [0289](0289-a-treemap-tests-for-integer-and-string-keys.md) | A `TreeMap` without a comparator calls `compareTo` itself and tests for `Integer` and `String` keys; `String.compareTo` compares four characters at once (issue 1252) | Adopted |
 | [0285](0285-a-text-constant-is-loaded-where-it-is-used.md) | A text constant is loaded where it is used, and the collector's stack maps leave it out (issue 1286) | Adopted |

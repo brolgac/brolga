@@ -2981,6 +2981,18 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     ),
     static_rt(
         CLS_STRING,
+        "encodeUtf8",
+        "(Ljava/lang/String;II[BII)J",
+        "jrt_utf8_encode_prefix",
+    ),
+    static_rt(
+        CLS_STRING,
+        "utf8Length",
+        "(Ljava/lang/String;I)J",
+        "jrt_string_utf8_length",
+    ),
+    static_rt(
+        CLS_STRING,
         "encodeSingle",
         "(Ljava/lang/String;[BI)I",
         "jrt_string_encode_single",

@@ -766,19 +766,54 @@ public final class String implements Serializable, Comparable<String>, CharSeque
             if (Character.isHighSurrogate(charAt(to - 1))) {
                 to--;
             }
-            at = writeUtf8(done, to, head, at);
+            at = stepUtf8(done, to, head, at);
             done = to;
         }
-        byte[] out = new byte[utf8Size(done, at)];
+        boolean few = length - done < BULK_UTF8;
+        // Up to three bytes a char, which is more than an int holds.
+        long size = at + (few ? utf8Size(done) : utf8Length(this, done));
+        if (size > Integer.MAX_VALUE) {
+            throw new OutOfMemoryError("Required length exceeds implementation limit");
+        }
+        byte[] out = new byte[(int) size];
         System.arraycopy(head, 0, out, 0, at);
-        writeUtf8(done, length, out, at);
+        if (few) {
+            writeUtf8(done, length, out, at);
+        } else {
+            stepUtf8(done, length, out, at);
+        }
         return out;
     }
 
+    /** The least number of chars for which UTF-8 is counted and written by the runtime. */
+    private static final int BULK_UTF8 = 16;
+
     /**
      * Writes the chars from {@code from} to {@code to}, which splits no pair, into {@code out} at
-     * {@code at}, and returns where the bytes end. It is apart from its caller so that the loop
-     * holds no call, which keeps its variables in registers.
+     * {@code at}, and returns where the bytes end. {@code out} has room for all of them.
+     */
+    private int stepUtf8(int from, int to, byte[] out, int at) {
+        while (from < to) {
+            // The chars read are the upper half and the bytes written the lower.
+            long done = encodeUtf8(this, from, to - from, out, at, out.length - at);
+            from += (int) (done >>> 32);
+            at += (int) done;
+            // With room for the rest, the step stops only at an unpaired surrogate (Utf8FromStrings).
+            if (from < to) {
+                out[at++] = '?';
+                from++;
+            }
+        }
+        return at;
+    }
+
+    private static native long encodeUtf8(String src, int from, int count, byte[] dst, int to, int room);
+
+    private static native long utf8Length(String text, int from);
+
+    /**
+     * {@code stepUtf8} for a few chars. It is apart from its caller so that the loop holds no call,
+     * which keeps its variables in registers.
      */
     private int writeUtf8(int from, int to, byte[] out, int at) {
         for (int i = from; i < to; i++) {
@@ -806,11 +841,10 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         return at;
     }
 
-    /** The size of the whole encoding, when the chars before {@code from} took {@code before}. */
-    private int utf8Size(int from, int before) {
+    /** The size of the encoding of the chars from {@code from}, which are few. */
+    private int utf8Size(int from) {
         int length = length();
-        // Up to three bytes a char, which is more than an int holds.
-        long size = before;
+        int size = 0;
         for (int i = from; i < length; i++) {
             char c = charAt(i);
             if (c < 0x80) {
@@ -826,10 +860,7 @@ public final class String implements Serializable, Comparable<String>, CharSeque
                 size++;
             }
         }
-        if (size > Integer.MAX_VALUE) {
-            throw new OutOfMemoryError("Required length exceeds implementation limit");
-        }
-        return (int) size;
+        return size;
     }
 
     /** Whether {@code c}, the char at {@code i}, and one after it before {@code end} are a pair. */
