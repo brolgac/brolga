@@ -445,6 +445,10 @@ public class Server extends HttpServer {
             if (begun == null) {
                 return;
             }
+            // A previous handler may have failed after this request was queued.
+            if (begun.connection.isClosed()) {
+                begun.abort();
+            }
             begun.checkTime();
             if (begun.isAborted()) {
                 begun.returned();
@@ -535,7 +539,7 @@ public class Server extends HttpServer {
             // As on the JVM the connection closes, also under a run that had begun, which then
             // stays counted until it returns (fixture HttpServerExecutors).
             boolean unbegun = begin(task) != null;
-            exchange.abort();
+            exchange.dispatchFailed();
             if (unbegun) {
                 exchange.returned();
             }

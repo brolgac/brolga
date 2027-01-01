@@ -161,7 +161,7 @@ final class Connection implements Runnable {
             linger(current.body);
             return false;
         }
-        if (current.isAborted()) {
+        if (closed || current.isAborted()) {
             return false;
         }
         if (!current.keep || !current.body.drain(server.limits.drain)) {

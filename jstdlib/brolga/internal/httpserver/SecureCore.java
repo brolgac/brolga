@@ -77,8 +77,12 @@ final class SecureCore extends Server {
             try {
                 parameters.getHttpsConfigurator().configure(parameters);
                 offer = parameters.offer();
-            } catch (Throwable failed) {
-                // A probe on the JVM: whatever is thrown, the connection is reset and no more said.
+            } catch (Exception failed) {
+                // No offer, so the connection resets.
+            } catch (Throwable thrown) {
+                if (getExecutor() != null) {
+                    throw thrown;
+                }
             } finally {
                 asking.release();
                 answered.countDown();

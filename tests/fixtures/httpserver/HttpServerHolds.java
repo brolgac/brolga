@@ -249,6 +249,35 @@ public class HttpServerHolds {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    static <T extends Throwable> void raise(Throwable failure) throws T {
+        throw (T) failure;
+    }
+
+    /** The socket, place and borrowed memory must all be gone before anyone calls stop. */
+    static void failed(Throwable failure) throws Exception {
+        try (Case one = new Case(failure.getClass().getName(), "retaining",
+                "jdk.httpserver.maxConnections", "1")) {
+            one.server.createContext("/", exchange -> raise(failure));
+            one.send(GET);
+            Runnable task = one.retained.poll(60, TimeUnit.SECONDS);
+            one.expectMemory();
+            try {
+                task.run();
+            } catch (Error error) {
+                if (error != failure) {
+                    throw error;
+                }
+            }
+            one.awaitClosed();
+            one.expect("empty before stop", NOTHING::equals);
+            if (one.wrong != null) {
+                throw new AssertionError(one.name + ": " + one.wrong);
+            }
+            one.report();
+        }
+    }
+
     static void answeredLater(String executor) throws Exception {
         HttpExchange[] kept = new HttpExchange[1];
         try (Case one = new Case("answered after the handler returned, " + executor, executor)) {
@@ -383,6 +412,10 @@ public class HttpServerHolds {
     }
 
     public static void main(String[] args) throws Exception {
+        for (Throwable failure : new Throwable[] {new RuntimeException(), new IllegalStateException(),
+                new IOException(), new Exception(), new Error(), new StackOverflowError()}) {
+            failed(failure);
+        }
         for (String executor : new String[] {"no executor", "pool", "virtual"}) {
             for (boolean connectionFirst : new boolean[] {false, true}) {
                 byHandler("answered", executor, connectionFirst, POST, READ_AND_ANSWER,
