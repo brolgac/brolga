@@ -41,7 +41,7 @@ use pliron::{
     r#type::Typed,
     value::Value,
 };
-use target_lexicon::Architecture;
+use target_lexicon::{Architecture, BinaryFormat};
 
 use super::{
     ARRAY_CLASS_META_OFFSET, ARRAY_DATA_OFFSET, ARRAY_LENGTH_OFFSET,
@@ -1081,6 +1081,19 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         // reads `RUST_BACKTRACE` and prints instruction pointers.
         if self.state.host == Host::Executable {
             self.call_runtime_void("jrt_install_panic_hook", &[])?;
+            // No table is read before this.
+            let format = self.module.target_isa().triple().binary_format;
+            if format == BinaryFormat::Elf {
+                let mut address = |symbol| {
+                    let data = self
+                        .module
+                        .declare_data(symbol, Linkage::Import, false, false)?;
+                    Ok::<_, CompilerError>(self.data_address(data))
+                };
+                let block = address(super::packed_addresses::BLOCK)?;
+                let map = address(super::packed_addresses::MAP)?;
+                self.call_runtime_void("jrt_add_load_address", &[block, map])?;
+            }
         }
         self.call_runtime_void("jrt_install_signal_handlers", &[])?;
         if self.state.proof_checks == ProofChecks::Trap {

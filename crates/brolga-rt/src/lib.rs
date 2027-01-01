@@ -28,6 +28,8 @@ pub mod gc;
 pub mod host;
 pub mod launcher_options;
 pub mod limits;
+#[cfg(target_os = "linux")]
+pub mod load_address;
 pub mod locale;
 pub mod math;
 pub mod native_libraries;
@@ -7200,6 +7202,13 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         rt0(
             "jrt_available_processors",
             processors::jrt_available_processors,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        #[cfg(target_os = "linux")]
+        rt2(
+            "jrt_add_load_address",
+            load_address::jrt_add_load_address,
             MayThrow::No,
         )
         .never_allocates(),

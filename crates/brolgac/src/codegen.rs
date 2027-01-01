@@ -10,6 +10,7 @@ mod frame_table;
 mod itable_slots;
 mod jit_module;
 mod object_module;
+mod packed_addresses;
 mod pending_check;
 mod removed_entries;
 
@@ -538,10 +539,12 @@ pub(crate) fn emit_object_file(
     // which keep their targets. A COFF symbol names its section in 16 signed bits, so an object
     // for Windows has room for 32,767 sections, which a program's constants alone can exceed:
     // there the data objects share sections, and the linker keeps the ones nothing references.
-    let coff = crate::platform::target().binary_format() == object::BinaryFormat::Coff;
+    // So do the ones an executable for Linux uses, whose addresses are packed by their place in
+    // one section (`packed_addresses.rs`).
+    let mach_o = platform.binary_format() == object::BinaryFormat::MachO;
     obj_builder
         .per_function_section(true)
-        .per_data_object_section(!coff);
+        .per_data_object_section(mach_o);
 
     let mut module = ObjectFile::new(ObjectModule::new(obj_builder));
     emit_to_module(
@@ -564,11 +567,14 @@ pub(crate) fn emit_object_file(
         emit_settings_record(&mut module, settings_record, platform)?;
     }
 
-    let mut product = module.finish();
+    let (mut product, addresses) = module.finish()?;
     platform.finish_object(&mut product.object);
-    let bytes = product
+    let mut bytes = product
         .emit()
         .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+    if let Some(addresses) = addresses {
+        addresses.store_distances(&mut bytes);
+    }
     fs::write(output_path, bytes)?;
     Ok(())
 }

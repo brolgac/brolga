@@ -1328,6 +1328,95 @@ fn a_program_that_asks_for_no_class_metadata_carries_none() {
     );
 }
 
+/// The loader has no entry for an address in the compiler's tables, and the tables are read-only
+/// again once the program runs.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: the loaders of other systems have a packed form for addresses"
+)]
+fn a_programs_tables_need_no_loader_entries_and_are_protected_while_it_runs() {
+    use object::{
+        Object, ObjectSymbol,
+        read::elf::{ElfFile64, ProgramHeader},
+    };
+
+    let dir = TempDir::new().expect("a temp folder");
+    let exe = dir.path().join("mappings");
+    let (_classes_dir, classes) = javac_with_stdlib(&[fixture("OwnMappings.java")]);
+    compile_program_to_executable_with_opts(
+        &classes,
+        "OwnMappings",
+        runtime_staticlib(),
+        &exe,
+        OptConfig {
+            symbols: Symbols::Kept,
+            ..OptConfig::default()
+        },
+    )
+    .expect("the program builds");
+
+    let bytes = fs::read(&exe).expect("the binary is readable");
+    let file = ElfFile64::<object::Endianness>::parse(&*bytes).expect("the binary is an ELF file");
+    let endian = file.endian();
+    let tables: Vec<std::ops::Range<u64>> = file
+        .symbols()
+        .filter(|symbol| symbol.name().is_ok_and(|name| name.ends_with("_vtable")))
+        .map(|symbol| symbol.address()..symbol.address() + symbol.size())
+        .collect();
+    assert!(tables.len() > 50, "the program has {} tables", tables.len());
+    let entries: Vec<u64> = file
+        .dynamic_relocations()
+        .expect("the binary is dynamically linked")
+        .map(|(address, _)| address)
+        .collect();
+    let in_tables = entries
+        .iter()
+        .filter(|entry| tables.iter().any(|table| table.contains(entry)))
+        .count();
+    assert_eq!(
+        in_tables, 0,
+        "the loader fills {in_tables} entries of tables"
+    );
+
+    let run = Command::new(&exe).output().expect("the program runs");
+    assert!(run.status.success(), "{run:?}");
+    let text = String::from_utf8(run.stdout).expect("UTF-8");
+    let path = exe.canonicalize().expect("the binary exists");
+    let own: Vec<(u64, u64, &str)> = text
+        .lines()
+        .filter(|line| line.ends_with(path.to_str().expect("UTF-8")))
+        .map(|line| {
+            let mut parts = line.split_whitespace();
+            let (start, end) = parts
+                .next()
+                .expect("a range")
+                .split_once('-')
+                .expect("a range");
+            let number = |hex| u64::from_str_radix(hex, 16).expect("an address");
+            (
+                number(start),
+                number(end),
+                parts.next().expect("the access"),
+            )
+        })
+        .collect();
+    let load = own.first().expect("the program is mapped").0
+        - file
+            .elf_program_headers()
+            .iter()
+            .find(|header| header.p_type(endian) == object::elf::PT_LOAD)
+            .expect("the program is loaded")
+            .p_vaddr(endian);
+    for table in tables {
+        let (_, _, access) = own
+            .iter()
+            .find(|(start, end, _)| (*start..*end).contains(&(load + table.start)))
+            .expect("a table is mapped");
+        assert_eq!(*access, "r--p", "the table at {:#x}", table.start);
+    }
+}
+
 /// Whether the binary at `exe` has a static symbol table, and whether it names the program's
 /// methods. A stripped Mach-O binary still has a table, so there the names answer both.
 fn symbol_table(exe: &Path) -> (bool, bool) {
@@ -1645,7 +1734,7 @@ fn main_installs_the_panic_hook_before_anything_else() {
         } else if instr.flow_control() == FlowControl::Call {
             calls.push(instr.near_branch_target());
         }
-        if calls.len() == 2 {
+        if calls.len() == 3 {
             break;
         }
     }
@@ -1653,9 +1742,10 @@ fn main_installs_the_panic_hook_before_anything_else() {
         calls,
         [
             symbol("jrt_install_panic_hook").address(),
+            symbol("jrt_add_load_address").address(),
             symbol("jrt_install_signal_handlers").address()
         ],
-        "main's first two calls"
+        "main's first three calls"
     );
 }
 
@@ -3958,9 +4048,14 @@ fn the_object_for_apple_silicon_reads_back_as_mach_o() {
         (defined, undefined)
     };
     let (mut defined, undefined) = symbols(&apple, "_");
-    let (elf_defined, elf_undefined) = symbols(&elf, "");
+    let (mut elf_defined, mut elf_undefined) = symbols(&elf, "");
     // Only the Apple object was given a settings record.
     assert!(defined.remove("brolga_project_settings"));
+    // Only a program for Linux fills in the addresses in its tables.
+    let address_tables = ["jaddresses_block", "jaddresses_map"];
+    let add_addresses = "jrt_add_load_address";
+    assert!(address_tables.iter().all(|&name| elf_defined.remove(name)));
+    assert!(elf_undefined.remove(add_addresses));
     assert_eq!(defined, elf_defined);
     assert_eq!(undefined, elf_undefined);
     assert!(defined.contains("main") && !undefined.is_empty());
@@ -4096,7 +4191,14 @@ fn the_object_for_apple_silicon_reads_back_as_mach_o() {
         .map(|symbol| symbol.name().expect("a name").to_owned())
         .collect();
     let mut ours = referrers(&apple, "_", &empty);
-    let theirs = referrers(&elf, "", &empty);
+    let mut theirs = referrers(&elf, "", &empty);
+    for name in address_tables {
+        theirs.remove(name).expect("a table of addresses");
+    }
+    let elf_main = theirs.get_mut("main").expect("main");
+    elf_main.references.retain(|(_, target, _)| {
+        target != add_addresses && !address_tables.contains(&target.as_str())
+    });
     let settings = ours.remove("brolga_project_settings").expect("the record");
     assert!(settings.references.is_empty());
     assert!(ours.keys().eq(theirs.keys()), "the same symbols");

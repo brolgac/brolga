@@ -310,3 +310,4 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0277](0277-a-map-is-searched-inside-the-loop-that-asks-it.md) | A hash map is searched inside the loop that asks it, with the key's own `hashCode` and `equals` (issue 1218) | Adopted |
 | [0278](0278-a-missing-library-is-a-warning.md) | A library missing from the class path is a warning, and the program throws `NoClassDefFoundError` when it needs it; a project can make the build stop (issue 110) | Adopted |
 | [0279](0279-decompressing-uses-zlib-rs.md) | The engine behind `Inflater`, gzip and zip reading is zlib-rs, in memory that the Java heap owns (issue 1150) | Adopted |
+| [0281](0281-a-program-fills-in-its-own-table-addresses.md) | A program for Linux fills in the addresses in its own tables when it starts, which makes it 6% to 12% smaller (issue 1034) | Adopted |
