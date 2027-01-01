@@ -18,6 +18,27 @@ use super::super::common::{
 };
 use crate::platform::on_linux;
 
+// The system openssl on macOS is LibreSSL. It lacks req -noenc and does not
+// exercise the same configuration as the client in the s_client floor check.
+// Use the client's Homebrew major for both the Python peers and s_client.
+fn tls_tool(program: &str) -> Command {
+    let mut command = Command::new(program);
+    if cfg!(target_os = "macos") {
+        let four = std::path::Path::new("/opt/homebrew/opt/openssl@4");
+        let formula = match four.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::path::Path::new("/opt/homebrew/opt/openssl@3")
+            }
+            _ => four,
+        };
+        let mut path = formula.join("bin").into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        command.env("PATH", path);
+    }
+    command
+}
+
 struct Servers(Child);
 
 impl Drop for Servers {
@@ -31,7 +52,7 @@ impl Drop for Servers {
 /// the ports it listens on.
 fn peers(script: &str, certs: &std::path::Path) -> (Servers, BTreeMap<String, u16>) {
     let mut server = Servers(
-        Command::new("python3")
+        tls_tool("python3")
             .arg(workspace_root().join("tests/tls").join(script))
             .arg(certs)
             .stdin(Stdio::piped())
@@ -534,7 +555,7 @@ fn tls_keeps_its_data_whole_however_its_bytes_and_signals_arrive() {
 
 #[test]
 fn tls_signals_during_a_handshake_and_a_read_run_the_hooks() {
-    let output = Command::new("python3")
+    let output = tls_tool("python3")
         .arg(workspace_root().join("tests/tls/signals.py"))
         .arg(env!("CARGO_BIN_EXE_brolgac"))
         .arg(super::super::common::runtime_staticlib())
@@ -1011,7 +1032,7 @@ fn an_unusable_newest_tls_library_is_named_and_never_downgraded() {
 #[test]
 fn tls_accepts_and_refuses_the_certificates_of_the_x509_limbo_sample_as_recorded() {
     let tls = workspace_root().join("tests/tls");
-    let found = Command::new("python3")
+    let found = tls_tool("python3")
         .arg("-B")
         .arg(tls.join("limbo.py"))
         .arg("path")
@@ -1039,7 +1060,7 @@ fn tls_accepts_and_refuses_the_certificates_of_the_x509_limbo_sample_as_recorded
         Default::default(),
     )
     .expect("the program compiles");
-    let mut command = Command::new("python3");
+    let mut command = tls_tool("python3");
     command
         .arg("-B")
         .arg(tls.join("limbo.py"))
@@ -1080,7 +1101,7 @@ fn tls_peers_get_the_alert_of_every_handshake_this_side_refuses() {
         Default::default(),
     )
     .expect("the program compiles");
-    let mut command = Command::new("python3");
+    let mut command = tls_tool("python3");
     command
         .arg("-B")
         .arg(tls.join("alerts.py"))
@@ -1106,7 +1127,7 @@ fn tls_peers_get_the_alert_of_every_handshake_this_side_refuses() {
 /// The list of tests/tls/mutate.py, checked without building anything.
 #[test]
 fn every_listed_change_to_the_tls_client_still_fits_its_source() {
-    let output = Command::new("python3")
+    let output = tls_tool("python3")
         .arg("-B")
         .arg(workspace_root().join("tests/tls/mutate.py"))
         .arg("--check")
@@ -1392,7 +1413,7 @@ fn tls_socket_surface_half_close_and_operation_pairs_match_the_jvm() {
     let dir = TempDir::new().unwrap();
     let certs = dir.path().join("certs");
     let mut server = Servers(
-        Command::new("python3")
+        tls_tool("python3")
             .arg(workspace_root().join("tests/tls/socket-server.py"))
             .arg(&certs)
             .stdin(Stdio::piped())
@@ -1721,7 +1742,7 @@ fn tls_floor_holds_under_a_lax_openssl_configuration_and_a_strict_one_counts() {
     let roots = certs.join("root.pem");
     // The lax file does lower an ordinary client to what the floor then refuses.
     for name in ["tls11", "short"] {
-        let output = Command::new("openssl")
+        let output = tls_tool("openssl")
             .args(["s_client", "-verify_return_error", "-CAfile"])
             .arg(&roots)
             .args(["-connect", &format!("127.0.0.1:{}", ports[name])])
