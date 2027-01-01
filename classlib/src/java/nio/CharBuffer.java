@@ -85,26 +85,37 @@ public abstract class CharBuffer extends Buffer implements Comparable<CharBuffer
     // brolgac: ByteBuffer.__jrtDecodeRun's and __jrtDecodeUtf8's counterpart, in one method so that
     // a program that prints links one. limit is 0 for UTF-8, which takes chars and surrogate
     // pairs, and otherwise 0x80 or 0x100, below which a char is the byte of its value.
+    // It reads a char[] or a String. Another CharSequence is left to its own charAt.
     public final void __jrtEncodeRun(ByteBuffer out, int limit) {
-        if (!(this instanceof CharBufferOverArray in) || in.readOnly
-                || !(out instanceof ByteBufferImpl to) || to.readOnly) {
+        if (!(out instanceof ByteBufferImpl to) || to.readOnly) {
             return;
         }
-        int from = in.start + position;
+        Object source;
+        int from = position;
+        if (this instanceof CharBufferOverArray in && !in.readOnly) {
+            source = in.array;
+            from += in.start;
+        } else if (this instanceof CharBufferOverSequence in && in.sequence instanceof String) {
+            source = in.sequence;
+            from += in.start;
+        } else {
+            return;
+        }
         int at = to.start + to.position();
         int count = limit() - position;
         int room = to.limit() - to.position();
         // The chars read are the upper half and the bytes written the lower.
         long done = limit == 0
-                ? encodeUtf8(in.array, from, count, to.array, at, room)
-                : narrow(in.array, from, Math.min(count, room), to.array, at, limit) * 0x1_0000_0001L;
+                ? encodeUtf8(source, from, count, to.array, at, room)
+                : narrow(source, from, Math.min(count, room), to.array, at, limit) * 0x1_0000_0001L;
         position += (int) (done >>> 32);
         ((Buffer) to).position += (int) done;
     }
 
-    private static native long encodeUtf8(char[] src, int from, int count, byte[] dst, int to, int room);
+    // src is a char[] or a String, which the runtime reads alike.
+    private static native long encodeUtf8(Object src, int from, int count, byte[] dst, int to, int room);
 
-    private static native int narrow(char[] src, int from, int count, byte[] dst, int to, int limit);
+    private static native int narrow(Object src, int from, int count, byte[] dst, int to, int limit);
 
     public abstract CharBuffer slice();
 

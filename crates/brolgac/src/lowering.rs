@@ -2949,7 +2949,7 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(
         "java/nio/CharBuffer",
         "narrow",
-        "([CII[BII)I",
+        "(Ljava/lang/Object;II[BII)I",
         "jrt_chars_narrow_prefix",
     ),
     static_rt(
@@ -2961,7 +2961,7 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(
         "java/nio/CharBuffer",
         "encodeUtf8",
-        "([CII[BII)J",
+        "(Ljava/lang/Object;II[BII)J",
         "jrt_utf8_encode_prefix",
     ),
     static_rt(
