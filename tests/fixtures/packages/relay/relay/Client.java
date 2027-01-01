@@ -262,8 +262,9 @@ public final class Client {
         Client silent = new Client(4096);
         silent.send(get("/big"));
         one("beside an unread answer", get("/items?min=9"), 200, "{\"count\":");
-        // Past the relay's time for a write, which is its idle limit of 1 s.
-        Thread.sleep(3000);
+        // Past the relay's time for a write, which is its idle limit of 1 s. With a collection at
+        // every allocation a relay on a busy machine takes seconds until it writes the answer.
+        Thread.sleep(System.getenv("JRT_GC_STRESS") == null ? 3000 : 12_000);
         byte[] some = new byte[65536];
         long read = 0;
         try {
