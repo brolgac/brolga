@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build.sh BROLGAC JDK WORK: the server for every runtime and the load generator, in WORK.
 # Needs Docker. NATIVE_IMAGE names a GraalVM Community Edition container with native-image, and
-# ORACLE_NATIVE_IMAGE one of Oracle GraalVM.
+# ORACLE_NATIVE_IMAGE one of Oracle GraalVM. PREVIOUS_BROLGAC is the compiler of the last release.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 brolgac=$1 jdk=$2 work=$(mkdir -p "$3" && cd "$3" && pwd)
@@ -17,6 +17,7 @@ mkdir -p "$work/classes"
 "$jdk/bin/javac" --release 25 -d "$work/classes" "$here/Shop.java"
 rustc -O --edition 2021 "$here/load.rs" -o "$work/load"
 "$brolgac" --no-project --main=Shop -o "$work/shop-brolgac" -cp "$work/classes"
+"$PREVIOUS_BROLGAC" --no-project --main=Shop -o "$work/shop-previous" -cp "$work/classes"
 
 # The same shop in Go and Rust, each with its default release build. The network is only there to
 # fetch Rust's crates: what comes from outside is compiled without it.
@@ -43,3 +44,10 @@ native_image "$ORACLE_NATIVE_IMAGE" --pgo=shop.iprof -o shop-ni-pgo
 
 # A profile turns on -O3, so the build without one asks for it. The two differ in the profile alone.
 native_image "$ORACLE_NATIVE_IMAGE" -O3 -o shop-ni-oracle
+
+# For cold.py. An AOT cache needs a jar. The JVM writes it when it ends, after 3,000 requests.
+"$jdk/bin/jar" --create --file "$work/shop.jar" -C "$work/classes" .
+cp "$here/cold.rs" "$work/"
+"${box[@]}" --network none "$rust" rustc -O --edition 2021 cold.rs -o cold
+"${box[@]}" --network none -v "$jdk:/jdk:ro" --tmpfs /tmp ubuntu:24.04 /w/cold time $port 0,2,4,6 8 1 3000 \
+    /jdk/bin/java -cp /w/shop.jar -XX:AOTCacheOutput=/w/shop.aot Shop > /dev/null

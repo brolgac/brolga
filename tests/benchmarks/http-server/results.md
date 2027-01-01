@@ -2,6 +2,8 @@
 
 Measured on 2026-12-30 in one session on an Intel Core i9-13900HX (32 threads, limited to 65 W), with the machine to the benchmark alone.
 
+[cold-start.md](cold-start.md) has how long the same server takes to start, and what it does when a request fails.
+
 ## The server
 
 `Shop.java` uses the JDK's own `com.sun.net.httpserver` with one virtual thread for each request. `GET /orders/N` looks up 60 of 20,000 products, filters and sorts them, and answers with about 1.7 KB of JSON.
