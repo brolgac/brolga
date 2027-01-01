@@ -83,6 +83,7 @@ check:
     python3 scripts/guards/recalled_code.py selftest
     python3 scripts/guards/recalled_code.py check-verdicts
     python3 scripts/guards/recalled_merge.py selftest
+    python3 scripts/guards/source_judge.py selftest
     python3 scripts/online_checks.py selftest
     python3 scripts/guards/main_verify.py selftest
     python3 scripts/fuzz_generators.py selftest

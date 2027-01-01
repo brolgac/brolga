@@ -3,6 +3,7 @@
 - Status: adopted
 - Date: 2026-12-22
 - Adds to: 0002
+- Changed by: 0287
 
 ## Decision
 
@@ -22,7 +23,7 @@ Verdicts come in a pull request of their own. The check passes it when every com
 
 The comparison of a merge also adds up all short methods of each class the merge touched, so a copy that arrives in several merges adds up. Some classes are over 300 although each of their short methods is below its own cutoff, because the documentation leaves only one way to write most of them. Such a class fails when what the merge changed took it over 300, or when the changed short methods alone reach 40 against any one class of OpenJDK. A method that moved from another class counts as changed.
 
-The comparison reports our own paths, lines and scores. Nobody reads OpenJDK's text for it, and only one build machine keeps the archive.
+The comparison reports our own paths, lines and scores. Nobody reads OpenJDK's text for it, and only one build machine keeps the archive. When the judges of a method disagree, one more judge sees both texts on that machine and answers with a form (0287).
 
 ## Context
 
