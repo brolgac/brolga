@@ -380,6 +380,23 @@ fn print_warnings(findings: &[brolga_frontend::Finding]) {
 /// How many null safety warnings a build prints in full.
 const NULL_WARNINGS_SHOWN: usize = 10;
 
+/// The longest package that holds all of `classes`, written with dots.
+fn shared_package(classes: &std::collections::BTreeSet<&str>) -> String {
+    let package = |class: &str| -> Vec<String> {
+        let folder = class.rsplit_once('/').map_or(class, |(folder, _)| folder);
+        folder.split('/').map(str::to_owned).collect()
+    };
+    let shared = classes
+        .iter()
+        .map(|class| package(class))
+        .reduce(|shared, other| {
+            let same = shared.into_iter().zip(other).take_while(|(a, b)| a == b);
+            same.map(|(a, _)| a).collect()
+        })
+        .expect("a library has a missing class");
+    shared.join(".")
+}
+
 /// Reports what a build warns of. As text, only the first [`NULL_WARNINGS_SHOWN`] null safety
 /// warnings are printed, with a line for how many are left; a JSON report holds all. `replaced`
 /// is the option that `--check` takes the place of to list them.
@@ -399,9 +416,9 @@ fn report_warnings(
                 Some("com" | "org" | "net" | "io") => 2,
                 _ => 1,
             };
-            let prefix = package.split('/').take(depth).collect::<Vec<_>>().join(".");
+            let library = package.split('/').take(depth).collect::<Vec<_>>();
             libraries
-                .entry(prefix)
+                .entry(library)
                 .or_insert_with(std::collections::BTreeSet::new)
                 .insert(class);
             continue;
@@ -419,7 +436,8 @@ fn report_warnings(
             brolgac::explain::format_finding(finding, &brolgac::explain::Parents::new())
         });
     }
-    for (prefix, classes) in libraries {
+    for classes in libraries.into_values() {
+        let package = shared_package(&classes);
         let first = classes
             .first()
             .expect("a library has a missing class")
@@ -430,7 +448,7 @@ fn report_warnings(
             n => format!(" and {} other classes", n - 1),
         };
         note!(
-            "warning[MissingDependency]: {first}{others} missing from the class path. Add the jar for {prefix}. The program throws NoClassDefFoundError if it needs a missing class. Use --check in place of {replaced} to see each use."
+            "warning[MissingDependency]: {first}{others} missing from the class path. Add the jar for {package}. The program throws NoClassDefFoundError if it needs a missing class. Use --check in place of {replaced} to see each use."
         );
     }
     let left = null_warnings.saturating_sub(NULL_WARNINGS_SHOWN);
@@ -1693,6 +1711,28 @@ fn print_resource_plan(plan: &brolgac::ResourcePlan) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_library_is_named_by_the_package_its_classes_share() {
+        let shared = |classes: &[&str]| super::shared_package(&classes.iter().copied().collect());
+        assert_eq!(
+            shared(&["tools/jackson/databind/ObjectMapper"]),
+            "tools.jackson.databind"
+        );
+        assert_eq!(
+            shared(&[
+                "com/fasterxml/jackson/core/Base",
+                "com/fasterxml/jackson/databind/Mapper"
+            ]),
+            "com.fasterxml.jackson"
+        );
+        assert_eq!(
+            shared(&["kotlin/Unit", "kotlin/jvm/internal/Intrinsics"]),
+            "kotlin"
+        );
+        assert_eq!(shared(&["com/one/Name", "com/one/NameParser"]), "com.one");
+        assert_eq!(shared(&["NoPackage"]), "NoPackage");
+    }
+
     use brolgac::project::ProjectSetting;
 
     use super::*;
