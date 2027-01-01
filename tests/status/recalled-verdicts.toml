@@ -11397,3 +11397,75 @@ verdict = "ours"
 ground = "ours"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
 reason = "Returns a stream that reads from the channel. It uses our own connection class for the lock, the timeout and the reading. New is that reading throws an exception while the channel is in non-blocking mode. Test programs on a JVM showed which error comes first."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/SelectionKey.java"
+method = "SelectionKey.interestOpsAnd(int)"
+sha256 = "bf1765f637cd6c972158264e0a0c26a4786bed5ad326a1c3deee24e7bb475e32"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "The documentation gives the steps of the default method: lock the key, call `interestOps()` and then `interestOps(int)`. It also says that the old value is returned. Nothing is left to choose."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/SelectionKey.java"
+method = "SelectionKey.interestOpsOr(int)"
+sha256 = "51e9467d896ce4796f0ea278f8bc8b3e91c1fd58c47d91901af6e855aa6ac1fb"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "The documentation gives the steps of the default method: lock the key, call `interestOps()` and then `interestOps(int)`. It also says that the old value is returned. Nothing is left to choose."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/spi/AbstractSelectableChannel.java"
+method = "AbstractSelectableChannel.configureBlocking(boolean)"
+sha256 = "e35a52fbd1b0e59391aa19cd504bec9834e324ccbc7527dc986ffdc4e4abfbd2"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "The documentation names each step: the lock, the exceptions for a closed and for a registered channel, and the call of `implConfigureBlocking` only when the mode changes."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/spi/AbstractSelectableChannel.java"
+method = "AbstractSelectableChannel.register(Selector,int,Object)"
+sha256 = "520930d580875c79e2ba4d82ecf940e127ecb3b95f132a03f9402ec9daf22d1e"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "The documentation names the exceptions, and test programs on a JVM showed their order. The keys are in an array that is replaced as a whole, and a channel closed meanwhile gets its key cancelled. Both are our own design."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/spi/AbstractSelector.java"
+method = "AbstractSelector.close()"
+sha256 = "3f4fce9299891d77fd93755d715aff0c6ca464388ac092c833645aa9d478230a"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "The documentation says that a second call returns at once, and that the selector is marked closed before `implCloseSelector` runs. The method does these two things under a lock."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/spi/SocketSelector.java"
+method = "SocketSelector.Registration.checkValid()"
+sha256 = "298904552207fe0ac3b70730e85c4fab424eb7ec60bfb2609ffc5afc2c53ce65"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "One test that throws the documented exception for a cancelled key. Three methods of the key share it."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/spi/SocketSelector.java"
+method = "SocketSelector.Registration.interestOps(int)"
+sha256 = "e81cfe49f494c185b2307f17143cf0bc6c19a7bbe6e7c562fdf3ffc8471aa512"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "The documentation names both exceptions, and a test program showed that a cancelled key comes first. The lock and `queue()` belong to our own list of changed keys."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/spi/SocketSelector.java"
+method = "SocketSelector.checkOpen()"
+sha256 = "6b868e669ea350ecafc4438c36514fc2f132d903797c7ad2aa67a29443a6f141"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "One test that throws the documented exception for a closed selector. Several methods share it."
