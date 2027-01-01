@@ -1116,6 +1116,15 @@ fn collections_empty_traversals_match_openjdk() {
     assert_fixture_parity_all_modes("CollectionsEmptyIterators", &[]);
 }
 
+/// The documentation leaves the identity of these objects open, so there is no JVM to compare with.
+#[test]
+fn collections_hands_out_shared_empty_objects() {
+    let output = run_fixture_natively("CollectionsEmptyShared", &[], &[]);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 11, "{output}");
+    assert!(lines.iter().all(|line| line.ends_with(" true")), "{output}");
+}
+
 #[test]
 fn enumeration_adapters_match_openjdk() {
     assert_fixture_parity_all_modes("EnumerationAdapters", &[]);
