@@ -155,7 +155,7 @@ upstream_sha256 = "93c308e77ab5e704edb18105f628d5badb712172fb7daa24cd63cff4f9161
 import_sha256 = "a97e1642147c27d5e21b0633157a96e682cf7557440da793b4ba23ba270959a5"
 header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.io.FileNotFoundException"
@@ -195,7 +195,7 @@ upstream_sha256 = "e1232f3cd8c985bada72a1459f7d43942fb6ed264d4fdf96377dd0324358d
 import_sha256 = "61f4df3cd8e8f3a6362ead924bfe0bbec3ed51e8c076f51f3bf696f9749914c7"
 header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.io.FilterInputStream"
@@ -538,6 +538,16 @@ licences = ["Apache-2.0"]
 edited = false
 
 [[file]]
+class = "java.lang.Deprecated"
+path = "java/lang/Deprecated.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/TDeprecated.java"
+upstream_sha256 = "910842e070c99fa02b521c2c3bb85b5cf2ec22be66508a7f1ecb1c2e72c37fea"
+import_sha256 = "e14c4511bf184f758ecc4b559f40151ae8c3e19e2cdcb636bcde8ad31283d966"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
 class = "java.lang.Double"
 path = "java/lang/Double.java"
 upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/TDouble.java"
@@ -566,6 +576,16 @@ import_sha256 = "9414407712977a058fbc26078c8a7dcd3389cdb154edfc41ac04f6b9310079d
 header_sha256 = "dde82bde1dc0419c48f4148219a1cb16d5fdb5af8a74b7353a19ceffa8c87235"
 licences = ["Apache-2.0"]
 edited = true
+
+[[file]]
+class = "java.lang.FunctionalInterface"
+path = "java/lang/FunctionalInterface.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/TFunctionalInterface.java"
+upstream_sha256 = "480a0bc1fd38628456edb47f9100c08a6d445229ff28ae0e9223bb9333fd24c3"
+import_sha256 = "20aa42e39310a7f012f7eb9c676ea858869ac0c0839bcf05f0e09d03b6517655"
+header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
+licences = ["Apache-2.0"]
+edited = false
 
 [[file]]
 class = "java.lang.IO"
@@ -817,7 +837,7 @@ upstream_sha256 = "5a0aff9b47397e664a3b91ee36a0d4530252fbaaeff771359c3fe98668dd5
 import_sha256 = "75f3797907d0281e1f4c075a361dfd73abee267c605b37e1571b8002f9969dee"
 header_sha256 = "a3614e1f1a7ab5cf98c53d32d1faae8fd2aeeeb493bbcf2133ec998acf338ec1"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.lang.SecurityException"
@@ -929,6 +949,66 @@ import_sha256 = "d8867126d84422beae9387b3aea8d901715f1ad7a651edfa44b6cd915e66812
 header_sha256 = "a3614e1f1a7ab5cf98c53d32d1faae8fd2aeeeb493bbcf2133ec998acf338ec1"
 licences = ["Apache-2.0"]
 edited = true
+
+[[file]]
+class = "java.lang.annotation.Documented"
+path = "java/lang/annotation/Documented.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/annotation/TDocumented.java"
+upstream_sha256 = "9dc46f26335c3f0fd8d8d2e52470e996e7937f8c716ef8a54f89013dcd67fb38"
+import_sha256 = "f0d2a9705b490b950685dfb9fd584f85f8d67209b925b2af32560c297e5626c3"
+header_sha256 = "8f8be219089c20fe26ce91141095322d0cf5d541c45e49f210fd3e9f99d9e8a0"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
+class = "java.lang.annotation.ElementType"
+path = "java/lang/annotation/ElementType.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/annotation/TElementType.java"
+upstream_sha256 = "3d3a8583bf549f87be302d1aff200b26096252d05f4ccb3e7ade408f67901d14"
+import_sha256 = "28e0099414fd9145be2ade0b87c91c7b7373ee41ccd92074ca61bba899c1b1c9"
+header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.lang.annotation.Inherited"
+path = "java/lang/annotation/Inherited.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/annotation/TInherited.java"
+upstream_sha256 = "118ef95809f33e8890f5e7b5104eb7a96baee392be98dcbf2ce18f44187915cf"
+import_sha256 = "2a31f8f3244368a2fe5b46fbc0c9c1ee051734e1a2ac81484af1cef35fa4c787"
+header_sha256 = "8f8be219089c20fe26ce91141095322d0cf5d541c45e49f210fd3e9f99d9e8a0"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
+class = "java.lang.annotation.Retention"
+path = "java/lang/annotation/Retention.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/annotation/TRetention.java"
+upstream_sha256 = "75d68a3cc662177754bac2f36cce45c7991caa3d8c581dad6afcb37a0b8035c4"
+import_sha256 = "adb20d949d2dd4360f1ca2e76f462c7269c58c103cb0acaff4d7f8621fde5ff1"
+header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.lang.annotation.RetentionPolicy"
+path = "java/lang/annotation/RetentionPolicy.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/annotation/TRetentionPolicy.java"
+upstream_sha256 = "a5ed752e3a5e74cb1297b1af854b5b27783500b55ab04e170c95b4d52b262196"
+import_sha256 = "1655bd7ec287bd72cf2bfb88e314a8aedd50bf177215fc8ef83b223c2d829b83"
+header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.lang.annotation.Target"
+path = "java/lang/annotation/Target.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/annotation/TTarget.java"
+upstream_sha256 = "7503d5d3c0ddbe88db23d080417903b6ebbb7ac35b7e83c17650702f32415efe"
+import_sha256 = "bb4048ef1f00cca48690eb74f493503964e115b350cab211d12f6872c0948c0d"
+header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
+licences = ["Apache-2.0"]
+edited = false
 
 [[file]]
 class = "java.lang.reflect.AnnotatedElement"
@@ -2168,7 +2248,7 @@ upstream_sha256 = "b58b333ed22e5ad3ee8c64baa438a6f82777aecf976b7b2966fea2969c5d6
 import_sha256 = "7e5dfdda38b226fd0ef70500463958474af584d0266b0d2b614bbdc67d72109a"
 header_sha256 = "7e0df20b54dd9fd4e8079d2dd87b7839be38e7fecf8efa36c942222997c52162"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.security.PrivilegedActionException"
@@ -2958,7 +3038,7 @@ upstream_sha256 = "f9bd0242c29775142f7dea82d6994cfc3292702e80ac0aae645fc32826150
 import_sha256 = "23d5cbf6c48684da0b6348bf50ed62e5b8a9a49352a6edb71b3d65e5a36816ab"
 header_sha256 = "82d9c0e9bf7a080e2b5f7ebbe3173b8932d1eb4ba1bf27e477821ad695a59a5d"
 licences = ["Apache-2.0", "BSD-3-Clause"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.time.temporal.TemporalAdjusters"
@@ -3008,7 +3088,7 @@ upstream_sha256 = "0427f0937f0d233d4ce6f4452a8e118788510ab33c6f5e1dde6f31f6e3beb
 import_sha256 = "ec8bce93c7102c90693866dc2029654ce3e0dc66e0d95a34684ca453870eabf1"
 header_sha256 = "82d9c0e9bf7a080e2b5f7ebbe3173b8932d1eb4ba1bf27e477821ad695a59a5d"
 licences = ["Apache-2.0", "BSD-3-Clause"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.time.temporal.TemporalUnit"
@@ -4218,7 +4298,7 @@ upstream_sha256 = "7a0a97a85af6d44b41e5df1881fbb781c8bc0a96178ec16b594329d7d8894
 import_sha256 = "225972ccd7a997072ea099a408962bc2829b970cb76aed0ee1937b251af616d4"
 header_sha256 = "a3614e1f1a7ab5cf98c53d32d1faae8fd2aeeeb493bbcf2133ec998acf338ec1"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.util.concurrent.CancellationException"

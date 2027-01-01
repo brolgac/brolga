@@ -1,6 +1,7 @@
 //! Bytecode frontend lifting Java 25 class files into the high-level `java` dialect.
 
 mod access;
+pub mod annotations;
 mod bootstrap_check;
 pub mod bundles;
 mod class_version;
@@ -212,11 +213,10 @@ pub fn lift_program_bytes_for_check_with_stdlib<'c>(
     let passed_library = class_files.len();
     class_files.extend(program);
     let known = known.after(passed_library);
-    let mut lifted = match entry_class {
+    let lifted = match entry_class {
         Some(entry_class) => lift_program_lazily(ctx, None, class_files, known, entry_class)?,
         None => lift_program_for_check(ctx, class_files, known)?,
     };
-    lifted.passed_library = passed_library;
     Ok(lifted)
 }
 

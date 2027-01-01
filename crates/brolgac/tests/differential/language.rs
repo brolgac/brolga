@@ -4336,3 +4336,99 @@ fn a_class_object_is_a_type_where_one_type_test_is_all_that_asks() {
 fn class_objects_are_types_by_every_route() {
     assert_fixture_parity_all_modes("ReflectClassRoutes", &[]);
 }
+
+#[test]
+fn class_annotation_elements_match_openjdk() {
+    assert_fixture_parity_all_modes("AnnotationElements", &[]);
+}
+
+#[test]
+fn class_annotation_queries_cover_each_kind_of_class() {
+    assert_fixture_parity_all_modes("AnnotationClasses", &[]);
+}
+
+#[test]
+fn class_annotation_inheritance_respects_repeated_declarations() {
+    assert_fixture_parity_all_modes("AnnotationInheritance", &[]);
+}
+
+#[test]
+fn class_annotation_owner_and_key_can_both_be_dynamic() {
+    assert_fixture_parity_all_modes("AnnotationDynamic", &[]);
+}
+
+#[test]
+fn class_annotation_initialization_matches_openjdk() {
+    assert_fixture_parity_all_modes("AnnotationInitialization", &[]);
+}
+
+#[test]
+fn class_annotation_threads_share_a_published_result() {
+    assert_fixture_parity_all_modes("AnnotationThreads", &[]);
+}
+
+#[test]
+fn class_annotation_faults_are_delayed_until_element_access() {
+    let dir = javac_sources_dir(&[(
+        "Subject.java",
+        r#"
+        import java.lang.annotation.*;
+        class Gone {}
+        enum Color { BLUE, RED }
+        @Retention(RetentionPolicy.RUNTIME) @interface Lost {}
+        @Retention(RetentionPolicy.RUNTIME) @interface Data {
+            Class<?> type();
+            Color color();
+            int changed();
+        }
+        @Lost @Data(type=Gone.class, color=Color.BLUE, changed=7) class Subject {}
+    "#,
+    )]);
+    for name in ["Gone.class", "Lost.class"] {
+        fs::remove_file(dir.path().join(name)).expect("remove old definition");
+    }
+    let source = dir.path().join("AnnotationFaults.java");
+    fs::write(
+        &source,
+        r#"
+        import java.lang.annotation.*;
+        enum Color { RED }
+        @Retention(RetentionPolicy.RUNTIME) @interface Data {
+            Class<?> type();
+            Color color();
+            String changed();
+            int added();
+        }
+        public class AnnotationFaults {
+            public static void main(String[] args) {
+                System.out.println(Subject.class.getDeclaredAnnotations().length);
+                Data d = Subject.class.getAnnotation(Data.class);
+                System.out.println(d.annotationType());
+                try { System.out.println(d.type()); }
+                catch (TypeNotPresentException ex) { System.out.println(ex.typeName()); }
+                try { System.out.println(d.color()); }
+                catch (EnumConstantNotPresentException ex) {
+                    System.out.println(ex.enumType() + " " + ex.constantName());
+                }
+                try { System.out.println(d.changed()); }
+                catch (AnnotationTypeMismatchException ex) {
+                    System.out.println(ex.element().getName() + " " + ex.foundType());
+                    System.out.println(ex.getMessage());
+                }
+                try { System.out.println(d.added()); }
+                catch (IncompleteAnnotationException ex) {
+                    System.out.println(ex.annotationType() + " " + ex.elementName());
+                }
+            }
+        }
+    "#,
+    )
+    .expect("write replacement types");
+    compile_java_stages(&[vec![source]], dir.path());
+    assert_class_dir_parity_all_modes(dir.path(), "AnnotationFaults", &[], None);
+}
+
+#[test]
+fn class_annotation_library_declarations_match_openjdk() {
+    assert_fixture_parity_all_modes("AnnotationLibrary", &[]);
+}

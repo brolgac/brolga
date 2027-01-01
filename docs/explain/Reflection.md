@@ -1,6 +1,8 @@
 # Reflection
 
-This compiler does not support run-time lookup of methods, fields, constructors or annotations.
+A `Class` can read its runtime annotations. Use `getAnnotation` to read one, `getAnnotationsByType` to include repeated annotations, or `getAnnotations` to list them. The `getDeclared…` forms omit inherited annotations.
+
+The compiler does not support finding methods, fields or constructors at run time, or reading annotations from those members or their parameters.
 
 Call a known member directly, such as `text.length()`. For a choice among known members, write a `switch` or generate direct calls before the build. A dynamic name that can select any member cannot be handled this way.
 

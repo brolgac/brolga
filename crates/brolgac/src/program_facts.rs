@@ -285,34 +285,39 @@ pub(crate) fn leads_to_fork_join(
         if !cleared.insert(name.clone()) {
             continue;
         }
-        if let Some(info) = metadata.get(&name) {
-            pending.extend(info.super_name.clone());
-            pending.extend(info.interfaces.iter().cloned());
-        }
-        pending.extend(metadata.declaring_classes.get(&name).cloned());
-        if let Some(enclosing) = metadata.enclosing_classes.get(&name) {
-            pending.push(enclosing.class.clone());
-            // A method's type variables are seen from the classes declared in it. A
-            // signature that cannot be read names nothing: the JVM throws for it.
-            if let Some(method) = &enclosing.method
-                && let Some(generic) = metadata
-                    .generic_methods
-                    .get(&(enclosing.class.clone(), method.clone()))
-                && let Ok(parameters) = method_type_parameters(&generic.signature)
-            {
-                bound_classes(&parameters, &mut pending);
-            }
-        }
-        if let Some(text) = metadata.signatures.get(&name)
-            && let Ok(signature) = class_signature(text)
-        {
-            bound_classes(&signature.parameters, &mut pending);
-            for supertype in std::iter::once(&signature.superclass).chain(&signature.interfaces) {
-                class_type_classes(supertype, &mut pending);
-            }
-        }
+        class_relations(metadata, &name, &mut pending);
     }
     false
+}
+
+/// Classes a Class object can expose through hierarchy, enclosure and generic queries.
+pub(crate) fn class_relations(metadata: &ProgramMetadata, name: &str, pending: &mut Vec<String>) {
+    if let Some(info) = metadata.get(name) {
+        pending.extend(info.super_name.clone());
+        pending.extend(info.interfaces.iter().cloned());
+    }
+    pending.extend(metadata.declaring_classes.get(name).cloned());
+    if let Some(enclosing) = metadata.enclosing_classes.get(name) {
+        pending.push(enclosing.class.clone());
+        // A method's type variables are seen from the classes declared in it. A
+        // signature that cannot be read names nothing: the JVM throws for it.
+        if let Some(method) = &enclosing.method
+            && let Some(generic) = metadata
+                .generic_methods
+                .get(&(enclosing.class.clone(), method.clone()))
+            && let Ok(parameters) = method_type_parameters(&generic.signature)
+        {
+            bound_classes(&parameters, pending);
+        }
+    }
+    if let Some(text) = metadata.signatures.get(name)
+        && let Ok(signature) = class_signature(text)
+    {
+        bound_classes(&signature.parameters, pending);
+        for supertype in std::iter::once(&signature.superclass).chain(&signature.interfaces) {
+            class_type_classes(supertype, pending);
+        }
+    }
 }
 
 fn bound_classes(parameters: &[TypeParameter], found: &mut Vec<String>) {

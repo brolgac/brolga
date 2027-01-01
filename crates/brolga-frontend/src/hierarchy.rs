@@ -409,6 +409,8 @@ pub struct ProgramMetadata {
     /// The nest attributes of the classes that have them.
     pub(crate) nests: FxHashMap<String, Nest>,
     pub classes: Vec<ClassInfo>,
+    /// The generated table's calls that depend on which classes are reachable.
+    pub annotations: Vec<crate::annotations::Registration>,
     pub class_index: FxHashMap<String, usize>,
     pub interface_ids: FxHashMap<String, u32>,
     pub entry_class: String,
@@ -1035,6 +1037,48 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     "(Ljava/lang/Class;)Z",
                 ),
                 MethodInfo::java_helper(
+                    "getAnnotation",
+                    "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;",
+                    "brolga/internal/Annotations",
+                    "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/annotation/Annotation;",
+                ),
+                MethodInfo::java_helper(
+                    "getDeclaredAnnotation",
+                    "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;",
+                    "brolga/internal/Annotations",
+                    "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/annotation/Annotation;",
+                ),
+                MethodInfo::java_helper(
+                    "getAnnotations",
+                    "()[Ljava/lang/annotation/Annotation;",
+                    "brolga/internal/Annotations",
+                    "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;",
+                ),
+                MethodInfo::java_helper(
+                    "getDeclaredAnnotations",
+                    "()[Ljava/lang/annotation/Annotation;",
+                    "brolga/internal/Annotations",
+                    "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;",
+                ),
+                MethodInfo::java_helper(
+                    "getAnnotationsByType",
+                    "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;",
+                    "brolga/internal/Annotations",
+                    "(Ljava/lang/Class;Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;",
+                ),
+                MethodInfo::java_helper(
+                    "getDeclaredAnnotationsByType",
+                    "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;",
+                    "brolga/internal/Annotations",
+                    "(Ljava/lang/Class;Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;",
+                ),
+                MethodInfo::java_helper(
+                    "isAnnotationPresent",
+                    "(Ljava/lang/Class;)Z",
+                    "brolga/internal/Annotations",
+                    "(Ljava/lang/Class;Ljava/lang/Class;)Z",
+                ),
+                MethodInfo::java_helper(
                     "isAnnotation",
                     "()Z",
                     CLASS_NAMES_HELPER,
@@ -1626,6 +1670,7 @@ pub(crate) fn build_metadata_without(
         enclosing_classes: FxHashMap::default(),
         generic_methods: FxHashMap::default(),
         classes: sorted,
+        annotations: Vec::new(),
         class_index,
         interface_ids,
         entry_class: entry_class.to_owned(),

@@ -1,6 +1,6 @@
 # 0154: Reflective access to members is not planned; a two-part test draws the line
 
-- Status: adopted by the owner on 2026-12-18; superseded in part by 0156 (`Class.forName` of a constant, the wording of part 1, the atomic field updaters)
+- Status: adopted by the owner on 2026-12-18; superseded in part by 0156 (`Class.forName` of a constant, the wording of part 1, the atomic field updaters) and by 0282 (annotations of a class)
 - Date: 2026-12-18
 - Supersedes: the reflection clause of 0003, and the `Annotation` and `java.lang.reflect` lines of 0153's deferred table
 

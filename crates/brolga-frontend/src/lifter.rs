@@ -1331,6 +1331,7 @@ pub(crate) const REPLACEABLE: [&str; 2] = [services::CLASS_PATH_PROVIDERS, bundl
 pub struct KnownFacts {
     require_dependencies: bool,
     first: usize,
+    passed_library: usize,
     facts: Vec<ClassFacts>,
     set_aside: FxHashSet<String>,
     module_marked: BTreeSet<String>,
@@ -1345,6 +1346,7 @@ impl KnownFacts {
         Self {
             require_dependencies: false,
             first,
+            passed_library: 0,
             facts,
             set_aside: FxHashSet::default(),
             module_marked: BTreeSet::new(),
@@ -1372,6 +1374,7 @@ impl KnownFacts {
     /// The same facts for a list that has `count` more class files ahead.
     pub(crate) fn after(mut self, count: usize) -> Self {
         self.first += count;
+        self.passed_library = count;
         self
     }
 
@@ -1559,12 +1562,53 @@ fn load_program<'c>(
         }
         None => (None, Vec::new()),
     };
+    let use_annotations = entry_class.is_none() || crate::annotations::requested(&class_files);
+    // Indexed files keep their original positions even when the library omits a package.
+    let mut library_slots = 0..facts.len();
+    let mut included = Vec::new();
+    if !use_annotations {
+        facts.retain_mut(|fact| {
+            let slot = library_slots.next().expect("one library slot per fact");
+            if crate::annotations::support_class(&fact.info.name) {
+                return false;
+            }
+            if fact.info.name == "java/lang/reflect/AnnotatedElement" {
+                fact.info.methods.clear();
+            }
+            included.push(slot);
+            true
+        });
+    }
     let library_len = facts.len();
     let mut known = known;
     let require_dependencies = known.require_dependencies;
     let set_aside = std::mem::take(&mut known.set_aside);
     let module_marked = std::mem::take(&mut known.module_marked);
-    let class_files = known.pair_with(class_files)?;
+    let mut passed_library = known.passed_library;
+    let mut class_files = known.pair_with(class_files)?;
+    if !use_annotations {
+        let mut slot = 0;
+        let count = passed_library;
+        class_files.retain_mut(|(cf, known)| {
+            slot += 1;
+            // facts_of reports a malformed class name.
+            let Ok(class_name) = cf.class_name() else {
+                return true;
+            };
+            let name = class_name.to_str_lossy();
+            if crate::annotations::support_class(&name) {
+                if slot <= count {
+                    passed_library -= 1;
+                }
+                return false;
+            }
+            if name == "java/lang/reflect/AnnotatedElement" {
+                cf.methods.clear();
+                *known = None;
+            }
+            true
+        });
+    }
     let class_files = without_contract_copies(&facts, class_files)?;
     let (replacements, class_files) = take_library_replacements(&facts, class_files)?;
     let mut replaced = Vec::with_capacity(replacements.len());
@@ -1572,12 +1616,25 @@ fn load_program<'c>(
         facts[slot] = facts_of(&cf, known)?;
         replaced.push((slot, cf));
     }
-    let replacements = replaced;
+    let mut replacements = replaced;
     facts.reserve(class_files.len());
     let mut program = Vec::with_capacity(class_files.len());
     for (cf, known) in class_files {
         facts.push(facts_of(&cf, known)?);
         program.push(cf);
+    }
+    let annotations = crate::annotations::plan(&program, &facts, library)?;
+    if let Some(table) = annotations.table {
+        let slot = facts
+            .iter()
+            .position(|f| f.info.name == crate::annotations::TABLE)
+            .expect("the annotation table is in the library");
+        facts[slot] = ClassFacts::from_class_file(&table)?;
+        if slot < library_len {
+            replacements.push((slot, table));
+        } else {
+            program[slot - library_len] = table;
+        }
     }
     let class_files = program;
     let input_classes = facts.len();
@@ -1596,6 +1653,7 @@ fn load_program<'c>(
         .into_iter()
         .chain(vars.classes)
         .chain(updaters.classes)
+        .chain(annotations.classes)
     {
         facts.push(ClassFacts::from_class_file(&cf)?);
         class_files.push(cf);
@@ -1634,6 +1692,7 @@ fn load_program<'c>(
     }
     let mut metadata = build_metadata_without(facts, &lambdas, entry_class, &set_aside)?;
     let dependencies = Dependencies::new(&metadata, &class_files, set_aside, require_dependencies)?;
+    metadata.annotations = annotations.registrations;
     metadata.signatures = signatures;
     metadata.declaring_classes = declaring_classes;
     metadata.enclosing_classes = enclosing_classes;
@@ -1786,7 +1845,11 @@ fn load_program<'c>(
                     .map(|class| match replacements.remove(&class) {
                         Some(cf) => ClassSlot::Parsed(cf),
                         None => ClassSlot::Library {
-                            class,
+                            class: if use_annotations {
+                                class
+                            } else {
+                                included[class]
+                            },
                             parsed: OnceCell::new(),
                         },
                     })
@@ -1813,7 +1876,7 @@ fn load_program<'c>(
             order,
         },
         class_names,
-        passed_library: library_len,
+        passed_library: library_len + passed_library,
     })
 }
 

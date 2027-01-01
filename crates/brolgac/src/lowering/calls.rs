@@ -204,6 +204,17 @@ pub(crate) fn classify_virtual(
     name: &str,
     descriptor: &str,
 ) -> CallTarget {
+    if matches!(
+        owner,
+        "java/lang/reflect/Method"
+            | "java/lang/reflect/Constructor"
+            | "java/lang/reflect/Executable"
+            | "java/lang/reflect/AccessibleObject"
+            | "java/lang/Module"
+    ) && brolga_frontend::annotations::is_query(name, descriptor)
+    {
+        return unresolved(metadata, CallKind::Virtual, owner, name, descriptor);
+    }
     if owner == CLS_STRING {
         match (name, descriptor) {
             ("length", "()I") => return CallTarget::Inline(InlineStringCall::Length),

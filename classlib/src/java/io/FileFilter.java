@@ -20,6 +20,6 @@
 
 package java.io;
 
-public interface FileFilter {
+@FunctionalInterface public interface FileFilter {
     boolean accept(File pathname);
 }

@@ -134,8 +134,7 @@ packages = ["javax"]
 
 # ---- deferred past 0.1 ------------------------------------------------------------------------
 
-# The type interfaces of `java.lang.reflect` exist (#717), but for the two members that read a
-# generic signature or an annotation.
+# The type interfaces of `java.lang.reflect` and class declaration annotations.
 [[rule]]
 bucket = "deferred"
 reason = "generic signatures (#718)"
@@ -155,6 +154,7 @@ bucket = "release"
 reason = "type interfaces"
 record = "issue #717"
 classes = [
+    "java.lang.reflect.AnnotatedElement",
     "java.lang.reflect.Type", "java.lang.reflect.ParameterizedType",
     "java.lang.reflect.TypeVariable", "java.lang.reflect.WildcardType",
     "java.lang.reflect.GenericArrayType", "java.lang.reflect.GenericDeclaration",
@@ -215,8 +215,6 @@ members = [
     "getMethod", "getMethods", "getDeclaredMethod", "getDeclaredMethods",
     "getField", "getFields", "getDeclaredField", "getDeclaredFields",
     "getConstructor", "getConstructors", "getDeclaredConstructor", "getDeclaredConstructors",
-    "getAnnotation", "getAnnotations", "getAnnotationsByType", "getDeclaredAnnotation",
-    "getDeclaredAnnotations", "getDeclaredAnnotationsByType", "isAnnotationPresent",
     "getRecordComponents", "getEnclosingMethod", "getEnclosingConstructor",
 ]
 
@@ -253,12 +251,6 @@ reason = "reflection"
 record = "decision 0153"
 classes = ["java.lang.Class"]
 members = ["getPackage"]
-
-[[rule]]
-bucket = "not_planned"
-reason = "reflective access to members"
-record = "PROGRESS.md, Not Planned table (decision 0154)"
-classes = ["java.lang.annotation.Annotation"]
 
 [[rule]]
 bucket = "deferred"

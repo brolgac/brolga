@@ -441,6 +441,7 @@ impl Encoder {
     fn facts(&mut self, facts: &ClassFacts) {
         let ClassFacts {
             info,
+            runtime_annotations,
             static_values,
             source_file,
             signature,
@@ -456,6 +457,7 @@ impl Encoder {
             marked,
         } = facts;
         self.class_info(info);
+        self.bool(*runtime_annotations);
         self.len(static_values.len());
         for value in static_values {
             match value {
@@ -869,6 +871,7 @@ impl Decoder<'_> {
 
     fn facts(&mut self) -> Decoded<ClassFacts> {
         let info = self.class_info()?;
+        let runtime_annotations = self.bool()?;
         let static_values = self.list(|d| {
             Ok(match d.u8()? {
                 0 => None,
@@ -885,6 +888,7 @@ impl Decoder<'_> {
         }
         Ok(ClassFacts {
             info,
+            runtime_annotations,
             static_values,
             source_file: self.opt(Self::str)?,
             signature: self.opt(Self::str)?,
@@ -1110,6 +1114,7 @@ mod tests {
     /// The facts of an empty class, with `values` for its static fields, of which it has none.
     fn facts_with_values(values: Vec<Option<StaticValue>>) -> ClassFacts {
         ClassFacts {
+            runtime_annotations: false,
             nest_host: None,
             nest_members: Vec::new(),
             info: ClassInfo {

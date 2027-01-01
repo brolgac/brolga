@@ -15,10 +15,10 @@ use brolgac::{
 use tempfile::TempDir;
 
 use super::common::{
-    CachedJavac, assert_same_output, collect_files_with_ext, compile_java_stages,
-    compile_program_to_executable_with_opts, copy_dir, fixture, fixtures_dir, javac_class_dir,
-    javac_command, javac_with_stdlib, join_rethrowing, jspecify_annotations_cp, run_tool,
-    runtime_staticlib, spawn_in_test, stdlib_classes, stdlib_dir, test_build, under_asan,
+    CachedJavac, assert_fixture_parity_all_modes, assert_same_output, collect_files_with_ext,
+    compile_java_stages, compile_program_to_executable_with_opts, copy_dir, fixture, fixtures_dir,
+    javac_class_dir, javac_command, javac_with_stdlib, join_rethrowing, jspecify_annotations_cp,
+    run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, stdlib_dir, test_build, under_asan,
     workspace_root,
 };
 use crate::{
@@ -1274,6 +1274,13 @@ fn a_stale_library_is_not_replaced_while_a_reader_holds_it() {
 /// The data that only `Class.getInterfaces`, the members about nesting and `Array.newInstance`
 /// give a binary, by the symbols of `fixture` built with its symbols kept.
 fn class_metadata_symbols(fixture: &str) -> Vec<String> {
+    fixture_symbols(fixture)
+        .into_iter()
+        .filter(|name| name.ends_with("_relations") || name.ends_with("jrt_array_records"))
+        .collect()
+}
+
+fn fixture_symbols(fixture: &str) -> Vec<String> {
     use object::{Object, ObjectSymbol};
 
     let work = TempDir::new().expect("temp dir");
@@ -1305,9 +1312,20 @@ fn class_metadata_symbols(fixture: &str) -> Vec<String> {
         .filter_map(|symbol| symbol.name().ok())
         // `_R` begins a function of the runtime's, which an unoptimized one keeps.
         .filter(|name| !name.starts_with("_R"))
-        .filter(|name| name.ends_with("_relations") || name.ends_with("jrt_array_records"))
         .map(str::to_owned)
         .collect()
+}
+
+#[test]
+fn class_annotation_lookup_needs_both_owner_and_key() {
+    assert_fixture_parity_all_modes("AnnotationReach", &[]);
+    let symbols = fixture_symbols("AnnotationReach");
+    let has = |part: &str| symbols.iter().any(|s| s.contains(part));
+    assert!(has("KeptMarker"));
+    assert!(has("UsedOwner"));
+    assert!(!has("UnusedMarker"));
+    assert!(!has("UnusedColor"));
+    assert!(!has("UnusedOwner"));
 }
 
 #[test]

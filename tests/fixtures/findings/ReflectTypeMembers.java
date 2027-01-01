@@ -1,18 +1,17 @@
-import java.lang.reflect.AnnotatedElement;
+import java.lang.reflect.Method;
+import java.lang.reflect.Field;
 import java.lang.reflect.TypeVariable;
 
 /** Calls each member the reflect type interfaces leave out. */
 public class ReflectTypeMembers {
     @interface Mark {}
 
-    static void annotations(AnnotatedElement element) {
-        System.out.println(element.getAnnotation(Mark.class));
-        System.out.println(element.getAnnotations().length);
-        System.out.println(element.getAnnotationsByType(Mark.class).length);
-        System.out.println(element.getDeclaredAnnotation(Mark.class));
-        System.out.println(element.getDeclaredAnnotations().length);
-        System.out.println(element.getDeclaredAnnotationsByType(Mark.class).length);
-        System.out.println(element.isAnnotationPresent(Mark.class));
+    static void onMethod(Method method) {
+        System.out.println(method.getAnnotation(Mark.class));
+    }
+
+    static void onField(Field field) {
+        System.out.println(field.getDeclaredAnnotations().length);
     }
 
     static void variables(TypeVariable<?> variable) {
@@ -20,7 +19,8 @@ public class ReflectTypeMembers {
     }
 
     public static void main(String[] args) {
-        annotations(String.class);
+        onMethod(null);
+        onField(null);
         variables(null);
     }
 }

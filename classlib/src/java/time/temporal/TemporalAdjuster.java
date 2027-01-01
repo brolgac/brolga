@@ -80,7 +80,7 @@ import java.time.DateTimeException;
  * This interface places no restrictions on the mutability of implementations,
  * however immutability is strongly recommended.
  */
-public interface TemporalAdjuster {
+@FunctionalInterface public interface TemporalAdjuster {
 
     /**
      * Adjusts the specified temporal object.
