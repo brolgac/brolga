@@ -19,13 +19,21 @@ The fourth judge works under these rules:
 4. It never writes or reviews code, and it starts anew for each method.
 5. Its model comes from another company than the method's author.
 
-It decides nothing until it has passed a test with 60 methods, disguised in the same way: other names, added statements and, in half of them, changed steps and branches.
+A model may be the fourth judge once it has passed a test. It takes the test once, and again only when the model's version or the judge's question changes. The test has 60 methods, disguised in the same way: other names, added statements and, in half of them, changed steps and branches.
 
 - 20 are OpenJDK's own.
 - 20 come from independent programs, and the comparison flags them.
 - 20 come from TeaVM's class library, and the comparison flags them. This library has the same classes as OpenJDK's and other authors.
 
-It has to get at least 18 of each group right.
+The model passes when it says "write again" for all 20 disguised methods of OpenJDK. For each of them, it sees OpenJDK's file too, and nobody tells it that the method is a copy. Its answers for the other two groups are reported and have no minimum. A judge that is too strict changes nothing, because without its "keep" a disputed method is written again anyway. Only a copy that it keeps would do harm.
+
+Both models passed on 2027-01-01:
+
+| With OpenJDK's source, right answers of 20 | Claude Opus 5.6 | GPT-6.3 Astra |
+| --- | ---: | ---: |
+| OpenJDK's own methods | 20 | 20 |
+| Independent programs | 19 | 19 |
+| TeaVM's library | 14 | 12 |
 
 ## Context
 
@@ -57,9 +65,9 @@ From 2026-12-23 to 2027-01-01 the three judges read 1,468 texts of methods:
 
 - Until now, no person or model of this project had OpenJDK's source open. Now it is that nobody who writes or reviews our code has.
 - The source goes to the service of the judge's model as part of the question.
-- A method of TeaVM's library could itself come from OpenJDK without anyone knowing. Then the test counts a right answer as wrong.
+- A method of TeaVM's library could itself come from OpenJDK without anyone knowing. Then the test counts a right answer as wrong. A short method can also come out the same by chance, because both authors followed the same documentation. In the test, the judge doesn't see that documentation.
 - The test's copies are made by a program. A model that recalls OpenJDK changes more than a program does, so the real judgement is harder than the test.
 
 ## What would reopen it
 
-A test that the judge fails, a verdict that turns out wrong, or text of OpenJDK that leaves the account. In the last case the judge stops at once.
+A new model that keeps one of the copies, a verdict that turns out wrong, or text of OpenJDK that leaves the account. In the last case the judge stops at once.

@@ -407,8 +407,8 @@ def other_library():
         if 'openjdk' in source[:8192].lower() or 'GNU General Public' in source[:8192]:
             continue
         lexed = guard.tokens(source)
-        for _name, _signature, _digest, _first, _last, span in guard.methods(source):
-            yield tuple(word for word, _line in lexed[span[0]:span[1] + 1])
+        for _name, signature, _digest, _first, _last, span in guard.methods(source):
+            yield tuple(word for word, _line in lexed[span[0]:span[1] + 1]), f'{file.name}:{signature}'
 
 
 def cases(index, wanted):
@@ -416,17 +416,17 @@ def cases(index, wanted):
     methods of other programs, and methods of another library with the same classes."""
     rng = random.Random(287)
     projects = guard.CORPUS_HELDOUT + guard.CORPUS_VALIDATION
-    pools = {'copy': [(tuple(index.raw_bodies[n]), index.names[n]) for n in range(len(index.bodies))
+    pools = {'copy': [(tuple(index.raw_bodies[n]), index.names[n], '') for n in range(len(index.bodies))
                       if index.kinds[n] == 'method'],
-             'program': [(tuple(body), None)
+             'program': [(tuple(body), None, '')
                          for *_from, body in guard.independent_methods(raw=True, projects=projects)],
-             'library': [(body, None) for body in other_library()]}
+             'library': [(body, None, name) for body, name in other_library()]}
     result = []
     for group, pool in pools.items():
-        pool = [(body, origin) for body, origin in pool if 40 <= len(body) <= 400]
+        pool = [item for item in pool if 40 <= len(item[0]) <= 400]
         rng.shuffle(pool)
         found = 0
-        for body, origin in pool:
+        for body, origin, name in pool:
             changed = disguised(body, found, index.api_names)
             planted = guard.plant(changed, index.api_names, 0)
             plain = guard.plant(changed, frozenset(), 0)
@@ -435,7 +435,7 @@ def cases(index, wanted):
             score, foreign = index.score(planted, plain)
             if score < guard.region_cutoff('method', len(planted)) or origin not in (None, foreign):
                 continue
-            result.append((group, 'renamed' if found % 2 else 'combined', len(planted), score, foreign,
+            result.append((name, group, 'renamed' if found % 2 else 'combined', len(planted), score, foreign,
                            layout(('int', 'planted', '(', ')') + tuple(changed))))
             found += 1
             if found == wanted:
@@ -453,11 +453,11 @@ def measure(model, index, scratch, judge_home, wanted, blind):
                   1, len(text.splitlines())) for *_rest, foreign, text in chosen]
     answers = ask_all(model, questions, judge_home)
     right = dict.fromkeys(('copy', 'program', 'library'), 0)
-    for number, ((group, kind, length, score, _foreign, _text), answer) in enumerate(zip(chosen, answers), 1):
+    for number, ((name, group, kind, length, score, _foreign, _text), answer) in enumerate(zip(chosen, answers), 1):
         said = answer if isinstance(answer, str) else answer[0]
         right[group] += said == ('write again' if group == 'copy' else 'keep')
         reasons = '' if isinstance(answer, str) else ','.join(answer[1])
-        print(f'case={number} {group} {kind} tokens={length} score={score} answer={said.replace(" ", "-")} {reasons}',
+        print(f'case={number} {group} {kind} tokens={length} score={score} answer={said.replace(" ", "-")} {reasons} {name}'.rstrip(),
               flush=True)
     for group, count in right.items():
         print(f'{MODELS[model]} {"without" if blind else "with"} source: {group} {count} of {wanted} right', flush=True)
