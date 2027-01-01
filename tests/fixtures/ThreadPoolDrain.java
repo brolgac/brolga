@@ -351,11 +351,18 @@ public class ThreadPoolDrain {
                 default -> Thread.sleep(random.nextInt(2));
             }
         }
+        boolean shut = random.nextBoolean();
+        if (shut) {
+            // A task that no thread takes, however slow the machine is: the queue is closed first.
+            queue.open = false;
+            Task task = new Task(false);
+            tasks.add(task);
+            pool.execute(task);
+        }
         pool.shutdown();
         Thread.sleep(1);
-        if (random.nextBoolean()) {
+        if (shut) {
             // The queue stays shut, and the calls take every task out of it.
-            queue.open = false;
             Thread.sleep(2);
             if (!queue.isEmpty() && pool.getPoolSize() > 0) {
                 drainedWhileWaiting++;
