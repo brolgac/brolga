@@ -3512,6 +3512,17 @@ pub unsafe extern "C" fn jrt_utf8_encode_prefix(
     (read as i64) << 32 | written as i64
 }
 
+/// [`bulk::utf8_length`] of the units of `text` from `from`.
+///
+/// # Safety
+/// `text` must be a valid `String`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_utf8_length(text: *const JrtObjectHeader, from: i32) -> i64 {
+    // SAFETY: `text` is a valid string, and nothing here allocates.
+    let units = unsafe { string_utf16_slice(text) };
+    bulk::utf8_length(&units[from as usize..]) as i64
+}
+
 /// A new string of the `count` bytes of the `byte[]` `value` from `offset`, each the char of its
 /// value, or null without an exception when a byte is `limit` or more, and `String` decodes them
 /// itself. `limit` is 0x80 or 0x100, and `String` checks the range before calling.
@@ -6430,6 +6441,12 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         rt6(
             "jrt_utf8_encode_prefix",
             jrt_utf8_encode_prefix,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt2(
+            "jrt_string_utf8_length",
+            jrt_string_utf8_length,
             MayThrow::No,
         )
         .never_allocates(),

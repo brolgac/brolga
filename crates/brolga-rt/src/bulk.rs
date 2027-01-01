@@ -197,6 +197,33 @@ pub(crate) fn encode_utf8_prefix(src: &[u16], dst: &mut [u8]) -> (usize, usize) 
     (read, written)
 }
 
+/// The bytes that `src` takes as UTF-8, with one for a surrogate that is not half of a pair.
+pub(crate) fn utf8_length(src: &[u16]) -> u64 {
+    // A block's sums fit the lanes of 16 bits that the loop is vectorized in.
+    const BLOCK: usize = 1024;
+    let mut length = 0;
+    for (index, block) in src.chunks(BLOCK).enumerate() {
+        let (mut bytes, mut surrogates) = (0u16, 0u16);
+        for &unit in block {
+            bytes += 1 + u16::from(unit >= 0x80) + u16::from(unit >= 0x800);
+            surrogates += u16::from(unit & 0xF800 == 0xD800);
+        }
+        length += u64::from(bytes);
+        if surrogates != 0 {
+            // Each surrogate takes one byte, not three, and a pair two more than that. The pairs
+            // counted here are those that start in this block.
+            let after = &src[index * BLOCK + 1..];
+            let mut pairs = 0u16;
+            for (&first, &second) in block.iter().zip(after) {
+                pairs += u16::from((first & 0xFC00 == 0xD800) & (second & 0xFC00 == 0xDC00));
+            }
+            length -= 2 * u64::from(surrogates);
+            length += 2 * u64::from(pairs);
+        }
+    }
+    length
+}
+
 /// Writes each byte of `src` to `dst`, of the same length, as the unit of its value.
 /// Afterwards all of `dst` is initialized.
 pub(crate) fn widen(src: &[u8], dst: &mut [MaybeUninit<u16>]) {
@@ -241,6 +268,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_utf8_length_counts_pairs_and_lone_surrogates() {
+        let expected = |units: &[u16]| -> u64 {
+            char::decode_utf16(units.iter().copied())
+                .map(|c| c.map_or(1, |c| c.len_utf8() as u64))
+                .sum()
+        };
+        let units = [
+            0x61, 0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0xE000, 0xFFFF,
+        ];
+        for first in units {
+            for second in units {
+                // Alone, and at every place around the edge of a block.
+                for at in [0, 1, 1022, 1023, 1024, 2047] {
+                    let mut text = vec![0x20AC; at];
+                    text.extend([first, second]);
+                    assert_eq!(
+                        utf8_length(&text),
+                        expected(&text),
+                        "{first:x} {second:x} at {at}"
+                    );
+                    text.push(0xDC00);
+                    assert_eq!(
+                        utf8_length(&text),
+                        expected(&text),
+                        "{first:x} {second:x} at {at}"
+                    );
+                }
+            }
+        }
+        assert_eq!(utf8_length(&[]), 0);
+        assert_eq!(utf8_length(&[0xFFFF; 5000]), 15000);
+        assert_eq!(utf8_length(&[0xD800; 5000]), 5000);
     }
 
     #[test]
@@ -354,6 +416,35 @@ mod tests {
                 let (read, written) = encode_utf8_prefix(&src, &mut dst);
                 assert_eq!(read, units, "{src:x?} {room}");
                 assert_eq!(&dst[..written], expected.as_bytes());
+                assert!(dst[written..].iter().all(|&byte| byte == 0xFF));
+            }
+        }
+    }
+
+    #[test]
+    fn utf8_encoding_writes_ascii_runs_of_every_length_between_other_characters() {
+        // Runs shorter than a block of `narrow_prefix`, and past two.
+        for run in 0..=40usize {
+            let ascii = "abcdefghij".repeat(4);
+            let ascii = &ascii[..run];
+            let text = format!("é{ascii}€{ascii}😀{ascii}é{ascii}");
+            let src: Vec<u16> = text.encode_utf16().collect();
+            let step = if cfg!(miri) { 11 } else { 1 };
+            // Every room, so that the output is full at every place in a run.
+            for room in (0..=text.len() + 2).step_by(step) {
+                let mut expected = 0;
+                let mut units = 0;
+                for c in text.chars() {
+                    if expected + c.len_utf8() > room {
+                        break;
+                    }
+                    expected += c.len_utf8();
+                    units += c.len_utf16();
+                }
+                let mut dst = vec![0xFF; room].into_boxed_slice();
+                let (read, written) = encode_utf8_prefix(&src, &mut dst);
+                assert_eq!((read, written), (units, expected), "{run} {room}");
+                assert_eq!(&dst[..written], &text.as_bytes()[..written]);
                 assert!(dst[written..].iter().all(|&byte| byte == 0xFF));
             }
         }

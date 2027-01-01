@@ -289,6 +289,21 @@ public class Utf8FromStrings {
         return out.substring(0, length);
     }
 
+    // getBytes of a long text with a pair or a lone surrogate at every place, from its start to its
+    // end, so that each meets every edge of the blocks the encoding works in.
+    static void everyPlace(String unit, String insert) {
+        int length = 2600;
+        String text = unit.repeat(length);
+        int hash = 0;
+        long total = 0;
+        for (int at = 0; at <= length; at++) {
+            byte[] bytes = (text.substring(0, at) + insert + text.substring(at)).getBytes(UTF8);
+            hash = 31 * hash + Arrays.hashCode(bytes);
+            total += bytes.length;
+        }
+        System.out.println("every place: " + total + " " + hash);
+    }
+
     public static void main(String[] args) throws Exception {
         String high = "\ud83d";
         String low = "\ude00";
@@ -326,6 +341,11 @@ public class Utf8FromStrings {
             every("ends in high", ascii.substring(0, n - 1) + high);
             every("ends in pair", repeat("é", n) + pair);
             every("low at the middle", ascii.substring(0, n / 2) + low + ascii.substring(n / 2));
+        }
+
+        for (String insert : new String[] {pair, high, low}) {
+            everyPlace("€", insert);
+            everyPlace("é", insert);
         }
 
         parts("a" + pair + pair + "é" + high + "b" + low + pair);
