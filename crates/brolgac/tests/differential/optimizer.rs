@@ -24,6 +24,11 @@ use super::common::{
 use crate::{oracle, test_program::TestProgram};
 
 #[test]
+fn throw_messages_and_caller_lines_match_openjdk() {
+    assert_fixture_parity_all_modes("ThrowMessages", &[]);
+}
+
+#[test]
 fn composed_callbacks_preserve_calls_exceptions_and_class_identity() {
     assert_fixture_parity_all_modes("ComposedCallbacks", &[]);
 }
