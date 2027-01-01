@@ -912,6 +912,40 @@ pub fn fill_pipe(read: BorrowedFd<'_>, write: BorrowedFd<'_>, room: usize) {
         .expect("drain the pipe");
 }
 
+/// Starts `openssl`, or a script that runs it, with Homebrew's OpenSSL of the client's major version
+/// first on the path. The system's `openssl` is LibreSSL, which lacks `req -noenc` and reads another
+/// configuration than the client.
+pub fn tls_tool(program: &str) -> Command {
+    let four = Path::new("/opt/homebrew/opt/openssl@4");
+    let formula = match four.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Path::new("/opt/homebrew/opt/openssl@3"),
+        _ => four,
+    };
+    let bin = formula.join("bin");
+    let openssl = bin.join("openssl");
+    let version = Command::new(&openssl)
+        .arg("version")
+        .output()
+        .unwrap_or_else(|e| {
+            panic!(
+                "{}: {e}. System LibreSSL lacks req -noenc. Run brew install openssl@4",
+                openssl.display()
+            )
+        });
+    let found = String::from_utf8_lossy(&version.stdout);
+    assert!(
+        version.status.success() && found.starts_with("OpenSSL "),
+        "TLS tests need Homebrew OpenSSL. {} reported {found}",
+        openssl.display()
+    );
+    let mut path = bin.into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let mut command = Command::new(program);
+    command.env("PATH", path);
+    command
+}
+
 /// A stream that refuses every write. A pipe that is full and does not block does so here.
 pub fn full_stream() -> fs::File {
     use std::io::PipeReader;

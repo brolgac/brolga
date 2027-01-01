@@ -17,45 +17,7 @@ use super::super::common::{
     compile_program_to_executable_with_opts, fixtures_dir, javac_with_stdlib, runtime_staticlib,
     stdlib_classes, workspace_root,
 };
-use crate::platform::on_linux;
-
-// The system openssl on macOS is LibreSSL. It lacks req -noenc and does not
-// exercise the same configuration as the client in the s_client floor check.
-// Use the client's Homebrew major for both the Python peers and s_client.
-fn tls_tool(program: &str) -> Command {
-    let mut command = Command::new(program);
-    if cfg!(target_os = "macos") {
-        let four = std::path::Path::new("/opt/homebrew/opt/openssl@4");
-        let formula = match four.symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                std::path::Path::new("/opt/homebrew/opt/openssl@3")
-            }
-            _ => four,
-        };
-        let bin = formula.join("bin");
-        let openssl = bin.join("openssl");
-        let version = Command::new(&openssl)
-            .arg("version")
-            .output()
-            .unwrap_or_else(|e| {
-                panic!(
-                    "{}: {e}. System LibreSSL lacks req -noenc. Run brew install openssl@4",
-                    openssl.display()
-                )
-            });
-        let found = String::from_utf8_lossy(&version.stdout);
-        assert!(
-            version.status.success() && found.starts_with("OpenSSL "),
-            "TLS tests need Homebrew OpenSSL. {} reported {found}",
-            openssl.display()
-        );
-        let mut path = bin.into_os_string();
-        path.push(":");
-        path.push(std::env::var_os("PATH").unwrap_or_default());
-        command.env("PATH", path);
-    }
-    command
-}
+use crate::platform::{on_linux, tls_tool};
 
 struct Servers(Child);
 

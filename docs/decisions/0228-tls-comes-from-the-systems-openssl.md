@@ -2,7 +2,7 @@
 
 - Status: adopted by the owner on 2026-12-25
 - Date: 2026-12-25
-- Amended: 2026-12-28, `https` through `URL`; 2026-12-26, the settings that are refused, the least versions and how a connection ends
+- Amended: 2026-12-31, OpenSSL from Homebrew on macOS (#1179); 2026-12-28, `https` through `URL`; 2026-12-26, the settings that are refused, the least versions and how a connection ends
 - Issue: #798
 
 ## Decision
@@ -21,6 +21,10 @@
 - **A JDK setting that we don't follow is never ignored in silence** (decided by the owner on 2026-12-26). A JSSE or PKI property that could make a connection stricter, choose whom to trust or say who the program is, fails the first use of TLS with an `SSLException` that names it. One that only allows more than we do, or tunes speed, memory or output, is ignored, and the status page lists it. `jdk.tls.client.protocols` is followed for TLS 1.2 and 1.3. Settings are read once, at the first use.
 - **A client checks the identity the program gave.** That is a name an address was made with, and never one that a reverse lookup found.
 - **Only OpenSSL's major version is checked.**
+- **On macOS the library comes from Homebrew** (decided by the owner on 2026-12-30, #1179). The user runs `brew install openssl@4` on the machine that runs the program.
+  - The program loads the two libraries by their full paths under `/opt/homebrew/opt/openssl@4/lib`. It uses `openssl@3` only when `openssl@4` isn't there at all. A broken installation is an error and never leads to the older version.
+  - A program that runs as root or with changed user or group IDs refuses to load them. An ordinary user can write to Homebrew's folder, and could otherwise run code with the rights of that program.
+  - Trusted roots are the ones of Homebrew's OpenSSL. A certificate marked "Never Trust" in Keychain can still be accepted.
 - **How a connection ends:**
   - When the TLS client itself reads from the socket or writes to it and that fails, the connection is over. A read that only ran into its time limit doesn't end it.
   - When the program changes a setting of the socket and that fails, the connection goes on.
@@ -60,7 +64,8 @@ Measured on 2026-12-26 and 27, with the binding written:
 ## What is given up
 
 - **One-file deployment.** An empty container image needs the two libraries and a root certificate file.
-- **macOS without an install.** Apple supplies no OpenSSL to link against (not checked against Apple's documentation), so users would install one. TLS has not run there.
+- **macOS without an install.** Users install OpenSSL with Homebrew, and restart a program that didn't find it. The other way was Apple's own TLS. Its current interface can't work on our sockets, and the older one lacks TLS 1.3 (Apple's technical note TN3151, comparison in #1179).
+- **Settings in Keychain.** OpenSSL doesn't read them on macOS.
 - **Settings that deployments use.** A program started with `-Djavax.net.ssl.trustStore=…` in `JAVA_TOOL_OPTIONS`, which is common in containers, fails at its first use of TLS until we follow that setting.
 - **OpenJDK's list of roots.** The machine's list can differ, so a server can be trusted on one and refused on the other. The status page has to list this once the client exists.
 

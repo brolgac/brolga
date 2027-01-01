@@ -370,6 +370,11 @@ pub fn fill_pipe(_read: BorrowedFd<'_>, write: BorrowedFd<'_>, room: usize) {
         .expect("fill the pipe");
 }
 
+/// Starts `openssl`, or a script that runs it.
+pub fn tls_tool(program: &str) -> Command {
+    Command::new(program)
+}
+
 /// A stream that refuses every write.
 pub fn full_stream() -> fs::File {
     fs::File::options()

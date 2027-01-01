@@ -151,6 +151,10 @@ pub fn fill_pipe(_read: BorrowedFd<'_>, _write: BorrowedFd<'_>, _room: usize) {
     unported("fill_pipe")
 }
 
+pub fn tls_tool(_program: &str) -> Command {
+    unported("tls_tool")
+}
+
 pub fn full_stream() -> fs::File {
     unported("full_stream")
 }
