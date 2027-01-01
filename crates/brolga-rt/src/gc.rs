@@ -1892,12 +1892,7 @@ fn alloc_slow(
                 collected = true;
             }
             Err(_) if !released_spares => {
-                release_empty_slabs(state, true);
-                if state.heap_max != usize::MAX {
-                    heap_limit::release_cached_slabs(state);
-                    heap_limit::trim_tables(state, size_class_for(total_size).is_some());
-                    state.sample_tables();
-                }
+                release_spares(state, size_class_for(total_size).is_some());
                 released_spares = true;
             }
             Err(refused) if in_reserve => {
@@ -3249,6 +3244,16 @@ fn trim_empty_slabs(state: &mut GcState) {
     release_empty_slabs(state, false);
 }
 
+/// Return unused backing and collector storage before the last allocation attempt.
+fn release_spares(state: &mut GcState, extra_slab: bool) {
+    release_empty_slabs(state, true);
+    if state.heap_max != usize::MAX {
+        heap_limit::release_cached_slabs(state);
+        heap_limit::trim_tables(state, extra_slab);
+        state.sample_tables();
+    }
+}
+
 fn release_empty_slabs(state: &mut GcState, all: bool) {
     if state.empty_slabs.is_null() {
         return;
@@ -4281,38 +4286,79 @@ pub fn intern_string_utf16(units: &[u16]) -> *mut JrtObjectHeader {
 
 /// Returns the interned string equal to `string`. When the table has none, `string` itself
 /// becomes the interned one, as `String.intern` requires, and nothing is allocated on the Java
-/// heap. Null with `OutOfMemoryError` pending, and the table unchanged, when the table cannot
-/// take its entry.
+/// heap. If the table cannot take the entry even after collection, returns null with
+/// `OutOfMemoryError` pending and no entry for this string.
 ///
 /// # Safety
 /// `string` must point to a valid `String`.
+#[inline]
 pub unsafe fn intern_string_object(string: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
-    // SAFETY: Caller guarantees a valid `String`; nothing below collects.
+    // SAFETY: The caller supplies a live string. No borrow of its text spans a collection.
+    let obj = with_gc(|state| unsafe { try_intern(state, string) });
+    if !obj.is_null() {
+        return obj;
+    }
+    // SAFETY: Nothing has collected since entry.
+    unsafe { retry_intern(string) }
+}
+
+/// One attempt without a collection. The caller supplies a live string.
+#[inline(always)]
+unsafe fn try_intern(state: &mut GcState, string: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
+    // SAFETY: The receiver stays alive throughout this attempt.
     let units = unsafe { string_utf16_slice(string) };
-    let obj = with_gc(|state| {
-        if let Some(map) = &state.interned_strings
-            && let Some(existing) = map.get(units)
-        {
-            return existing.string;
-        }
-        let table = state.interned_strings.get_or_insert_with(HashMap::new);
-        let mut key = Vec::new();
-        if key.try_reserve_exact(units.len()).is_err() || table.try_reserve(1).is_err() {
-            return ptr::null_mut();
-        }
-        key.extend_from_slice(units);
-        state.intern_text_bytes += heap_limit::key_bytes(&key);
-        table.insert(
-            key,
-            Interned {
-                string,
-                pinned: false,
-            },
-        );
-        string
+    if let Some(table) = &state.interned_strings
+        && let Some(existing) = table.get(units)
+    {
+        return existing.string;
+    }
+    let bytes = size_of_val(units);
+    let table = state.interned_strings.get_or_insert_with(HashMap::new);
+    if table.len() == table.capacity() && !state.reserve_intern_entry(bytes) {
+        return ptr::null_mut();
+    }
+    if !state.may_acquire(bytes) {
+        return ptr::null_mut();
+    }
+    if bytes >= SLAB_SIZE {
+        heap_limit::release_freed(state, bytes);
+    }
+    let mut key = Vec::new();
+    if key.try_reserve_exact(units.len()).is_err() {
+        return ptr::null_mut();
+    }
+    key.extend_from_slice(units);
+    state.intern_text_bytes += bytes;
+    // Charge the copy now, even when many strings arrive between samples.
+    if state.heap_max != usize::MAX {
+        state.table_bytes += bytes;
+    }
+    let table = state.interned_strings.as_mut().expect("reserved above");
+    table.insert(
+        key,
+        Interned {
+            string,
+            pinned: false,
+        },
+    );
+    string
+}
+
+/// The live receiver may have no other root. Collection can prune entries and trimming
+/// can replace the table, so retry the lookup and reservation together.
+#[cold]
+unsafe fn retry_intern(string: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
+    let entry_fp = current_frame_pointer();
+    let obj = with_gc_roots([string], |_| {
+        with_gc(|state| {
+            collect_clearing_soft_locked(state, entry_fp);
+            release_spares(state, false);
+            // SAFETY: The shadow root spans the collection and the retry.
+            unsafe { try_intern(state, string) }
+        })
     });
     if obj.is_null() {
-        throw_out_of_memory();
+        throw_out_of_memory_after_clearing();
     }
     obj
 }

@@ -34,6 +34,26 @@ impl GcState {
                     .saturating_sub(self.cushion.region_len)
     }
 
+    /// A full table needs the next bucket count unless it can reuse deleted slots.
+    /// Allow for both the extra buckets and the key before growing, then sample the
+    /// actual capacity. A refusal retries after pruning and trimming the table.
+    #[inline(never)]
+    pub(super) fn reserve_intern_entry(&mut self, bytes: usize) -> bool {
+        let table = self.interned_strings.as_ref().expect("intern table");
+        let capacity = table.capacity();
+        let old = hash_bytes::<Vec<u16>, Interned>(capacity.max(self.intern_capacity));
+        let new = hash_bytes::<Vec<u16>, Interned>((capacity * 2).max(3));
+        if !self.may_acquire(bytes + new.saturating_sub(old)) {
+            return false;
+        }
+        let table = self.interned_strings.as_mut().expect("intern table");
+        if table.try_reserve(1).is_err() {
+            return false;
+        }
+        self.sample_tables();
+        true
+    }
+
     /// Optional scratch can use the remaining budget, with a bounded allowance near a full heap.
     #[inline(never)]
     pub(super) fn mark_capacity_limit(&self) -> usize {
@@ -769,6 +789,37 @@ mod tests {
         });
         reset_runtime();
         assert_eq!(TEST_SYSTEM_GRANT.get().1, 0);
+    }
+
+    #[test]
+    fn an_intern_reservation_needs_room_for_the_buckets_and_the_key() {
+        let mut state = GcState::new_const();
+        state.interned_strings = Some(HashMap::new());
+        for capacity in [3, 7, 14, 28, 56] {
+            let before = table_bytes(&state);
+            let old = state.interned_strings.as_ref().unwrap().capacity();
+            let growth =
+                hash_bytes::<Vec<u16>, Interned>(capacity) - hash_bytes::<Vec<u16>, Interned>(old);
+            state.heap_max = before + growth + 1;
+            state.sample_tables();
+            assert!(!state.reserve_intern_entry(2));
+            assert_eq!(table_bytes(&state), before);
+            state.heap_max += 1;
+            assert!(state.reserve_intern_entry(2));
+            assert_eq!(state.table_bytes, before + growth);
+            let table = state.interned_strings.as_mut().unwrap();
+            assert_eq!(table.capacity(), capacity);
+            for i in old..capacity {
+                table.insert(
+                    vec![i as u16],
+                    Interned {
+                        string: ptr::null_mut(),
+                        pinned: false,
+                    },
+                );
+                state.intern_text_bytes += 2;
+            }
+        }
     }
 
     #[test]
