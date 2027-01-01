@@ -10,6 +10,9 @@
 //! runtime as it reaches its own object: by a call the linker may route through a veneer, and by
 //! an `adrp` and an `add`. Without that, the address of each runtime symbol would be a word in
 //! the code that the loader moves with the program.
+//!
+//! For an object for Linux, this module keeps the data back until the end, to pack the addresses
+//! in it (`packed_addresses.rs`).
 
 use cranelift_codegen::{
     Context,
@@ -32,6 +35,9 @@ use cranelift_object::{
 };
 use target_lexicon::Architecture;
 
+use super::packed_addresses::PackedAddresses;
+use crate::CompilerError;
+
 /// A relocation kept back from `cranelift-object`.
 struct PageReloc {
     /// The function that holds the instruction.
@@ -49,6 +55,8 @@ pub(super) struct ObjectFile {
     /// The relocations kept back, or `None` for a target whose relocations all go to
     /// `cranelift-object`.
     page_relocs: Option<Vec<PageReloc>>,
+    /// The addresses to pack, or `None` for a target whose loader has a packed form already.
+    addresses: Option<PackedAddresses>,
 }
 
 /// The COFF type of a relocation kind that `cranelift-object` does not write to a COFF object.
@@ -65,14 +73,22 @@ impl ObjectFile {
         let triple = inner.isa().triple();
         let keeps_back = matches!(triple.architecture, Architecture::Aarch64(_))
             && triple.binary_format == target_lexicon::BinaryFormat::Coff;
+        let elf = triple.binary_format == target_lexicon::BinaryFormat::Elf;
         Self {
             inner,
             page_relocs: keeps_back.then(Vec::new),
+            addresses: elf.then(PackedAddresses::default),
         }
     }
 
-    /// The finished object, with every relocation that was kept back.
-    pub(super) fn finish(self) -> ObjectProduct {
+    /// The finished object, with every relocation that was kept back. The addresses that come
+    /// with it are packed by [`PackedAddresses::store_distances`] once the object is written.
+    pub(super) fn finish(
+        mut self,
+    ) -> Result<(ObjectProduct, Option<PackedAddresses>), CompilerError> {
+        if let Some(addresses) = &mut self.addresses {
+            addresses.define_data(&mut self.inner)?;
+        }
         let mut product = self.inner.finish();
         assert!(
             self.page_relocs.is_none() || product.object.format() == BinaryFormat::Coff,
@@ -107,7 +123,10 @@ impl ObjectFile {
                 )
                 .expect("a COFF object takes a relocation by its own type");
         }
-        product
+        if let Some(addresses) = &self.addresses {
+            addresses.define(&mut product);
+        }
+        Ok((product, self.addresses))
     }
 }
 
@@ -154,9 +173,19 @@ impl Module for ObjectFile {
         ctrl_plane: &mut ControlPlane,
     ) -> ModuleResult<()> {
         if self.page_relocs.is_none() {
-            return self
-                .inner
-                .define_function_with_control_plane(id, ctx, ctrl_plane);
+            self.inner
+                .define_function_with_control_plane(id, ctx, ctrl_plane)?;
+            if let Some(addresses) = &mut self.addresses {
+                let compiled = ctx
+                    .compiled_code()
+                    .expect("a compiled function leaves its code in the context");
+                let relocs = compiled.buffer.relocs().iter();
+                let relocs: Vec<ModuleReloc> = relocs
+                    .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &ctx.func, id))
+                    .collect();
+                addresses.add_function(id, relocs.iter().map(|reloc| &reloc.name));
+            }
+            return Ok(());
         }
         ctx.compile(self.inner.isa(), ctrl_plane)?;
         let compiled = ctx
@@ -184,6 +213,9 @@ impl Module for ObjectFile {
         bytes: &[u8],
         relocs: &[ModuleReloc],
     ) -> ModuleResult<()> {
+        if let Some(addresses) = &mut self.addresses {
+            addresses.add_function(id, relocs.iter().map(|reloc| &reloc.name));
+        }
         let Some(page_relocs) = &mut self.page_relocs else {
             return self
                 .inner
@@ -210,6 +242,10 @@ impl Module for ObjectFile {
     }
 
     fn define_data(&mut self, id: DataId, data: &DataDescription) -> ModuleResult<()> {
+        if let Some(addresses) = &mut self.addresses {
+            addresses.add_data(id, data);
+            return Ok(());
+        }
         self.inner.define_data(id, data)
     }
 
@@ -298,7 +334,7 @@ mod tests {
         module
             .define_function_bytes(function, 4, &bytes, &relocs)
             .unwrap();
-        let written = module.finish().emit().unwrap();
+        let written = module.finish().unwrap().0.emit().unwrap();
         let file = object::File::parse(&*written).unwrap();
         let mut found = Vec::new();
         for section in file.sections() {
