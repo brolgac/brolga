@@ -32,9 +32,11 @@ public abstract class AbstractInterruptibleChannel implements Channel, Interrupt
     private static final class Operation {
         final long task = Scheduler.current();
         final AbstractInterruptibleChannel channel;
+        final AbstractSelector selector;
         Operation next;
 
-        Operation(AbstractInterruptibleChannel channel) {
+        Operation(AbstractInterruptibleChannel channel, AbstractSelector selector) {
+            this.selector = selector;
             this.channel = channel;
         }
     }
@@ -56,7 +58,18 @@ public abstract class AbstractInterruptibleChannel implements Channel, Interrupt
     }
 
     protected final void begin() {
-        Operation op = new Operation(this);
+        install(new Operation(this, null));
+    }
+
+    static void selecting(AbstractSelector selector) {
+        install(new Operation(null, selector));
+    }
+
+    static void endSelection() {
+        take(Scheduler.current());
+    }
+
+    private static void install(Operation op) {
         op.next = active;
         active = op;
         if (Scheduler.isInterrupted(op.task)) {
@@ -66,7 +79,9 @@ public abstract class AbstractInterruptibleChannel implements Channel, Interrupt
 
     public static void __jrtInterrupt(long task) {
         Operation op = take(task);
-        if (op != null) op.channel.interrupt(task);
+        if (op == null) return;
+        if (op.selector != null) op.selector.wakeup();
+        else op.channel.interrupt(task);
     }
 
     private void interrupt(long task) {

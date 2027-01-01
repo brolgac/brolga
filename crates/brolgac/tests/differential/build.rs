@@ -3855,51 +3855,25 @@ fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
     assert!(work.path().join("hello").is_file(), "the binary stays");
 }
 
-/// A program with sockets and no threads makes blocking calls, so it takes nothing of the poller
-/// from the system. One with threads does.
+/// A program with sockets and no threads makes blocking calls, so it asks the runtime for nothing of
+/// the poller. One with threads does, and only one that selects asks for the selectors.
 #[test]
 fn a_program_with_sockets_links_only_what_it_uses() {
     use object::{Object, ObjectSymbol};
 
-    // A sanitizer's runtime stands in front of the system's calls whatever the program does.
-    if super::common::under_asan() {
-        return;
-    }
-    for (class, polls, resolves) in [
+    for (class, polls, resolves, selects) in [
         // A program that only listens has no name to look up. One that connects may be given the
         // wildcard address, which it looks its own name up for.
-        ("SocketListenOnly", false, false),
-        ("SocketLoopback", false, true),
-        ("SocketThreads", true, true),
-        ("SocketStuck", true, true),
+        ("SocketListenOnly", false, false, false),
+        ("SocketLoopback", false, true, false),
+        ("SocketThreads", true, true, false),
+        ("SocketStuck", true, true, false),
+        ("SelectorKeys", true, false, true),
     ] {
         let (_classes, binaries) = javac_with_stdlib(&[fixture(&format!("{class}.java"))]);
         let dir = TempDir::new().unwrap();
-        let exe = dir.path().join(class);
-        brolgac::compile_program_to_executable_with_options(
-            &binaries,
-            class,
-            super::common::runtime_staticlib(),
-            &exe,
-            super::common::test_build(OptConfig::default()),
-            Default::default(),
-        )
-        .expect("the program builds");
-        let bytes = fs::read(&exe).unwrap();
-        let file = object::File::parse(&*bytes).expect("the binary is an object file");
-        // Mach-O puts `_` before every name, and lists what it imports among its other symbols.
-        let (prefix, poller) = match file.format() {
-            object::BinaryFormat::MachO => ("_", "_kqueue"),
-            object::BinaryFormat::Elf => ("", "epoll_create1"),
-            format => panic!("an executable has an unsupported format: {format:?}"),
-        };
-        let imports = file
-            .symbols()
-            .chain(file.dynamic_symbols())
-            .any(|symbol| symbol.is_undefined() && symbol.name() == Ok(poller));
-        assert_eq!(imports, polls, "{class}");
-        // The entry the program's own object asks the runtime for: a runtime built without
-        // optimizing keeps every entry in every binary.
+        // What the program's own object asks the runtime for: a runtime built without optimizing
+        // keeps every entry in every binary.
         let object_path = dir.path().join("program.o");
         brolgac::testing::compile_program_to_object(
             &binaries,
@@ -3911,10 +3885,23 @@ fn a_program_with_sockets_links_only_what_it_uses() {
         .expect("the program compiles");
         let bytes = fs::read(&object_path).unwrap();
         let object = object::File::parse(&*bytes).expect("an object");
-        let looks_up = object.symbols().any(|symbol| {
-            symbol.is_undefined() && symbol.name() == Ok(&format!("{prefix}jrt_names_lookup"))
-        });
-        assert_eq!(looks_up, resolves, "{class}");
+        // Mach-O puts `_` before every name.
+        let prefix = match object.format() {
+            object::BinaryFormat::MachO => "_",
+            object::BinaryFormat::Elf => "",
+            format => panic!("an object has an unsupported format: {format:?}"),
+        };
+        let asks = |name: &str| {
+            object.symbols().any(|symbol| {
+                symbol.is_undefined()
+                    && symbol
+                        .name()
+                        .is_ok_and(|n| n.strip_prefix(prefix).is_some_and(|n| n.starts_with(name)))
+            })
+        };
+        assert_eq!(asks("JRT_IO_PATHS"), polls, "{class}");
+        assert_eq!(asks("jrt_names_lookup"), resolves, "{class}");
+        assert_eq!(asks("jrt_selector_"), selects, "{class}");
     }
 }
 

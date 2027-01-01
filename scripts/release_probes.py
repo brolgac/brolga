@@ -836,7 +836,7 @@ REFUSAL_ABSENCES = {
     "Reflection": "method java/lang/Class.getDeclaredMethods",
     "Security": "method java/lang/System.getSecurityManager",
     "Serialization": "class java/io/ObjectOutputStream",
-    "Socket": "method java/nio/channels/SocketChannel.isRegistered",
+    "Socket": "method java/nio/channels/SocketChannel.open",
     "Watching": "class java/nio/file/WatchEvent$Kind",
     "ConcurrentAbsent[CyclicBarrier]": "class java/util/concurrent/CyclicBarrier",
     "ConcurrentAbsent[Phaser]": "class java/util/concurrent/Phaser",
@@ -1312,7 +1312,7 @@ def probes():
             ("Reflection", "Class.getDeclaredMethods("),
             ("Security", "System.getSecurityManager("),
             ("Serialization", "java.io.ObjectOutputStream"),
-            ("Socket", "SocketChannel.isRegistered("),
+            ("Socket", "SocketChannel.open("),
             ("Watching", "java.nio.file.WatchEvent$Kind")):
         source = f"tests/status/{name}.java" if name in {"ModuleQueries", "Rmi", "Observable"} else own(name)
         add(Refused(name, source, names=names, required_absence=REFUSAL_ABSENCES[name]))

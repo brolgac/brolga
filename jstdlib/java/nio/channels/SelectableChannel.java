@@ -10,6 +10,14 @@ public abstract class SelectableChannel extends AbstractInterruptibleChannel imp
     public abstract SelectorProvider provider();
     public abstract int validOps();
     public abstract SelectableChannel configureBlocking(boolean block) throws IOException;
+    public abstract boolean isRegistered();
+    public abstract SelectionKey keyFor(Selector sel);
+    public abstract SelectionKey register(Selector sel, int ops, Object att) throws ClosedChannelException;
+
+    public final SelectionKey register(Selector sel, int ops) throws ClosedChannelException {
+        return register(sel, ops, null);
+    }
+
     public abstract boolean isBlocking();
     public abstract Object blockingLock();
 }

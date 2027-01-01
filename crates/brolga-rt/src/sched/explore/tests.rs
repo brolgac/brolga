@@ -360,3 +360,67 @@ fn every_field_of_the_model_reaches_the_key() {
         assert_eq!(changed, expected == Key::Changes, "{name}.{field}");
     }
 }
+
+#[cfg(not(windows))]
+#[test]
+fn selector_edges_before_arm_between_query_and_park_and_after_timeout_or_reuse() {
+    use crate::poller::{Handle, Key, Source, fake::Fake, paths::selectors::Model};
+    use crate::sched::{IoWait, Next};
+
+    let on = Source {
+        handle: Handle(Key::from_bits(1)),
+        fd: 3,
+    };
+    let mut fake = Fake::default();
+    fake.arrive(on.fd, &[1]);
+    fake.watch(on);
+    let mut key = Model::armed(on);
+    assert!(key.check(true));
+    key.deliver(fake.take_edges(), |_| panic!("not parked"));
+    assert!(key.check(true));
+
+    for late in [false, true] {
+        let mut world = World::new();
+        let main = Target::Live(0);
+        let task = world.target(main);
+        let mut fake = Fake::default();
+        fake.watch(on);
+        let mut key = Model::armed(on);
+        assert!(!key.check(false));
+        if !late {
+            fake.arrive(on.fd, &[1]);
+        }
+        key.waiter(Some(task));
+        world.apply(Op::IoBlock(IoWait::Platform, Span::Short));
+        assert_eq!(world.apply(Op::Schedule), Some(Next::Idle(Some(1))));
+        if late {
+            world.apply(Op::Advance);
+            assert_eq!(world.apply(Op::Schedule), Some(Next::Run(task)));
+            key.waiter(None);
+            fake.arrive(on.fd, &[1]);
+        }
+        key.deliver(fake.take_edges(), |woken| {
+            assert!(!late);
+            assert_eq!(woken, task);
+            world.apply(Op::IoReady(main));
+        });
+        if !late {
+            assert_eq!(world.apply(Op::Schedule), Some(Next::Run(task)));
+            key.waiter(None);
+        }
+        assert!(key.check(true));
+
+        fake.arrive(on.fd, &[2]);
+        fake.retire(on.fd);
+        let reused = Source {
+            handle: Handle(Key::from_bits((1 << 32) | 1)),
+            ..on
+        };
+        fake.watch(reused);
+        let mut new = Model::armed(reused);
+        assert!(!new.check(false));
+        new.waiter(Some(task));
+        new.deliver(fake.take_edges(), |_| panic!("stale generation"));
+        assert!(!new.check(true));
+    }
+}

@@ -40,7 +40,7 @@ class HeapLoop {
 }
 NON_USERS = ["Hello", *CONTROLS, "StackTraces", "ScopedValueThreads", "BufferViewModes",
              "ForeignArrays", "SocketLoopback", "SocketThreads", "relay.RelayThreads",
-             "Charsets", "TlsClient"]
+             "Charsets", "TlsClient", "ChannelModes", "ChannelEcho", "ChannelModeThreads"]
 FACTORIES = {"ClientOpen": "java.nio.channels.SocketChannel.open()",
              "ListenerOpen": "java.nio.channels.ServerSocketChannel.open()",
              "ProviderClient": "java.nio.channels.spi.SelectorProvider.provider().openSocketChannel()",

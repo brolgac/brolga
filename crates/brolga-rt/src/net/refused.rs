@@ -24,6 +24,11 @@ type Array = *mut JrtObjectHeader;
 
 refuse! {
     jrt_set_io_paths(*const u8);
+    jrt_selector_create() -> i64;
+    jrt_selector_release(i64);
+    jrt_selector_interest(i64, i64, i32) -> i32;
+    jrt_selector_wakeup(i64);
+    jrt_selector_query(i64, Array, i64) -> i32;
     jrt_net_iov_max() -> i32;
     jrt_net_connect_now(i64, Array, i32, i32) -> i32;
     jrt_net_finish_connect(i64) -> i32;

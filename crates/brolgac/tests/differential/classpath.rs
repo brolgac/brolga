@@ -6551,9 +6551,10 @@ fn a_versioned_entry_has_two_names_and_one_copy() {
 
 #[test]
 fn tcp_channel_provider_service_cannot_be_ignored() {
+    // Explanation example: a service file listing a provider produces a warning.
     let tmp = TempDir::new().expect("temp dir");
     let work = tmp.path();
-    let source = fixtures_dir().join("ChannelProvider.java");
+    let source = fixtures_dir().join("findings/ChannelProvider.java");
     run_tool(
         work,
         "javac",
@@ -6561,16 +6562,64 @@ fn tcp_channel_provider_service_cannot_be_ignored() {
     );
     let services = work.join("classes/META-INF/services");
     fs::create_dir_all(&services).expect("services dir");
+    let other = work.join("Other.java");
+    fs::write(
+        &other,
+        "class Other {
+        static Object unused() throws Exception { return java.nio.channels.Selector.open(); }
+        public static void main(String[] a) {}
+    }
+    class Open {
+        public static void main(String[] a) throws Exception { Other.unused(); }
+    }
+    class Client {
+        public static void main(String[] a) throws Exception { java.nio.channels.SocketChannel.open(); }
+    }
+    class Listener {
+        public static void main(String[] a) throws Exception { java.nio.channels.ServerSocketChannel.open(); }
+    }",
+    )
+    .expect("write callers");
+    run_tool(work, "javac", &["-d", "classes", "Other.java"]);
     for listing in ["# no provider\n", "missing.Provider\n", "bad name\n"] {
         fs::write(
             services.join("java.nio.channels.spi.SelectorProvider"),
             listing,
         )
         .expect("service file");
-        let expected = java_classpath(work, "classes", "ChannelProvider");
-        assert_eq!(
-            compile_and_run_classpath(work, "classes", Some("ChannelProvider")),
-            expected
-        );
+        let listed = !listing.starts_with('#');
+        for entry in ["ChannelProvider", "Open", "Client", "Listener", "Other"] {
+            let check = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+                .current_dir(work)
+                .arg("--stdlib")
+                .arg(stdlib_dir())
+                .args([
+                    "--check",
+                    "--format=json",
+                    "-cp",
+                    "classes",
+                    "--main",
+                    entry,
+                ])
+                .output()
+                .expect("check provider requests");
+            let json = String::from_utf8(check.stdout).expect("JSON");
+            let refused = listed && entry != "Other";
+            assert_eq!(
+                check.status.code(),
+                Some(if refused { 3 } else { 0 }),
+                "{entry} {json}"
+            );
+            if listed || entry == "ChannelProvider" {
+                assert!(json.contains("CustomSelectorProvider"), "{entry} {json}");
+            }
+        }
+        if !listed {
+            let expected = java_classpath(work, "classes", "ChannelProvider");
+            assert_eq!(
+                compile_and_run_classpath(work, "classes", Some("ChannelProvider")),
+                expected
+            );
+        }
     }
 }

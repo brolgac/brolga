@@ -74,9 +74,9 @@ impl Watcher for Epoll {
         assert_eq!(deleted, 0, "a watched descriptor is open");
     }
 
-    fn take(&mut self, news: &mut dyn FnMut(u64, Directions)) {
+    fn take(&mut self, news: &mut dyn FnMut(u64, Directions)) -> bool {
         // SAFETY: All zeroes is an `epoll_event`.
-        let mut ready: [libc::epoll_event; 64] = unsafe { mem::zeroed() };
+        let mut ready: [libc::epoll_event; Self::BATCH] = unsafe { mem::zeroed() };
         // SAFETY: The array holds as many entries as it is said to.
         let count = unsafe {
             libc::epoll_wait(
@@ -98,5 +98,6 @@ impl Watcher for Epoll {
                 },
             );
         }
+        count == ready.len()
     }
 }

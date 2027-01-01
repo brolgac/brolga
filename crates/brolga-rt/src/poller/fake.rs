@@ -41,6 +41,10 @@ struct Op {
 #[derive(Default)]
 pub(crate) struct Fake {
     ops: Table<Op>,
+    #[cfg(not(windows))]
+    watched: BTreeMap<RawFd, super::Handle>,
+    #[cfg(not(windows))]
+    edges: Vec<super::Handle>,
     pub(crate) starts: usize,
     pub(crate) finishes: usize,
     pub(crate) cancels: usize,
@@ -82,7 +86,31 @@ impl Fake {
             .map(|(key, _)| OpId(key))
     }
 
+    #[cfg(not(windows))]
+    pub(crate) fn watch(&mut self, on: Source) {
+        self.watched.insert(on.fd, on.handle);
+        if self.incoming.get(&on.fd).is_some_and(|q| !q.is_empty()) {
+            self.edges.push(on.handle);
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn retire(&mut self, fd: RawFd) {
+        self.watched.remove(&fd);
+        self.incoming.remove(&fd);
+        // A queued edge can outlive the descriptor.
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn take_edges(&mut self) -> Vec<super::Handle> {
+        std::mem::take(&mut self.edges)
+    }
+
     fn ready(&mut self, fd: RawFd, direction: Direction) {
+        #[cfg(not(windows))]
+        if let Some(&handle) = self.watched.get(&fd) {
+            self.edges.push(handle);
+        }
         if let Some(op) = self.waiting(fd, direction) {
             self.events.push(Event::Progress(op));
         }

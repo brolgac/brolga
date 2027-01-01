@@ -13,6 +13,9 @@ pub const SERVICE_TABLE: &str = "brolga/internal/ServiceTable";
 /// `System.LoggerFinder` provider.
 pub const LISTED_LOGGER_FINDER: &str = "brolga/internal/ListedLoggerFinder";
 
+/// Marker checked where the default selector provider is initialized.
+pub const LISTED_SELECTOR_PROVIDER: &str = "brolga/internal/ListedSelectorProvider";
+
 /// The service whose provider the JVM's `System.getLogger` logs through, as an internal name.
 pub const LOGGER_FINDER: &str = "java/lang/System$LoggerFinder";
 

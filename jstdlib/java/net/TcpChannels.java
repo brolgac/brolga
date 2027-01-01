@@ -130,6 +130,8 @@ final class TcpChannels {
             return view;
         }
 
+        protected long __jrtSocket() { return endpoint.handle.channelToken(); }
+
         protected void implCloseSelectableChannel() throws IOException {
             endpoint.close();
         }
@@ -144,6 +146,7 @@ final class TcpChannels {
                 checkOpen(this);
                 endpoint.bind(address);
                 endpoint.handle.listen(backlog > 0 ? backlog : ServerSocket.BACKLOG);
+                __jrtStateChanged();
                 return this;
             }
         }
@@ -286,6 +289,8 @@ final class TcpChannels {
             return view;
         }
 
+        protected long __jrtSocket() { return endpoint.handle.channelToken(); }
+
         protected void implCloseSelectableChannel() throws IOException {
             endpoint.close();
         }
@@ -396,11 +401,13 @@ final class TcpChannels {
                     } else if (!endpoint.handle.startConnect(target)) {
                         peer = target;
                         pending = true;
+                        __jrtStateChanged();
                         return false;
                     }
                     endpoint.readLocal();
                     peer = target;
                     pending = false;
+                    __jrtStateChanged();
                     return true;
                 } finally {
                     if (block) end(peer != null && !pending);
@@ -425,6 +432,7 @@ final class TcpChannels {
             if (!inputEnded) {
                 endpoint.handle.channelShutdown(false);
                 inputEnded = true;
+                __jrtStateChanged();
             }
             return this;
         }
@@ -434,6 +442,7 @@ final class TcpChannels {
             if (!outputEnded) {
                 endpoint.handle.channelShutdown(true);
                 outputEnded = true;
+                __jrtStateChanged();
             }
             return this;
         }

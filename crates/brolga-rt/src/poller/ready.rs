@@ -64,7 +64,9 @@ pub(crate) trait Watcher: Sized {
     fn unwatch(&mut self, fd: RawFd, directions: Directions);
 
     /// Gives, without waiting, each token there is news of and the directions it is for.
-    fn take(&mut self, news: &mut dyn FnMut(u64, Directions));
+    /// Returns whether the batch filled, so more events may be pending.
+    fn take(&mut self, news: &mut dyn FnMut(u64, Directions)) -> bool;
+    const BATCH: usize = 64;
 }
 
 enum Work {
@@ -214,14 +216,19 @@ impl<W: Watcher> Ready<W> {
     }
 
     /// Takes the events that are there.
-    fn collect(&mut self, events: &mut Vec<Event>) {
+    fn collect(
+        &mut self,
+        events: &mut Vec<Event>,
+        mut observe: impl FnMut(Handle, Directions),
+    ) -> bool {
         let mut helped = false;
-        self.watcher.take(&mut |token, ready| {
+        let full = self.watcher.take(&mut |token, ready| {
             if token == HELPERS {
                 helped = true;
                 return;
             }
             let handle = Handle(super::Key::from_bits(token.cast_signed()));
+            observe(handle, ready);
             let Some(watch) = self.watched.get(&handle) else {
                 return;
             };
@@ -235,6 +242,7 @@ impl<W: Watcher> Ready<W> {
         if helped {
             self.helpers_done(events);
         }
+        full
     }
 
     fn helpers_done(&mut self, events: &mut Vec<Event>) {
@@ -373,6 +381,17 @@ impl<W: Watcher> Backend for Ready<W> {
     }
 
     fn wait(&mut self, until: Option<Nanos>, events: &mut Vec<Event>) {
+        self.observe(until, events, |_, _| {});
+    }
+}
+
+impl<W: Watcher> Ready<W> {
+    pub(super) fn observe(
+        &mut self,
+        until: Option<Nanos>,
+        events: &mut Vec<Event>,
+        observer: impl FnMut(Handle, Directions),
+    ) -> bool {
         if until.is_none_or(|until| until > Monotonic.now()) {
             // The watcher's descriptor is readable while it has events, so the wait that every
             // other wait of the runtime makes, which takes the signals atomically, serves.
@@ -389,7 +408,70 @@ impl<W: Watcher> Backend for Ready<W> {
             });
             events.extend(signal.map(|signal| Event::Signal(i32::from(signal))));
         }
-        self.collect(events);
+        self.collect(events, observer)
+    }
+}
+
+impl<W: Watcher> Ready<W> {
+    pub(super) fn descriptor(&self) -> RawFd {
+        self.watcher.fd()
+    }
+
+    // Install both filters once. Undo only what this attempt added on failure.
+    pub(super) fn arm(&mut self, on: Source) -> Result<Directions, Errno> {
+        let before = self
+            .watched
+            .get(&on.handle)
+            .map(|w| w.watched)
+            .unwrap_or_default();
+        let mut installed = before;
+        for direction in [Direction::In, Direction::Out] {
+            if !installed.has(direction) {
+                match self
+                    .watcher
+                    .watch(on.fd, direction, on.handle.0.to_bits().cast_unsigned())
+                {
+                    Ok(added) => {
+                        installed.input |= added.input;
+                        installed.output |= added.output;
+                    }
+                    Err(error) => {
+                        if installed != before {
+                            self.watcher.unwatch(
+                                on.fd,
+                                Directions {
+                                    input: installed.input && !before.input,
+                                    output: installed.output && !before.output,
+                                },
+                            );
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        self.watched.entry(on.handle).or_default().watched = installed;
+        Ok(before)
+    }
+
+    pub(super) fn disarm(&mut self, on: Source, before: Directions) {
+        let watch = self.watched.get_mut(&on.handle).expect("armed socket");
+        if watch.input.is_some() || watch.output.is_some() {
+            return;
+        }
+        if before == Directions::default() {
+            let current = self.watched.remove(&on.handle).expect("armed socket");
+            self.watcher.unwatch(on.fd, current.watched);
+        } else if before != watch.watched {
+            self.watcher.unwatch(
+                on.fd,
+                Directions {
+                    input: !before.input,
+                    output: !before.output,
+                },
+            );
+            watch.watched = before;
+        }
     }
 }
 
@@ -505,8 +587,8 @@ mod tests {
         fn unwatch(&mut self, fd: RawFd, directions: Directions) {
             self.inner.unwatch(fd, directions);
         }
-        fn take(&mut self, news: &mut dyn FnMut(u64, Directions)) {
-            self.inner.take(news);
+        fn take(&mut self, news: &mut dyn FnMut(u64, Directions)) -> bool {
+            self.inner.take(news)
         }
     }
 
@@ -724,6 +806,29 @@ mod tests {
     }
 
     #[test]
+    fn selector_edges_also_reach_the_blocked_call() {
+        let (mut poller, _lock) = backend();
+        let (near, mut peer) = pair();
+        let mut bytes = [0; 1];
+        let on = source(1, &near);
+        let previous = poller.arm(on).unwrap();
+        let op = pending(poller.start(on, Request::Read(buffer(&mut bytes))));
+        peer.write_all(&[41]).unwrap();
+        readable_or_writable(on.fd, libc::POLLIN);
+        let mut seen = false;
+        let mut events = Vec::new();
+        poller.observe(Some(0), &mut events, |handle, directions| {
+            seen |= handle == on.handle && directions.input;
+        });
+        assert!(seen);
+        assert!(events.contains(&Event::Progress(op)));
+        poller.disarm(on, previous);
+        assert!(matches!(poller.finish(op), Some(Ok(Output::Count(1)))));
+        assert_eq!(bytes, [41]);
+        poller.forget(on);
+    }
+
+    #[test]
     fn a_read_that_found_nothing_is_told_of_the_data() {
         let (mut poller, _lock) = backend();
         let (near, mut peer) = pair();
@@ -878,7 +983,7 @@ mod tests {
 
     /// Watches one direction at a time, as `kqueue` does, and keeps what was asked.
     #[derive(Default)]
-    struct OneWay(Vec<(&'static str, Directions)>);
+    struct OneWay(Vec<(&'static str, Directions)>, bool);
 
     impl Watcher for OneWay {
         fn new() -> Result<Self, Errno> {
@@ -890,6 +995,9 @@ mod tests {
         }
 
         fn watch(&mut self, _: RawFd, direction: Direction, _: u64) -> Result<Directions, Errno> {
+            if self.1 && direction == Direction::Out {
+                return Err(libc::ENOMEM);
+            }
             let added = Directions {
                 input: direction == Direction::In,
                 output: direction == Direction::Out,
@@ -906,7 +1014,30 @@ mod tests {
             self.0.push(("unwatch", directions));
         }
 
-        fn take(&mut self, _: &mut dyn FnMut(u64, Directions)) {}
+        fn take(&mut self, _: &mut dyn FnMut(u64, Directions)) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn selector_rolls_back_only_the_filter_it_installed() {
+        let (near, _peer) = pair();
+        let mut ready = Ready::with(OneWay(Vec::new(), true));
+        let on = source(1, &near);
+        let input = Directions {
+            input: true,
+            output: false,
+        };
+        assert_eq!(ready.arm(on), Err(libc::ENOMEM));
+        assert_eq!(ready.watcher.0, [("watch", input), ("unwatch", input)]);
+        assert!(ready.watched.is_empty());
+        let mut bytes = [0];
+        let op = pending(ready.start(on, Request::Read(buffer(&mut bytes))));
+        assert_eq!(ready.arm(on), Err(libc::ENOMEM));
+        assert_eq!(ready.watcher.0.len(), 3);
+        assert_eq!(ready.cancel(op), Cancel::Now);
+        ready.forget(on);
+        assert_eq!(ready.watcher.0[3], ("unwatch", input));
     }
 
     #[test]

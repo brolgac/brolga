@@ -15,6 +15,10 @@ public abstract class SelectorProvider {
     }
 
     private static final class Builtin extends SelectorProvider {
+        public AbstractSelector openSelector() throws IOException {
+            return new SocketSelector(this);
+        }
+
         public SocketChannel openSocketChannel() throws IOException {
             return Socket.__jrtOpenChannel(this);
         }
@@ -41,6 +45,7 @@ public abstract class SelectorProvider {
 
     public static SelectorProvider provider() { return Default.INSTANCE; }
 
+    public abstract AbstractSelector openSelector() throws IOException;
     public abstract ServerSocketChannel openServerSocketChannel() throws IOException;
     public abstract SocketChannel openSocketChannel() throws IOException;
 }

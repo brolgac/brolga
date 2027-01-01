@@ -29,8 +29,8 @@ use brolga_frontend::{
     Finding, FindingKind, FindingLocation, ProvidesRemedy, is_jdk_class,
     services::{
         CLASS_PATH_PROVIDERS, HOOKED_SERVICES, LISTED_LOGGER_FINDER, LISTED_PROVIDERS,
-        LOAD_DESCRIPTORS, LOGGER_FINDER, PROVIDER_HOOKS, SERVICE_LOADER, SERVICE_TABLE,
-        table_method,
+        LISTED_SELECTOR_PROVIDER, LOAD_DESCRIPTORS, LOGGER_FINDER, PROVIDER_HOOKS, SERVICE_LOADER,
+        SERVICE_TABLE, table_method,
     },
 };
 use ristretto_classfile::{
@@ -158,7 +158,7 @@ pub fn plan(
     unloadable: &Unloadable,
 ) -> Result<ServicePlan, CompilerError> {
     let mut services = candidate_services(program);
-    let findings = match provider {
+    let mut findings = match provider {
         Some(provider) => unread_provides(program, stdlib, &services, provider)?,
         None => Vec::new(),
     };
@@ -174,7 +174,24 @@ pub fn plan(
             .map(|service| service.replace('/', "."))
             .collect();
         let mut files = provider.service_files(&names)?;
-        selector_listed = names_a_provider(&files.pop().expect("a list for each name"));
+        for file in files.pop().expect("a list for each name") {
+            if names_a_provider(std::slice::from_ref(&file)) {
+                selector_listed = true;
+                findings.push(Finding::ignored(
+                    FindingKind::CustomSelectorProvider { service_file: true },
+                    FindingLocation {
+                        class: file.origin,
+                        method_name: String::new(),
+                        method_descriptor: String::new(),
+                        bytecode_offset: None,
+                        line: None,
+                    },
+                ));
+            }
+        }
+        if selector_listed {
+            marker.push(Builder::new(LISTED_SELECTOR_PROVIDER, &[])?.finish()?);
+        }
         if names_a_provider(&files.pop().expect("a list for each name")) {
             marker.push(Builder::new(LISTED_LOGGER_FINDER, &[])?.finish()?);
         }

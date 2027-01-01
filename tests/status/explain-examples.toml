@@ -113,3 +113,9 @@ page = "MethodLookupReference"
 file = "crates/brolgac/tests/check_mode.rs"
 test = "a_lookup_of_an_unnamed_class_is_a_finding"
 assertion = "MethodLookupReference"
+
+[[example]]
+page = "CustomSelectorProvider"
+file = "crates/brolgac/tests/differential/classpath.rs"
+test = "tcp_channel_provider_service_cannot_be_ignored"
+assertion = "CustomSelectorProvider"
