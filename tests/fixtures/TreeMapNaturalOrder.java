@@ -181,12 +181,12 @@ public class TreeMapNaturalOrder {
         changes.put("replaces", m -> m.replaceAll((k, v) -> v + "!"));
         changes.put("asks", m -> m.get(new Acting(10)));
         changes.forEach((what, change) -> {
-            // A put whose compareTo clears the map is left out: here the entries come back, and on
-            // a JVM the map stays empty.
-            if (what.equals("clears") && op.startsWith("put")) {
-                return;
-            }
             for (int n : new int[] {1, 3}) {
+                // Left to TreeMapChangingDifferences: after a clear() here a put stores its key,
+                // where the JVM's map stays empty, and a view's size() is 0.
+                if (what.equals("clears") && (op.startsWith("put") || op.equals("headMap") && n == 3)) {
+                    continue;
+                }
                 var m = acting();
                 failAt = n;
                 during = () -> change.accept(m);

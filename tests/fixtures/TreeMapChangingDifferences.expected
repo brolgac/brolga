@@ -1,0 +1,72 @@
+put of a removed key: null, 7 {20=v20, 40=v40, 60=x, 80=v80, 100=v100, 120=v120, 140=v140}
+remove of a removed key: null, 6 {20=v20, 40=v40, 80=v80, 100=v100, 120=v120, 140=v140}
+remove of a removed root: null, 6 {20=v20, 40=v40, 60=v60, 100=v100, 120=v120, 140=v140}
+entrySet remove of a removed entry: false, 6 {20=v20, 40=v40, 80=v80, 100=v100, 120=v120, 140=v140}
+put beside a removed key: null, 7 {20=v20, 50=x, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+put over a key whose predecessor is removed: v60, 6 {20=v20, 60=x, 80=v80, 100=v100, 120=v120, 140=v140}
+set range clear: [60, 80, 100, 120, 140], 5 {60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+put during clear: null, 1 {50=x}
+put of a present key during clear: null, 1 {60=x}
+compute during clear: x, 1 {50=x}
+remove during clear and put: null, 1 {5=c}
+view size during clear: 0, 0 {}
+put beside the only key, removed: null, 1 {90=x}
+first put: null, 2 {5=x, 7=c}
+first put of the same key: c, 1 {5=x}
+always, put new: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, put present: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, putIfAbsent: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, computeIfAbsent: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, computeIfPresent: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, compute: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, merge: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, replace: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, replace of a value: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, remove: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, remove of a pair: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, entrySet contains: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, entrySet remove: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, keySet remove: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, putAll: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view put: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view remove: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view size: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view iterator: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view clear: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view removeAll: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view retainAll: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view removeIf: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view values remove: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view pollFirst: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, view pollLast: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+always, descending view pollFirst: CME, 7 {20=v20, 40=v40, 60=v60, 80=v80, 100=v100, 120=v120, 140=v140}
+natural order, put during clear at 1: null, size 1 [30=x]
+natural order, put during clear at 3: null, size 1 [30=x]
+natural order, view size during clear: 0, size 0 []
+cleared during put 60: null, size 1 [60=x]
+cleared during put 40: null, size 1 [40=x]
+cleared during putIfAbsent 60: null, size 1 [60=x]
+cleared during computeIfAbsent 60: x, size 1 [60=x]
+cleared during computeIfPresent 60: null, size 0 []
+cleared during compute 60: x, size 1 [60=x]
+cleared during merge 60: x, size 1 [60=x]
+cleared during replace 60: null, size 0 []
+cleared during replace of a value 60: false, size 0 []
+cleared during compute 70: x, size 1 [70=x]
+cleared during merge 70: x, size 1 [70=x]
+cleared during merge to nothing 70: x, size 1 [70=x]
+cleared during replace of a value 70: false, size 0 []
+head pollFirst, put 1 at 2: 1=c, size 15 [10 20 30 40 50 60 70=null 80 90 100 110 120 130 140 150]
+head keys pollFirst, put 1 at 2: 1, size 15 [10 20 30 40 50 60 70=null 80 90 100 110 120 130 140 150]
+head clear, put 1 at 2: null, size 9 [70=null 80 90 100 110 120 130 140 150]
+head retainAll, put 1 at 2: true, size 10 [40 70=null 80 90 100 110 120 130 140 150]
+head size, put 1 at 2: 7, size 16 [1=c 10 20 30 40 50 60 70=null 80 90 100 110 120 130 140 150]
+head clear, put 1 at 6: null, size 9 [70=null 80 90 100 110 120 130 140 150]
+head retainAll, put 1 at 6: true, size 10 [40 70=null 80 90 100 110 120 130 140 150]
+head size, put 1 at 6: 7, size 16 [1=c 10 20 30 40 50 60 70=null 80 90 100 110 120 130 140 150]
+tail pollLast, put 200 at 2: 200=c, size 15 [10 20 30 40 50 60 70=null 80 90 100 110 120 130 140 150]
+tail put, remove root at 6: null, size 15 [10 20 30 40 50 60 70=null 85=x 90 100 110 120 130 140 150]
+tail compute, remove root at 6: x, size 15 [10 20 30 40 50 60 70=null 85=x 90 100 110 120 130 140 150]
+tail merge, remove root at 6: x, size 15 [10 20 30 40 50 60 70=null 85=x 90 100 110 120 130 140 150]
+putAll, put above at 9: null, size 17 [10 20 30 40 50 60 65=a 66=b 70=null 80 90 100 110 120 130 140 150]
+always, set add and remove: CME CME, [20, 40, 60, 80, 100, 120, 140]
