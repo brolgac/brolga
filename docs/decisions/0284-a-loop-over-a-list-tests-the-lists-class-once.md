@@ -57,7 +57,7 @@ snakeyaml grows by 12 KB (0.3%), and the other three stay the same size.
 ## What is given up
 
 - A loop that runs only a few times gains less, because the test and the first round come on top. That wasn't measured.
-- `for (Object o : list)` doesn't change. It calls an iterator, and `hasNext` and `next` don't ask to be copied.
+- `for (Object o : list)` doesn't change here. It calls an iterator. Decision 0288 covers small loops of that kind.
 
 ## What would reopen it
 

@@ -60,7 +60,7 @@ use crate::opt::{
     unwrap_upcast,
 };
 
-const MAX_CALLEE_OPS: usize = 45;
+pub(super) const MAX_CALLEE_OPS: usize = 45;
 const MAX_CALLEE_BLOCKS: usize = 8;
 /// The callee limits for a method that calls nothing, at a site that runs often.
 const MAX_OFTEN_LEAF_OPS: usize = 50;

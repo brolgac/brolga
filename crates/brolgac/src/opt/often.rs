@@ -116,7 +116,7 @@ impl Sites {
 }
 
 /// Whether the function `sym` comes from code outside the library.
-fn is_user_code(provenance: &OpProvenance<'_>, sym: &str) -> bool {
+pub(super) fn is_user_code(provenance: &OpProvenance<'_>, sym: &str) -> bool {
     provenance
         .func_methods
         .get(sym)

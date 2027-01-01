@@ -46,6 +46,7 @@ use crate::opt::{
 /// constructors become pure field stores eligible for inlining and scalar replacement.
 /// Each call left dispatched is recorded in `log` with the reason. With `only`, the pass looks at
 /// the functions of these names, and what `log` says about the others stays.
+/// With `guess_iterators`, a polymorphic iterator call can get a guarded loop copy before inlining.
 #[allow(
     clippy::too_many_arguments,
     reason = "The module, the facts about receivers and the logs the pass writes."
@@ -60,6 +61,7 @@ pub fn run_cha_devirt(
     provenance: &mut OpProvenance<'_>,
     log: &mut DecisionLog,
     only: Option<&FxHashSet<String>>,
+    guess_iterators: bool,
 ) -> usize {
     if only.is_none() {
         log.begin_devirt();
@@ -91,8 +93,11 @@ pub fn run_cha_devirt(
     // instantiated classes and the compiled functions do not change.
     let mut dispatch: FxHashMap<Asked, Result<String, DevirtBlocker>> = FxHashMap::default();
 
+    // The first pass alone has both ordinary inline rounds ahead of it.
+    let guess_iterators = guess_iterators && instantiated.contains(super::guess::ARRAY_LIST);
     for func in funcs {
         let mut dropped_check = false;
+        let mut has_iterator = false;
         let blocks: Vec<_> = func.get_region(ctx).deref(ctx).iter(ctx).collect();
         for bb in blocks {
             // Erasing `Object.<init>` may erase the check after it, so the walk leaves checks out.
@@ -223,6 +228,7 @@ pub fn run_cha_devirt(
                         match decision {
                             Ok(impl_owner) => (impl_owner, was_nonnull),
                             Err(blocker) => {
+                                has_iterator |= name == "iterator";
                                 log.devirt(op_ptr, || blocker);
                                 continue;
                             }
@@ -250,6 +256,10 @@ pub fn run_cha_devirt(
         }
         if dropped_check {
             erase_unreachable_blocks(ctx, func);
+        }
+        if has_iterator && guess_iterators {
+            devirtualized +=
+                super::guess::iterator_loop(ctx, func, metadata, &defined_funcs, provenance, log);
         }
     }
 

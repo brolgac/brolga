@@ -13,8 +13,12 @@
 //! classes, test it on entry instead. Each match runs a copy with those calls made direct.
 //! Only the class is invariant. The calls and their checks stay where they were in the loop.
 //!
-//! Bounds: at most [`MAX_TESTS`] guesses for the deepest calls. Only original loops are visited,
-//! at most [`MAX_TESTS`] bodies are scanned for copying, and [`MAX_COPIED_OPS`] bounds the copies.
+//! Before ordinary inlining, an iterator loop instead gets a copy with its factory call.
+//! An exact ArrayList takes the copy. Its factory body tells the next round the cursor class.
+//! At most one loop in a small program method gets a copy of at most 20 operations.
+//!
+//! The later pass makes at most [`MAX_TESTS`] guesses for the deepest calls. It visits only
+//! original loops, scans at most [`MAX_TESTS`] bodies and copies at most [`MAX_COPIED_OPS`].
 //! After loop discovery the work is linear in the caller's size.
 
 use std::{cmp::Reverse, collections::BTreeMap};
@@ -22,8 +26,8 @@ use std::{cmp::Reverse, collections::BTreeMap};
 use brolga_frontend::{
     ProgramMetadata,
     java_dialect::{
-        JavaBrOp, JavaCondBrOp, JavaHasClassOp, JavaInvokeInterfaceOp, JavaInvokeVirtualOp,
-        inline_requested,
+        JavaBrOp, JavaCheckReceiverOp, JavaCondBrOp, JavaHasClassOp, JavaInvokeInterfaceOp,
+        JavaInvokeVirtualOp, inline_requested,
     },
 };
 use pliron::{
@@ -35,7 +39,7 @@ use pliron::{
         ops::{FuncOp, ModuleOp},
     },
     context::{Context, Ptr},
-    linked_list::ContainsLinkedList,
+    linked_list::{ContainsLinkedList, LinkedList},
     op::Op,
     operation::Operation,
     r#type::Typed,
@@ -48,7 +52,7 @@ use crate::opt::{
     decisions::DecisionLog,
     domtree::{DomTree, NaturalLoop},
     inline,
-    often::Often,
+    often::{Often, is_user_code},
     peel,
 };
 
@@ -64,6 +68,11 @@ const MAX_CLASSES: usize = 2;
 /// As in peeling, count work without proof checks. Large loops spend less on the tests.
 const MAX_LOOP_OPS: usize = 40;
 const MAX_COPIED_OPS: usize = 160;
+
+/// Each copy brings a factory and two cursor calls for the ordinary inliner to take.
+const MAX_ITERATOR_LOOP_OPS: usize = 20;
+
+pub(super) const ARRAY_LIST: &str = "java/util/ArrayList";
 
 struct Guess<'a> {
     block: Ptr<BasicBlock>,
@@ -204,6 +213,152 @@ struct CallerLoops<'a> {
     func: FuncOp,
     dom: &'a DomTree,
     loops: Vec<NaturalLoop>,
+}
+
+/// Copy one small innermost loop including the call that makes its iterator. The first inline
+/// round exposes the allocation and the second can take the cursor calls.
+pub(super) fn iterator_loop(
+    ctx: &mut Context,
+    func: FuncOp,
+    metadata: &ProgramMetadata,
+    defined: &FxHashSet<String>,
+    provenance: &mut OpProvenance<'_>,
+    log: &mut DecisionLog,
+) -> usize {
+    // Reserve room for the factory, its constructor and both loop calls in the inline rounds.
+    let sym = func.get_symbol_name(ctx).to_string();
+    if !is_user_code(provenance, &sym)
+        || inline::count_func_ops(ctx, func, true) > inline::MAX_CALLEE_OPS
+    {
+        return 0;
+    }
+    let dom = DomTree::build(ctx, func);
+    let loops = dom.loops_by_header();
+    let headers: FxHashSet<_> = loops.iter().map(|(header, _)| *header).collect();
+    for (header, body) in loops {
+        if header == dom.entry
+            || body.len() > MAX_ITERATOR_LOOP_OPS
+            || body.iter().any(|&bb| bb != header && headers.contains(&bb))
+        {
+            continue;
+        }
+        let Some(factory) = iterator_factory(ctx, &dom, header, &body) else {
+            continue;
+        };
+        let Factory {
+            before,
+            call,
+            branch,
+        } = factory;
+        let iterator = call.deref(ctx).get_result(0);
+        let mut blocks: Vec<_> = dom
+            .rpo
+            .iter()
+            .copied()
+            .filter(|b| body.contains(b))
+            .collect();
+        let size: usize = blocks.iter().map(|&b| peel::work(ctx, b)).sum();
+        // Count the factory and the branch to the loop.
+        if size + 2 > MAX_ITERATOR_LOOP_OPS
+            || !walked_in(ctx, iterator, &body)
+            || peel::values_escape(ctx, &blocks, &body)
+        {
+            continue;
+        }
+        if cha::declarer_for_class(ctx, call, ARRAY_LIST, metadata, defined).is_none() {
+            continue;
+        }
+
+        // Keep the interface check with the call so a match can prove it redundant.
+        let other = BasicBlock::new(ctx, None, vec![]);
+        other.insert_after(ctx, before);
+        let check = call
+            .deref(ctx)
+            .get_prev()
+            .filter(|&op| Operation::is_op::<JavaCheckReceiverOp>(op, ctx));
+        for op in check.into_iter().chain([call, branch]) {
+            op.unlink(ctx);
+            op.insert_at_back(other, ctx);
+        }
+        blocks.insert(0, other);
+        let mapping = peel::copy_blocks(ctx, func, &blocks, provenance, log);
+        let copy = mapping.lookup_op(call).expect("the factory was copied");
+        cha::devirtualize_for_class(ctx, copy, ARRAY_LIST, true, metadata, defined, provenance)
+            .expect("the class says which method runs");
+        let matched = mapping
+            .lookup_block(other)
+            .expect("the factory block was copied");
+        branch_on_class(ctx, call, ARRAY_LIST, before, matched, other, provenance);
+        return 1;
+    }
+    0
+}
+
+/// A straight-line entry, with no handler covering the call.
+struct Factory {
+    before: Ptr<BasicBlock>,
+    call: Ptr<Operation>,
+    branch: Ptr<Operation>,
+}
+
+fn iterator_factory(
+    ctx: &Context,
+    dom: &DomTree,
+    header: Ptr<BasicBlock>,
+    body: &FxHashSet<Ptr<BasicBlock>>,
+) -> Option<Factory> {
+    let mut incoming = dom
+        .preds(header)
+        .iter()
+        .copied()
+        .filter(|bb| !body.contains(bb));
+    let before = incoming.next()?;
+    if incoming.next().is_some() {
+        return None;
+    }
+    let branch = before
+        .deref(ctx)
+        .get_tail()
+        .expect("a predecessor has a terminator");
+    Operation::get_op::<JavaBrOp>(branch, ctx)?;
+    let call = branch.deref(ctx).get_prev()?;
+    let factory = Operation::get_op::<JavaInvokeInterfaceOp>(call, ctx)?;
+    (factory.name(ctx) == "iterator" && factory.descriptor(ctx) == "()Ljava/util/Iterator;")
+        .then_some(Factory {
+            before,
+            call,
+            branch,
+        })
+}
+
+/// The cursor may only be read in the loop. An outside use would need a join of both results.
+fn walked_in(ctx: &Context, iterator: Value, body: &FxHashSet<Ptr<BasicBlock>>) -> bool {
+    let (mut more, mut next) = (false, false);
+    for usage in iterator.uses(ctx) {
+        let op = usage.user_op();
+        let block = op
+            .deref(ctx)
+            .get_parent_block()
+            .expect("a use is in a block");
+        if !body.contains(&block) {
+            return false;
+        }
+        if Operation::is_op::<JavaCheckReceiverOp>(op, ctx) {
+            continue;
+        }
+        let Some(call) = Operation::get_op::<JavaInvokeInterfaceOp>(op, ctx) else {
+            return false;
+        };
+        if inline::is_in_try(ctx, op) {
+            return false;
+        }
+        match call.name(ctx).as_str() {
+            "hasNext" if call.descriptor(ctx) == "()Z" => more = true,
+            "next" if call.descriptor(ctx) == "()Ljava/lang/Object;" => next = true,
+            _ => return false,
+        }
+    }
+    more && next
 }
 
 /// Takes the guesses shared at loop entry out of `found`. Returns the number of tests made.

@@ -513,6 +513,7 @@ pub fn optimize_java_module(
             provenance,
             log,
             None,
+            config.inline,
         );
         verify_pass(ctx, module, config, Pass::Devirtualize)?;
     }
@@ -603,6 +604,7 @@ pub fn optimize_java_module(
                     provenance,
                     log,
                     only,
+                    false,
                 );
                 verify_pass(ctx, module, config, Pass::Devirtualize)?;
             }
@@ -1800,6 +1802,7 @@ mod tests {
             &mut provenance,
             &mut DecisionLog::off(),
             None,
+            false,
         );
         verify_op(&module, ctx).unwrap();
         devirt
