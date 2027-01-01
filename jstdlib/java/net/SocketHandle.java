@@ -70,8 +70,9 @@ final class SocketHandle {
     }
 
     /** A channel returns at first progress. Wait for just one byte when the send queue is full. */
-    int send(byte[] bytes, int offset, int length) throws IOException {
-        int n = NativeSockets.send(handle(), bytes, offset, length, onVirtualThread());
+    int send(byte[] bytes, int offset, int length, boolean block) throws IOException {
+        int n = block ? NativeSockets.send(handle(), bytes, offset, length, onVirtualThread())
+                : NativeSockets.sendNow(handle(), bytes, offset, length, false);
         if (n < 0) throw failure(n, "Write timed out");
         return n;
     }
@@ -182,7 +183,26 @@ final class SocketHandle {
                 handle(), to.address, port, scope(to), timeout, onVirtualThread());
         spent = result < 0;
         reached = !spent;
-        boolean waited = timeout > 0 || onVirtualThread();
+        checkConnect(result, timeout > 0 || onVirtualThread());
+    }
+
+    boolean startConnect(InetSocketAddress to) throws IOException {
+        InetAddress target = to.getAddress();
+        checkFamily(target);
+        return channelResult(NativeSockets.connectNow(handle(), target.address, to.getPort(), scope(target)));
+    }
+
+    boolean finishConnect() throws IOException {
+        return channelResult(NativeSockets.finishConnect(handle()));
+    }
+
+    private boolean channelResult(int result) throws IOException {
+        if (result == NativeSockets.WOULD_BLOCK) return false;
+        checkConnect(result, false);
+        return true;
+    }
+
+    private void checkConnect(int result, boolean waited) throws IOException {
         if (result == -NativeSockets.ECONNREFUSED && waited) {
             // The message says more with a time limit or on a virtual thread (probe `Refused`).
             throw new ConnectException(NativeFiles.message(-result) + " (connect failed)");
@@ -246,6 +266,18 @@ final class SocketHandle {
         return result;
     }
 
+    long acceptNow(byte[] address, int[] out) throws IOException {
+        long result = NativeSockets.acceptNow(handle(), address, out);
+        if (result < 0 && result != NativeSockets.WOULD_BLOCK) {
+            throw failure((int) result, "Accept timed out");
+        }
+        return result;
+    }
+
+    int readNow(byte[] buffer, int offset, int length) throws SocketException {
+        return NativeSockets.readNow(handle(), buffer, offset, length);
+    }
+
     int read(byte[] buffer, int offset, int length, int timeout) throws SocketException {
         return NativeSockets.read(handle(), buffer, offset, length, timeout, onVirtualThread());
     }
@@ -267,6 +299,14 @@ final class SocketHandle {
         if (handle != NONE) {
             NativeSockets.writeNow(handle, buffer, 0, length);
         }
+    }
+
+    /** Tries one urgent byte without waiting for room in the send queue. */
+    void urgentNow(byte data) throws IOException {
+        int n = NativeSockets.sendNow(handle(), new byte[]{data}, 0, 1, true);
+        // A full queue cannot defer the urgent byte (probe Urgent).
+        if (n == 0) throw new IOException("Socket buffer full");
+        if (n < 0) throw new IOException(NativeFiles.message(-n));
     }
 
     /** Sends one urgent byte. What the system says of a failure is a plain exception. */

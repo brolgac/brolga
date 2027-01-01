@@ -692,6 +692,125 @@ pub extern "C" fn jrt_net_half_close(handle: i64, output: i32) -> i32 {
     0
 }
 
+/// A non-blocking channel attempt that needs another try, distinct from EOF and errors.
+const WOULD_BLOCK: i32 = -10_004;
+
+/// Starts a connection once. An unfinished one belongs to the channel until finish or close.
+///
+/// # Safety
+///
+/// `bytes` must be a live address array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_net_connect_now(
+    handle: i64,
+    bytes: *mut JrtObjectHeader,
+    port: i32,
+    scope: i32,
+) -> i32 {
+    let (on, dual) = match find(handle) {
+        Ok(found) => found,
+        Err(code) => return code,
+    };
+    // SAFETY: The caller supplies the address bytes.
+    let target = unsafe { address(bytes, port, scope, dual) };
+    match sys::connect(on.fd, target) {
+        Err(libc::EINPROGRESS) => WOULD_BLOCK,
+        result => status(result),
+    }
+}
+
+/// Only the channel finishing a pending connection may consume its error.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_net_finish_connect(handle: i64) -> i32 {
+    match find(handle) {
+        Ok((on, _)) => sys::connect_result(on.fd).map_or(WOULD_BLOCK, status),
+        Err(code) => code,
+    }
+}
+
+/// Takes a queued peer, retaining non-blocking system calls even for a blocking child.
+///
+/// # Safety
+///
+/// `bytes` and `out` must be live arrays for a peer address as in [`jrt_net_accept`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_net_accept_now(
+    handle: i64,
+    bytes: *mut JrtObjectHeader,
+    out: *mut JrtObjectHeader,
+) -> i64 {
+    let (on, dual) = match find(handle) {
+        Ok(found) => found,
+        Err(code) => return i64::from(code),
+    };
+    // Skip discarded peers without waiting. Only an empty queue gives would-block.
+    let accepted = sys::accept_loop(|| Ok(()), || sys::accept(on.fd, true), false, |error| error);
+    match accepted {
+        Ok((fd, peer)) => {
+            // SAFETY: The caller supplies both arrays and no switch occurs.
+            unsafe { store(peer, bytes, out) };
+            insert(Socket { fd, dual })
+        }
+        Err(libc::EAGAIN) => i64::from(WOULD_BLOCK),
+        Err(error) => i64::from(failed(error)),
+    }
+}
+
+/// Reads once. Zero means EOF.
+///
+/// # Safety
+///
+/// `buf` must be a live byte array with a nonempty range at `off` of length `len`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_net_channel_read_now(
+    handle: i64,
+    buf: *mut JrtObjectHeader,
+    off: i32,
+    len: i32,
+) -> i32 {
+    let on = match find(handle) {
+        Ok((on, _)) => on,
+        Err(code) => return code,
+    };
+    // SAFETY: The caller supplies the array and no switch occurs during the receive.
+    let result = unsafe {
+        let into = range(buf, off, len);
+        sys::receive(on.fd, into.as_ptr(), into.len())
+    };
+    match result {
+        Ok(count) => i32::try_from(count).expect("at most len"),
+        Err(libc::EAGAIN) => WOULD_BLOCK,
+        Err(error) => failed(error),
+    }
+}
+
+/// Sends one prefix, zero if the queue is full.
+///
+/// # Safety
+///
+/// `buf` must be a live byte array with a nonempty range at `off` of length `len`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_net_channel_send_now(
+    handle: i64,
+    buf: *mut JrtObjectHeader,
+    off: i32,
+    len: i32,
+    urgent: i32,
+) -> i32 {
+    let on = match find(handle) {
+        Ok((on, _)) => on,
+        Err(code) => return code,
+    };
+    let flags = if urgent == 0 { 0 } else { libc::MSG_OOB };
+    // SAFETY: The caller supplies the range and no Java code runs during the send.
+    let bytes = unsafe { range(buf, off, len).bytes(0) };
+    match sys::send(on.fd, bytes, flags) {
+        Ok(count) => i32::try_from(count).expect("at most len"),
+        Err(libc::EAGAIN) => 0,
+        Err(error) => failed(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

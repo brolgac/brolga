@@ -312,5 +312,6 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0279](0279-decompressing-uses-zlib-rs.md) | The engine behind `Inflater`, gzip and zip reading is zlib-rs, in memory that the Java heap owns (issue 1150) | Adopted |
 | [0280](0280-an-https-server-without-a-key-refuses-every-client.md) | An HTTPS server without a key refuses every client, and anonymous cipher suites are not supported (issue 1243) | Adopted |
 | [0281](0281-a-program-fills-in-its-own-table-addresses.md) | A program for Linux fills in the addresses in its own tables when it starts, which makes it 6% to 12% smaller (issue 1034) | Adopted |
+| [0283](0283-the-mode-of-a-channel-is-kept-in-java.md) | The blocking mode of a channel is kept in Java, and the socket itself never blocks (issue 106) | Adopted |
 | [0282](0282-a-program-can-read-the-annotations-of-a-class.md) | The methods of `Class` that read annotations work for every class and annotation; reading one annotation does not initialize the enums of the others, and annotations on members stay not planned (issue 1273) | Adopted |
 | [0284](0284-a-loop-over-a-list-tests-the-lists-class-once.md) | A loop over a list tests the list's class once, before the loop, and runs a copy made for `ArrayList` or `List.of` (issue 1253) | Adopted |

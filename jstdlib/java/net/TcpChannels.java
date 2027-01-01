@@ -33,6 +33,13 @@ final class TcpChannels {
         if (!channel.isOpen()) throw new ClosedChannelException();
     }
 
+    // Under the direction gate, take one snapshot and give peers a turn on immediate attempts.
+    private static boolean operationBlocks(SelectableChannel channel) {
+        boolean block = channel.isBlocking();
+        if (!block) Thread.yield();
+        return block;
+    }
+
     private static void checkOption(NetworkChannel channel, SocketOption<?> option) {
         if (!channel.supportedOptions().contains(Objects.requireNonNull(option))) {
             throw new UnsupportedOperationException("'" + option + "' not supported");
@@ -157,26 +164,38 @@ final class TcpChannels {
             return this;
         }
 
+        protected void implConfigureBlocking(boolean block) throws IOException {
+            synchronized (accepting) {
+                checkOpen(this);
+            }
+        }
+
         public SocketChannel accept() throws IOException {
             return accept(0);
         }
 
         SocketChannel accept(int timeout) throws IOException {
             synchronized (accepting) {
+                boolean block = operationBlocks(this);
                 checkOpen(this);
                 if (endpoint.local == null) throw new NotYetBoundException();
+                // A timed socket accept requires blocking mode even with a queued peer (ChannelModes).
+                if (!block && timeout != 0) throw new IllegalBlockingModeException();
                 byte[] bytes = new byte[Inet6Address.BYTES];
                 int[] info = new int[3];
                 SocketHandle accepted = new SocketHandle();
                 try {
                     boolean done = false;
-                    begin();
+                    if (block) begin();
                     try {
                         checkOpen(this);
-                        accepted.adopt(endpoint.handle.accept(timeout, bytes, info));
+                        long handle = block ? endpoint.handle.accept(timeout, bytes, info)
+                                : endpoint.handle.acceptNow(bytes, info);
+                        if (handle == NativeSockets.WOULD_BLOCK) return null;
+                        accepted.adopt(handle);
                         done = true;
                     } finally {
-                        end(done);
+                        if (block) end(done);
                     }
                     Endpoint child = new Endpoint(accepted);
                     child.readLocal();
@@ -223,7 +242,9 @@ final class TcpChannels {
         public Socket accept() throws IOException {
             checkOpen(listener);
             if (!isBound()) throw new SocketException("Socket is not bound yet");
-            return listener.accept(getSoTimeout()).socket();
+            SocketChannel accepted = listener.accept(getSoTimeout());
+            if (accepted == null) throw new IllegalBlockingModeException();
+            return accepted.socket();
         }
 
         public Set<SocketOption<?>> supportedOptions() { return listener.supportedOptions(); }
@@ -246,7 +267,9 @@ final class TcpChannels {
         private final Endpoint endpoint;
         private final Object reading = new Object();
         private final Object writing = new Object();
+        // The remote address is visible while the connection is pending (ChannelModes).
         private InetSocketAddress peer;
+        private boolean pending;
         private boolean inputEnded;
         private boolean outputEnded;
         private boolean reset;
@@ -297,64 +320,104 @@ final class TcpChannels {
             synchronized (reading) {
                 synchronized (writing) {
                     checkOpen(this);
+                    if (pending) throw new ConnectionPendingException();
                     endpoint.bind(at);
                     return this;
                 }
             }
         }
 
-        public boolean isConnected() { return isOpen() && peer != null; }
-        public boolean isConnectionPending() { return false; }
+        // System sockets stay non-blocking. Drain both directions before publishing the mode.
+        protected void implConfigureBlocking(boolean block) throws IOException {
+            synchronized (reading) {
+                synchronized (writing) {
+                    checkOpen(this);
+                }
+            }
+        }
+
+        public boolean isConnected() { return isOpen() && peer != null && !pending; }
+        public boolean isConnectionPending() { return isOpen() && pending; }
 
         public boolean finishConnect() throws IOException {
             synchronized (reading) {
                 synchronized (writing) {
+                    boolean block = operationBlocks(this);
                     checkOpen(this);
                     if (peer == null) throw new NoConnectionPendingException();
-                    return true;
+                    return !pending || establish(peer, 0, block);
                 }
             }
         }
 
         public boolean connect(SocketAddress remote) throws IOException {
-            connect(internet(Objects.requireNonNull(remote)), 0);
-            return true;
+            return connect(internet(Objects.requireNonNull(remote)), 0, false);
         }
 
-        void connect(InetSocketAddress to, int timeout) throws IOException {
+        boolean connect(InetSocketAddress to, int timeout, boolean socket) throws IOException {
             synchronized (reading) {
                 synchronized (writing) {
+                    boolean block = operationBlocks(this);
+                    if (socket) {
+                        if (!block) throw new IllegalBlockingModeException();
+                        if (!isOpen()) throw new AsynchronousCloseException();
+                        if (isConnected()) throw new SocketException("Already connected");
+                    }
                     checkOpen(this);
+                    if (pending) throw new ConnectionPendingException();
                     if (peer != null) throw new AlreadyConnectedException();
                     InetAddress target = to.getAddress();
                     if (target.isAnyLocalAddress()) {
                         target = InetAddress.ofLiteral(target instanceof Inet6Address ? "::1" : "127.0.0.1");
                     }
-                    try {
-                        begin();
-                        try {
-                            checkOpen(this);
-                            endpoint.handle.connect(target, to.getPort(), timeout);
-                            endpoint.readLocal();
-                            peer = new InetSocketAddress(target, to.getPort());
-                        } finally {
-                            end(peer != null);
-                        }
-                    } catch (IOException failed) {
-                        try {
-                            close();
-                        } catch (IOException closing) {
-                            failed.addSuppressed(closing);
-                        }
-                        throw failed;
-                    }
+                    return establish(new InetSocketAddress(target, to.getPort()), timeout, block);
                 }
+            }
+        }
+
+        private boolean establish(InetSocketAddress target, int timeout, boolean block) throws IOException {
+            try {
+                if (block) begin();
+                try {
+                    checkOpen(this);
+                    if (pending) {
+                        while (!endpoint.handle.finishConnect()) {
+                            if (!block) return false;
+                            // Only a mode change can require waiting on an already started connect.
+                            try {
+                                Thread.sleep(1);
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                            }
+                            checkOpen(this);
+                        }
+                    } else if (block) {
+                        endpoint.handle.connect(target.getAddress(), target.getPort(), timeout);
+                    } else if (!endpoint.handle.startConnect(target)) {
+                        peer = target;
+                        pending = true;
+                        return false;
+                    }
+                    endpoint.readLocal();
+                    peer = target;
+                    pending = false;
+                    return true;
+                } finally {
+                    if (block) end(peer != null && !pending);
+                }
+            } catch (IOException failed) {
+                try {
+                    close();
+                } catch (IOException closing) {
+                    failed.addSuppressed(closing);
+                }
+                throw failed;
             }
         }
 
         private void connected() throws ClosedChannelException {
             checkOpen(this);
-            if (peer == null) throw new NotYetConnectedException();
+            if (peer == null || pending) throw new NotYetConnectedException();
         }
 
         public SocketChannel shutdownInput() throws IOException {
@@ -378,9 +441,10 @@ final class TcpChannels {
         public int read(ByteBuffer dst) throws IOException {
             Objects.requireNonNull(dst);
             synchronized (reading) {
+                boolean block = operationBlocks(this);
                 connected();
                 if (dst.isReadOnly()) throw new IllegalArgumentException("Read-only buffer");
-                int count = receive(dst.array(), dst.arrayOffset() + dst.position(), dst.remaining(), 0);
+                int count = receive(dst.array(), dst.arrayOffset() + dst.position(), dst.remaining(), 0, block);
                 if (count > 0) dst.position(dst.position() + count);
                 return count;
             }
@@ -389,17 +453,19 @@ final class TcpChannels {
         public int write(ByteBuffer src) throws IOException {
             Objects.requireNonNull(src);
             synchronized (writing) {
-                return (int) send(new Spans(new ByteBuffer[]{src}, 0, 1, true));
+                boolean block = operationBlocks(this);
+                return (int) send(new Spans(new ByteBuffer[]{src}, 0, 1, true), block);
             }
         }
 
         public long read(ByteBuffer[] buffers, int offset, int length) throws IOException {
             Objects.checkFromIndexSize(offset, length, buffers.length);
             synchronized (reading) {
+                boolean block = operationBlocks(this);
                 connected();
                 Spans spans = new Spans(buffers, offset, length, false);
                 byte[] bytes = spans.scratch();
-                int count = receive(bytes, 0, bytes.length, 0);
+                int count = receive(bytes, 0, bytes.length, 0, block);
                 if (count > 0) spans.advance(count, bytes);
                 return count;
             }
@@ -408,21 +474,24 @@ final class TcpChannels {
         public long write(ByteBuffer[] buffers, int offset, int length) throws IOException {
             Objects.checkFromIndexSize(offset, length, buffers.length);
             synchronized (writing) {
+                boolean block = operationBlocks(this);
                 connected();
-                return send(new Spans(buffers, offset, length, true));
+                return send(new Spans(buffers, offset, length, true), block);
             }
         }
 
-        private int receive(byte[] bytes, int offset, int length, int timeout) throws IOException {
+        private int receive(byte[] bytes, int offset, int length, int timeout, boolean block) throws IOException {
             connected();
             int count = 0;
-            begin();
+            if (block) begin();
             try {
                 checkOpen(this);
                 if (inputEnded) return -1;
                 if (length == 0) return 0;
                 if (reset) throw new SocketException("Connection reset");
-                count = endpoint.handle.read(bytes, offset, length, timeout);
+                count = block ? endpoint.handle.read(bytes, offset, length, timeout)
+                        : endpoint.handle.readNow(bytes, offset, length);
+                if (count == NativeSockets.WOULD_BLOCK) return 0;
                 if (count == -NativeSockets.ECONNRESET) {
                     reset = true;
                     throw new SocketException("Connection reset");
@@ -430,21 +499,21 @@ final class TcpChannels {
                 if (count < 0) throw endpoint.handle.failure(count, "Read timed out");
                 return count == 0 ? -1 : count;
             } finally {
-                end(count > 0);
+                if (block) end(count > 0);
             }
         }
 
-        private long send(Spans spans) throws IOException {
+        private long send(Spans spans, boolean block) throws IOException {
             connected();
-            begin();
+            if (block) begin();
             try {
                 checkOpen(this);
                 if (outputEnded) throw new AsynchronousCloseException();
-                boolean oneAttempt = Thread.currentThread().isVirtual();
+                boolean oneAttempt = !block || Thread.currentThread().isVirtual();
                 while (spans.sent < spans.total) {
                     int count;
                     try {
-                        count = spans.send(endpoint.handle);
+                        count = spans.send(endpoint.handle, block);
                     } catch (SocketException failed) {
                         if (spans.sent != 0) break;
                         if (outputEnded) throw new AsynchronousCloseException();
@@ -455,22 +524,24 @@ final class TcpChannels {
                 }
                 return spans.sent;
             } finally {
-                end(spans.sent > 0);
+                if (block) end(spans.sent > 0);
             }
         }
 
         void urgent(byte data) throws IOException {
             synchronized (writing) {
+                boolean block = operationBlocks(this);
                 connected();
                 boolean done = false;
-                begin();
+                if (block) begin();
                 try {
                     checkOpen(this);
                     if (outputEnded) throw new AsynchronousCloseException();
-                    endpoint.handle.urgent(data);
+                    if (block) endpoint.handle.urgent(data);
+                    else endpoint.handle.urgentNow(data);
                     done = true;
                 } finally {
-                    end(done);
+                    if (block) end(done);
                 }
             }
         }
@@ -478,6 +549,7 @@ final class TcpChannels {
         void writeFully(byte[] bytes, int offset, int length) throws IOException {
             synchronized (writing) {
                 connected();
+                if (!isBlocking()) throw new IllegalBlockingModeException();
                 boolean done = false;
                 begin();
                 try {
@@ -527,10 +599,10 @@ final class TcpChannels {
             return new byte[(int) Math.min(total, 65536)];
         }
 
-        int send(SocketHandle handle) throws IOException {
+        int send(SocketHandle handle, boolean block) throws IOException {
             ByteBuffer head = buffers[first];
             if (first + 1 == used && head.hasArray()) {
-                return handle.send(head.array(), head.arrayOffset() + starts[first], sizes[first]);
+                return handle.send(head.array(), head.arrayOffset() + starts[first], sizes[first], block);
             }
             if (staging == null) staging = scratch();
             int at = 0;
@@ -539,7 +611,7 @@ final class TcpChannels {
                 buffers[i].get(starts[i], staging, at, n);
                 at += n;
             }
-            return handle.send(staging, 0, at);
+            return handle.send(staging, 0, at, block);
         }
 
         void advance(int count, byte[] received) {
@@ -602,6 +674,7 @@ final class TcpChannels {
 
         public void bind(SocketAddress at) throws IOException {
             checkOpen(connection);
+            if (connection.isConnectionPending()) throw new ConnectionPendingException();
             if (isBound()) throw new SocketException("Already bound");
             connection.bind(SocketHandle.localEnd(at));
         }
@@ -615,13 +688,12 @@ final class TcpChannels {
             if (!(address instanceof InetSocketAddress to)) {
                 throw new SocketException("Unsupported address type");
             }
-            if (!connection.isOpen()) throw new AsynchronousCloseException();
-            if (isConnected()) throw new SocketException("Already connected");
             if (to.isUnresolved()) {
+                if (isConnected()) throw new SocketException("Already connected");
                 close();
                 throw new UnknownHostException(to.toString());
             }
-            connection.connect(to, timeout);
+            connection.connect(to, timeout, true);
         }
 
         private void checkConnection() throws SocketException {
@@ -666,7 +738,9 @@ final class TcpChannels {
                     if (length == 0) return 0;
                     synchronized (connection.reading) {
                         checkOpen(connection);
-                        return connection.receive(bytes, offset, length, getSoTimeout());
+                        boolean block = connection.isBlocking();
+                        if (!block) throw new IllegalBlockingModeException();
+                        return connection.receive(bytes, offset, length, getSoTimeout(), block);
                     }
                 }
 

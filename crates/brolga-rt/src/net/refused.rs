@@ -25,6 +25,11 @@ type Array = *mut JrtObjectHeader;
 refuse! {
     jrt_set_io_paths(*const u8);
     jrt_net_iov_max() -> i32;
+    jrt_net_connect_now(i64, Array, i32, i32) -> i32;
+    jrt_net_finish_connect(i64) -> i32;
+    jrt_net_accept_now(i64, Array, Array) -> i64;
+    jrt_net_channel_read_now(i64, Array, i32, i32) -> i32;
+    jrt_net_channel_send_now(i64, Array, i32, i32, i32) -> i32;
     jrt_net_channel_send(i64, Array, i32, i32, i32) -> i32;
     jrt_net_open(i32) -> i64;
     jrt_net_urgent(i64, Array, i32) -> i32;

@@ -685,9 +685,9 @@ size = "L"
 library_issues = [51, 106]
 issue_by = { "java/nio/channels/SocketChannel" = 106, "java/nio/channels/ServerSocketChannel" = 106, "java/nio/channels/SelectableChannel" = 106, "java/nio/channels/spi/AbstractSelectableChannel" = 106, "java/nio/channels/spi/SelectorProvider" = 106, "java/nio/channels/Selector" = 106, "java/nio/channels/SelectionKey" = 106 }
 decision = "0153"
-note = "Blocking TCP channels use heap buffers and share the connection with their socket views. A half-close wakes the waiting reader or writer on that side and leaves the other direction usable. Both platform and virtual threads can interrupt a transfer or accept. Only the built-in provider and the no-argument factories work. Non-blocking mode, selection, file and seekable channels and `ByteBuffer.allocateDirect` are missing."
-fixtures = ["ChannelEcho", "ChannelConnect", "ChannelVectors", "ChannelEnds", "ChannelSocketErrors", "ChannelInterrupt", "ChannelWaits", "ClosedSockets"]
-probes = [{ file = "SocketChannels", finding = { type = "UnresolvedMethod", owner = "java/nio/channels/SocketChannel", name = "configureBlocking" } }, { file = "NioChannels", finding = { type = "UnresolvedMethod", owner = "java/nio/ByteBuffer", name = "allocateDirect" } }]
+note = "Blocking and non-blocking TCP channels use heap buffers and share the connection with their socket views. A half-close wakes the waiting reader or writer on that side and leaves the other direction usable. Both platform and virtual threads can interrupt a transfer or accept. Only the built-in provider and the no-argument factories work. A connection started in non-blocking mode can finish in either mode. Selection, file and seekable channels and `ByteBuffer.allocateDirect` are missing."
+fixtures = ["ChannelModes", "ChannelModeThreads", "ChannelPollingProxy", "ChannelEcho", "ChannelConnect", "ChannelVectors", "ChannelEnds", "ChannelSocketErrors", "ChannelInterrupt", "ChannelWaits", "ClosedSockets"]
+probes = [{ file = "SocketChannels", finding = { type = "UnresolvedMethod", owner = "java/nio/channels/SocketChannel", name = "isRegistered" } }, { file = "NioChannels", finding = { type = "UnresolvedMethod", owner = "java/nio/ByteBuffer", name = "allocateDirect" } }]
 
 [[runtime]]
 covers = { packages = ["java/sql", "javax/sql"], members = ["java/sql/DriverManager.getConnection"] }

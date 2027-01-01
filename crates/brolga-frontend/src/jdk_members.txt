@@ -445,7 +445,6 @@ java/net/URLConnection getPermission ()Ljava/security/Permission; virtual public
 java/net/http/HttpClient newWebSocketBuilder ()Ljava/net/http/WebSocket$Builder; virtual public
 java/net/http/HttpClient$Builder localAddress (Ljava/net/InetAddress;)Ljava/net/http/HttpClient$Builder; virtual public
 java/nio/ByteBuffer allocateDirect (I)Ljava/nio/ByteBuffer; static public
-java/nio/channels/SelectableChannel configureBlocking (Z)Ljava/nio/channels/SelectableChannel; virtual public
 java/nio/channels/SelectableChannel isRegistered ()Z virtual public
 java/nio/channels/SelectableChannel keyFor (Ljava/nio/channels/Selector;)Ljava/nio/channels/SelectionKey; virtual public
 java/nio/channels/SelectableChannel register (Ljava/nio/channels/Selector;I)Ljava/nio/channels/SelectionKey; virtual public
@@ -453,8 +452,6 @@ java/nio/channels/SelectableChannel register (Ljava/nio/channels/Selector;ILjava
 java/nio/channels/ServerSocketChannel open (Ljava/net/ProtocolFamily;)Ljava/nio/channels/ServerSocketChannel; static public
 java/nio/channels/SocketChannel open (Ljava/net/ProtocolFamily;)Ljava/nio/channels/SocketChannel; static public
 java/nio/channels/SocketChannel open (Ljava/net/SocketAddress;)Ljava/nio/channels/SocketChannel; static public
-java/nio/channels/spi/AbstractSelectableChannel configureBlocking (Z)Ljava/nio/channels/SelectableChannel; virtual public
-java/nio/channels/spi/AbstractSelectableChannel implConfigureBlocking (Z)V virtual protected
 java/nio/channels/spi/AbstractSelectableChannel isRegistered ()Z virtual public
 java/nio/channels/spi/AbstractSelectableChannel keyFor (Ljava/nio/channels/Selector;)Ljava/nio/channels/SelectionKey; virtual public
 java/nio/channels/spi/AbstractSelectableChannel register (Ljava/nio/channels/Selector;ILjava/lang/Object;)Ljava/nio/channels/SelectionKey; virtual public
