@@ -5,11 +5,11 @@ import java.net.InetSocketAddress;
 import java.util.ServiceConfigurationError;
 
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsServer;
 
 import brolga.internal.ClassPathProviders;
 import brolga.internal.httpserver.Provider;
 
-/** There is no TLS server, so no {@code createHttpsServer}. */
 public abstract class HttpServerProvider {
     private static final String PROPERTY = "com.sun.net.httpserver.HttpServerProvider";
 
@@ -18,6 +18,9 @@ public abstract class HttpServerProvider {
     protected HttpServerProvider() {}
 
     public abstract HttpServer createHttpServer(InetSocketAddress addr, int backlog)
+            throws IOException;
+
+    public abstract HttpsServer createHttpsServer(InetSocketAddress addr, int backlog)
             throws IOException;
 
     public static synchronized HttpServerProvider provider() {

@@ -13,8 +13,9 @@ use brolgac::OptConfig;
 
 use super::super::common::{
     Invocation, IrText, assert_class_dir_parity_with_library, assert_class_dir_success_in,
-    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
-    fixtures_dir, javac_with_stdlib, runtime_staticlib, stdlib_classes, workspace_root,
+    assert_fixture_parity_all_modes, collect_files_with_ext, compile_java_stages,
+    compile_program_to_executable_with_opts, fixtures_dir, javac_with_stdlib, runtime_staticlib,
+    stdlib_classes, workspace_root,
 };
 use crate::platform::on_linux;
 
@@ -371,6 +372,14 @@ fn tls_only_binds_before_connect_when_given_a_local_endpoint() {
 fn tls_sockets_answer_every_method_in_every_state_as_their_transport_does() {
     against_peers("TlsSurface", "failure-server.py");
     against_peers("TlsSurfaceRules", "failure-server.py");
+}
+
+#[test]
+fn the_https_server_refuses_the_jdks_own_tls_client() {
+    if on_linux("needs a macOS port: TLS has not run there") {
+        let suppression = tls_lsan_options("lsan.supp");
+        assert_fixture_parity_all_modes("HttpsServerClients", &[("LSAN_OPTIONS", &suppression)]);
+    }
 }
 
 #[test]

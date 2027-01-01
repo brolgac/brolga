@@ -4,10 +4,7 @@ import java.util.Objects;
 
 import javax.net.ssl.SSLContext;
 
-/**
- * Chooses the TLS parameters of each connection of an {@link HttpsServer}. The library has no such
- * server, so only a program's own code calls {@link #configure}.
- */
+/** Chooses the TLS parameters of each connection of an {@link HttpsServer}. */
 public class HttpsConfigurator {
     private final SSLContext context;
 

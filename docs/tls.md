@@ -80,7 +80,8 @@ The tests are in `crates/brolgac/tests/`. TLS has run on Linux only.
 | ALPN, and so HTTP/2 | Not offered | `tls_sockets_report_no_application_protocol_as_the_jvm_does` |
 | A certificate of the client's | Not sent. A server that asks for one and does without is reached | `tls_checks_chains_names_protocols_and_record_ends` |
 | `trustStore`, `keyStore` and the other settings the client does not follow | The first use of TLS fails and names the setting | `tls_refuses_each_setting_it_does_not_follow_at_first_use` |
-| A TLS server | Does not build ([#1103](https://github.com/brolgac/brolga/issues/1103)) | `making_a_tls_server_is_a_finding` |
+| A TLS server that can complete a handshake | No. A program cannot give a server a key ([#1103](https://github.com/brolgac/brolga/issues/1103)), and `SSLServerSocketFactory` does not build | `no_program_can_give_a_tls_server_a_key` |
+| `HttpsServer` | Builds and refuses every client, as a JVM's does with the default context. With `javax.net.ssl.keyStore` set, which gives a JVM's a key, it throws | `the_https_server_gives_up_slow_clients_and_says_that_it_has_no_key` |
 
 ## The library
 

@@ -551,10 +551,15 @@ const LATE_INTERFACES: &[&str] = &[
     "java/lang/reflect/Member",
 ];
 
-/// The library class that takes its subtype ids, with its subclasses, apart from every other
+/// The library classes that take their subtype ids, with their subclasses, apart from every other
 /// class's, so that a program that names none of them numbers its classes and arrays as if the
-/// library lacked them.
-pub const LATE_CLASS: &str = "java/lang/reflect/AccessibleObject";
+/// library lacked them. A class keeps its ids only while the ones before it do, so a new one goes
+/// at the end.
+pub const LATE_CLASSES: &[&str] = &[
+    "java/lang/reflect/AccessibleObject",
+    "java/lang/Module",
+    "java/lang/ModuleLayer",
+];
 
 /// The interfaces every array type implements (JLS 10.8).
 pub const ARRAY_INTERFACES: &[&str] = &["java/lang/Cloneable", "java/io/Serializable"];

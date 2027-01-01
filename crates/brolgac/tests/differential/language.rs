@@ -2293,6 +2293,11 @@ fn modifier_reads_every_bit_as_the_jvm_does() {
 }
 
 #[test]
+fn module_layers_and_their_modules_answer_as_on_openjdk() {
+    assert_fixture_parity_all_modes("ModuleLayers", &[]);
+}
+
+#[test]
 fn class_objects_report_what_their_classes_declare() {
     assert_fixture_parity_all_modes("ClassKinds", &[]);
 }

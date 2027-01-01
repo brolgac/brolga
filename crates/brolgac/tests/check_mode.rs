@@ -467,10 +467,48 @@ fn members_left_out_of_the_reflect_type_interfaces_are_findings() {
     );
 }
 
-/// The class library has no TLS server, so everything that would make one is a finding.
+/// The HTTPS server refuses every client because a program has no way to give it a key.
 #[test]
-fn making_a_tls_server_is_a_finding() {
-    let source = workspace_root().join("tests/fixtures/findings/HttpsServerCreation.java");
+fn no_program_can_give_a_tls_server_a_key() {
+    let source = workspace_root().join("tests/fixtures/findings/TlsServerKeys.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_program_bytes_with_stdlib(&read_classes(&paths), stdlib_classes())
+        .expect("the check runs");
+    let mut found: Vec<String> = all_program_findings(&report)
+        .iter()
+        .map(|finding| match &finding.kind {
+            FindingKind::UnresolvedMethod { owner, name, .. } => format!("{owner}.{name}"),
+            FindingKind::UnresolvedClass { class } => class.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    assert_eq!(
+        found,
+        [
+            "java/security/KeyStore.getInstance",
+            "java/security/Provider",
+            "java/security/Security.addProvider",
+            "java/security/Security.insertProviderAt",
+            "javax/net/ssl/KeyManagerFactory.getInstance",
+            "javax/net/ssl/SSLContext.<init>",
+            "javax/net/ssl/SSLContext.createSSLEngine",
+            "javax/net/ssl/SSLContext.getInstance",
+            "javax/net/ssl/SSLContext.getServerSocketFactory",
+            "javax/net/ssl/SSLContext.init",
+            "javax/net/ssl/SSLContext.setDefault",
+            "javax/net/ssl/SSLContextSpi",
+            "javax/net/ssl/SSLParameters.setCipherSuites",
+            "javax/net/ssl/SSLServerSocketFactory.getDefault",
+        ]
+    );
+}
+
+/// The module classes have the boot layer's names alone, so asking them anything else is a finding.
+#[test]
+fn what_the_module_classes_leave_out_is_a_finding() {
+    let source = workspace_root().join("tests/fixtures/findings/ModuleLeftOut.java");
     let (_dir, paths) = compile_java_sources(&[source], &[]);
     let report = check_program_bytes_with_stdlib(&read_classes(&paths), stdlib_classes())
         .expect("the check runs");
@@ -485,11 +523,21 @@ fn making_a_tls_server_is_a_finding() {
     assert_eq!(
         found,
         [
-            "com/sun/net/httpserver/HttpsServer.create",
-            "com/sun/net/httpserver/HttpsServer.create",
-            "com/sun/net/httpserver/HttpsServer.create",
-            "com/sun/net/httpserver/spi/HttpServerProvider.createHttpsServer",
-            "javax/net/ssl/SSLContext.getServerSocketFactory",
+            "java/lang/Class.forName",
+            "java/lang/Class.getModule",
+            "java/lang/ClassLoader.getUnnamedModule",
+            "java/lang/Module.canRead",
+            "java/lang/Module.getAnnotation",
+            "java/lang/Module.getClassLoader",
+            "java/lang/Module.getDescriptor",
+            "java/lang/Module.getPackages",
+            "java/lang/Module.getResourceAsStream",
+            "java/lang/ModuleLayer.configuration",
+            "java/lang/ModuleLayer.empty",
+            "java/lang/ModuleLayer.findLoader",
+            "java/lang/reflect/AnnotatedElement.getDeclaredAnnotations",
+            "java/util/ResourceBundle.getBundle",
+            "java/util/ServiceLoader.load",
         ]
     );
 }

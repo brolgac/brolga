@@ -57,7 +57,7 @@ pub use frames::{
 pub use handles::check_planned_code;
 pub use hierarchy::{
     CLASS_NAMES_HELPER, CLASS_REFLECT_INTERFACES, ClassInfo, ClassOrigin, DeclaredNames, EnumInfo,
-    FieldInfo, LATE_CLASS, MethodInfo, Nesting, NullnessMetadata, ProgramMetadata,
+    FieldInfo, LATE_CLASSES, MethodInfo, Nesting, NullnessMetadata, ProgramMetadata,
     SIGNATURES_HELPER, Visibility,
 };
 pub use index::{IndexError, IndexedLibrary, LibraryClasses};
