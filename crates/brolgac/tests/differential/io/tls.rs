@@ -31,7 +31,24 @@ fn tls_tool(program: &str) -> Command {
             }
             _ => four,
         };
-        let mut path = formula.join("bin").into_os_string();
+        let bin = formula.join("bin");
+        let openssl = bin.join("openssl");
+        let version = Command::new(&openssl)
+            .arg("version")
+            .output()
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}: {e}. System LibreSSL lacks req -noenc. Run brew install openssl@4",
+                    openssl.display()
+                )
+            });
+        let found = String::from_utf8_lossy(&version.stdout);
+        assert!(
+            version.status.success() && found.starts_with("OpenSSL "),
+            "TLS tests need Homebrew OpenSSL. {} reported {found}",
+            openssl.display()
+        );
+        let mut path = bin.into_os_string();
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap_or_default());
         command.env("PATH", path);
