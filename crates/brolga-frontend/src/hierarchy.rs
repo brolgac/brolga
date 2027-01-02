@@ -1939,21 +1939,18 @@ fn compute_clinit_order(
     lambdas: &[SynthesizedLambda],
     sorted: &[ClassInfo],
 ) -> Vec<String> {
-    let mut clinit_by_class: FxHashMap<String, String> = FxHashMap::default();
-    let mut super_by_class: FxHashMap<String, String> = FxHashMap::default();
-    for info in sorted {
-        if let Some(clinit) = &info.clinit_symbol {
-            clinit_by_class.insert(info.name.clone(), clinit.clone());
-        }
-        if let Some(sup) = &info.super_name {
-            super_by_class.insert(info.name.clone(), sup.clone());
-        }
-    }
+    let clinit_by_class: FxHashMap<&str, &str> = sorted
+        .iter()
+        .filter_map(|info| Some((info.name.as_str(), info.clinit_symbol.as_deref()?)))
+        .collect();
 
-    let mut deps: FxHashMap<String, BTreeSet<String>> = FxHashMap::default();
-    for (cls, sup) in &super_by_class {
-        if clinit_by_class.contains_key(cls) && clinit_by_class.contains_key(sup) {
-            deps.entry(cls.clone()).or_default().insert(sup.clone());
+    let mut deps: FxHashMap<&str, BTreeSet<&str>> = FxHashMap::default();
+    for info in sorted {
+        if info.clinit_symbol.is_some()
+            && let Some(sup) = info.super_name.as_deref()
+            && clinit_by_class.contains_key(sup)
+        {
+            deps.entry(&info.name).or_default().insert(sup);
         }
     }
 
@@ -1977,18 +1974,16 @@ fn compute_clinit_order(
 
     // A class with an initializer depends on each initializer its code reaches, directly or
     // through classes that have none, such as a factory method that reads a nested enum.
-    for cls in clinit_by_class.keys() {
-        let mut seen: FxHashSet<&str> = FxHashSet::from_iter([cls.as_str()]);
-        let mut stack: Vec<&str> = vec![cls.as_str()];
+    for &cls in clinit_by_class.keys() {
+        let mut seen: FxHashSet<&str> = FxHashSet::from_iter([cls]);
+        let mut stack: Vec<&str> = vec![cls];
         while let Some(current) = stack.pop() {
             for target in refs(current) {
                 if !seen.insert(target) {
                     continue;
                 }
                 if clinit_by_class.contains_key(target) {
-                    deps.entry(cls.clone())
-                        .or_default()
-                        .insert(target.to_owned());
+                    deps.entry(cls).or_default().insert(target);
                 } else {
                     stack.push(target);
                 }
@@ -2000,8 +1995,8 @@ fn compute_clinit_order(
     // `System` comes last among the stdlib classes: its initializer builds the standard streams
     // from classes whose own initializers must already have run, and it must run before any
     // user class's initializer, whose exception it prints.
-    let mut ordered_classes: Vec<String> = clinit_by_class.keys().cloned().collect();
-    ordered_classes.sort_by_key(|c| {
+    let mut ordered_classes: Vec<&str> = clinit_by_class.keys().copied().collect();
+    ordered_classes.sort_unstable_by_key(|&c| {
         let rank = if c == CLS_SYSTEM {
             1
         } else if c.starts_with("java/") {
@@ -2009,22 +2004,22 @@ fn compute_clinit_order(
         } else {
             2
         };
-        (rank, c.clone())
+        (rank, c)
     });
 
-    let mut visited: FxHashSet<String> = FxHashSet::default();
-    let mut visiting: FxHashSet<String> = FxHashSet::default();
+    let mut visited: FxHashSet<&str> = FxHashSet::default();
+    let mut visiting: FxHashSet<&str> = FxHashSet::default();
     let mut out: Vec<String> = Vec::with_capacity(ordered_classes.len());
 
-    fn dfs(
-        cls: &str,
-        deps: &FxHashMap<String, BTreeSet<String>>,
-        clinit_by_class: &FxHashMap<String, String>,
-        visited: &mut FxHashSet<String>,
-        visiting: &mut FxHashSet<String>,
+    fn dfs<'a>(
+        cls: &'a str,
+        deps: &FxHashMap<&str, BTreeSet<&'a str>>,
+        clinit_by_class: &FxHashMap<&str, &str>,
+        visited: &mut FxHashSet<&'a str>,
+        visiting: &mut FxHashSet<&'a str>,
         out: &mut Vec<String>,
     ) {
-        if visited.contains(cls) || !visiting.insert(cls.to_owned()) {
+        if visited.contains(cls) || !visiting.insert(cls) {
             return;
         }
         if let Some(cls_deps) = deps.get(cls) {
@@ -2033,9 +2028,9 @@ fn compute_clinit_order(
             }
         }
         visiting.remove(cls);
-        visited.insert(cls.to_owned());
-        if let Some(sym) = clinit_by_class.get(cls) {
-            out.push(sym.clone());
+        visited.insert(cls);
+        if let Some(&sym) = clinit_by_class.get(cls) {
+            out.push(sym.to_owned());
         }
     }
 

@@ -81,7 +81,7 @@ use pliron::{
         ops::{FuncOp, ModuleOp},
     },
     context::{Context, Ptr},
-    linked_list::ContainsLinkedList,
+    linked_list::{ContainsLinkedList, LinkedList},
     op::Op,
     operation::Operation,
     r#type::{TypeHandle, Typed},
@@ -687,29 +687,6 @@ impl<'a> FuncPass<'a> {
         self.checks.push((load, check));
     }
 
-    /// The facts on the edge from `pred` to `bb`.
-    fn edge_state(&self, ctx: &Context, pred: Ptr<BasicBlock>, bb: Ptr<BasicBlock>) -> State {
-        let term = pred
-            .deref(ctx)
-            .get_terminator(ctx)
-            .expect("a predecessor ends in a terminator");
-        let succs: Vec<Ptr<BasicBlock>> = term.deref(ctx).successors().collect();
-        let unwind = Operation::is_op::<JavaCheckExceptionOp>(term, ctx);
-        let states: Vec<&State> = succs
-            .iter()
-            .enumerate()
-            .filter(|&(_, &s)| s == bb)
-            .map(|(i, _)| {
-                if unwind && i == 1 {
-                    &self.unwind_out[&pred]
-                } else {
-                    &self.out[&pred]
-                }
-            })
-            .collect();
-        State::meet(&states)
-    }
-
     fn entry_state(
         &mut self,
         ctx: &mut Context,
@@ -722,21 +699,43 @@ impl<'a> FuncPass<'a> {
             s.nonnull.extend(self.this);
             return s;
         }
-        let preds: Vec<Ptr<BasicBlock>> = self.dom.preds(bb).to_vec();
-        let (back, forward): (Vec<_>, Vec<_>) =
-            preds.iter().partition(|&&p| self.dom.dominates(bb, p));
+        let (back, mut forward): (Vec<_>, Vec<_>) = self
+            .dom
+            .preds(bb)
+            .iter()
+            .partition(|&&p| self.dom.dominates(bb, p));
         if forward.iter().any(|p| !self.out.contains_key(p)) {
             // A retreating edge into a block that does not dominate its source: the CFG is
             // irreducible here, so assume nothing.
             return State::default();
         }
-        let mut seen = FxHashSet::default();
-        let edge_states: Vec<State> = forward
-            .iter()
-            .filter(|p| seen.insert(**p))
-            .map(|&p| self.edge_state(ctx, p, bb))
-            .collect();
-        let mut state = State::meet(&edge_states.iter().collect::<Vec<_>>());
+        // A preheader needs a single incoming edge, even when several have the same source.
+        let preheader = match forward.as_slice() {
+            &[pre] => Some(pre),
+            _ => None,
+        };
+        // Predecessors are in block order. Only an exception check can send distinct
+        // facts to the same destination, with the normal edge first.
+        forward.dedup();
+        let mut incoming = Vec::with_capacity(forward.len());
+        for pred in forward {
+            let term = pred
+                .deref(ctx)
+                .get_tail()
+                .expect("a predecessor ends in a terminator");
+            if Operation::is_op::<JavaCheckExceptionOp>(term, ctx) {
+                let check = term.deref(ctx);
+                if check.get_successor(0) == bb {
+                    incoming.push(&self.out[&pred]);
+                }
+                if check.get_successor(1) == bb {
+                    incoming.push(&self.unwind_out[&pred]);
+                }
+            } else {
+                incoming.push(&self.out[&pred]);
+            }
+        }
+        let mut state = State::meet(&incoming);
         if !back.is_empty() {
             let body = self.loop_body(bb, &back);
             let mut writes = self.loop_writes(ctx, &body);
@@ -749,9 +748,7 @@ impl<'a> FuncPass<'a> {
                 writes.primitive_elements = None;
             }
             self.kill_loop_writes(&mut state, &writes, log);
-            if let Some(&pre) = forward.first()
-                && forward.len() == 1
-            {
+            if let Some(pre) = preheader {
                 self.hoist(ctx, pre, &body, &writes, &mut state, stats);
             }
         }
@@ -836,11 +833,11 @@ impl<'a> FuncPass<'a> {
         let in_body: FxHashSet<Ptr<BasicBlock>> = body.iter().copied().collect();
         let mut pre_nonnull = self.out[&pre].nonnull.clone();
         for &b in body {
-            let ops: Vec<Ptr<Operation>> = b.deref(ctx).iter(ctx).collect();
-            for (i, &op) in ops.iter().enumerate() {
-                let protected = ops
-                    .get(i + 1)
-                    .is_some_and(|&n| Operation::is_op::<JavaCheckExceptionOp>(n, ctx));
+            let mut next = b.deref(ctx).get_head();
+            while let Some(op) = next {
+                next = op.deref(ctx).get_next();
+                let protected =
+                    next.is_some_and(|n| Operation::is_op::<JavaCheckExceptionOp>(n, ctx));
                 if protected {
                     continue;
                 }
@@ -1099,11 +1096,10 @@ impl<'a> FuncPass<'a> {
         log: &mut DecisionLog,
         stats: &mut LoadElimStats,
     ) {
-        let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-        for (i, &op) in ops.iter().enumerate() {
-            let protected = ops
-                .get(i + 1)
-                .is_some_and(|&n| Operation::is_op::<JavaCheckExceptionOp>(n, ctx));
+        let mut next = bb.deref(ctx).get_head();
+        while let Some(op) = next {
+            next = op.deref(ctx).get_next();
+            let protected = next.is_some_and(|n| Operation::is_op::<JavaCheckExceptionOp>(n, ctx));
             let effect = self.effect(ctx, op);
             self.kill(state, &effect, op, log);
             if protected {

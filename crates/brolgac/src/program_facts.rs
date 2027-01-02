@@ -371,7 +371,7 @@ pub(crate) fn fact_successor(
     ctx: &Context,
     block: Ptr<BasicBlock>,
 ) -> Option<(ProgramFact, usize)> {
-    let branch = block.deref(ctx).get_terminator(ctx)?;
+    let branch = block.deref(ctx).get_tail()?;
     Operation::get_op::<JavaCondBrOp>(branch, ctx)?;
     let cmp_op = branch.deref(ctx).get_operand(0).defining_op()?;
     let cmp = Operation::get_op::<JavaICmpOp>(cmp_op, ctx)?;
@@ -443,7 +443,7 @@ pub(crate) fn fold(ctx: &mut Context, func: FuncOp, facts: ProgramFacts) {
         let taken = taken_arm(fact, held, facts);
         let branch = block
             .deref(ctx)
-            .get_terminator(ctx)
+            .get_tail()
             .expect("a fact branch ends its block");
         let args = Operation::get_op::<JavaCondBrOp>(branch, ctx)
             .expect("a fact branch is a cond_br")
@@ -507,7 +507,7 @@ fn absorb_jump_targets(
     loop {
         let jump = block
             .deref(ctx)
-            .get_terminator(ctx)
+            .get_tail()
             .expect("a block ends with a terminator");
         if !Operation::is_op::<JavaBrOp>(jump, ctx) {
             return;

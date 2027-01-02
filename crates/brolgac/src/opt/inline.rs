@@ -114,6 +114,8 @@ impl Asked {
 pub(super) struct CalleeSummary {
     func: FuncOp,
     op_count: usize,
+    /// A static or special call has a compiled target.
+    has_direct_call: bool,
     /// The body contains a cycle and a call to another Java method.
     loop_with_calls: bool,
     /// Small enough to inline even when the receiver check must remain, or asked for.
@@ -323,7 +325,12 @@ pub(super) fn inline_round(
         if !concerned {
             continue;
         }
-        let mut caller_ops = count_func_ops(ctx, caller_func, traps);
+        // Each caller changes only on its own turn. Late rounds summarize only some bodies.
+        let mut caller_ops = match summaries.get(&caller_sym) {
+            Some(summary) if !summary.has_direct_call => continue,
+            Some(summary) => summary.op_count,
+            None => count_func_ops(ctx, caller_func, traps),
+        };
         let mut caller_slots = super::locals_end(ctx, caller_func);
         let mut per_caller_inlines = 0usize;
         let mut resolved = Resolved::default();
@@ -715,6 +722,7 @@ pub(super) fn summarize_callee(
     let blocks: Vec<Ptr<BasicBlock>> = func.get_region(ctx).deref(ctx).iter(ctx).collect();
     let block_count = blocks.len();
     let mut op_count = 0usize;
+    let mut has_direct_call = false;
     let mut is_self_recursive = false;
     let mut calls_nothing = true;
     // An entry branch and one block of work. Exclude wrappers whose bodies
@@ -725,6 +733,7 @@ pub(super) fn summarize_callee(
         for op_ptr in bb.deref(ctx).iter(ctx) {
             op_count += usize::from(counts_as_work(ctx, op_ptr, traps));
             if let Some(target) = call_target(ctx, op_ptr, metadata) {
+                has_direct_call = true;
                 is_self_recursive |= target == sym;
                 checked_leaf = false;
                 calls_nothing = false;
@@ -774,6 +783,7 @@ pub(super) fn summarize_callee(
     CalleeSummary {
         func,
         op_count,
+        has_direct_call,
         loop_with_calls,
         inline_with_check: requested.is_some()
             || (checked_leaf && op_count <= MAX_CHECKED_CALLEE_OPS),
