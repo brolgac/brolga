@@ -310,6 +310,12 @@ final class Walk {
         table();
     }
 
+    /** The table a few cases at a time, for a relay that is slow to read what has come. */
+    static void slowTable() throws IOException, InterruptedException {
+        batch = 50;
+        table();
+    }
+
     static void silent() throws IOException, InterruptedException {
         List<Case> cases = new ArrayList<>();
         accepted(cases, "silence");
