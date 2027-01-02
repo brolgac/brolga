@@ -11503,3 +11503,155 @@ verdict = "ours"
 ground = "ours"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
 reason = "Encodes whole groups of three bytes and keeps the rest for the next write. Test programs showed which calls reach the stream below. The layout is our own: a three-byte array for the rest, a helper that encodes whole groups, and a count that changes only after they have been written."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayDeque.java"
+method = "ArrayDeque.removeAll(Collection<?>)"
+sha256 = "e6515ce81cb8655d677cb36e01a4c79ff227d71216d6adec3233a9f57d5ef291"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Refuses a null collection and hands the condition \"the collection contains the element\" to our own method that removes every match. The documentation asks for both, and there is hardly another way to write it."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayDeque.java"
+method = "ArrayDeque.retainAll(Collection<?>)"
+sha256 = "4f237d31d396eb29dc8cbc2d7bf77f871e37baf30c6565757877303989483dd0"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "The opposite of removeAll: it refuses a null collection and removes every element that the collection doesn't contain. Both lines follow from the documentation."
+
+[[verdict]]
+file = "jstdlib/java/util/BitSet.java"
+method = "BitSet.clone()"
+sha256 = "50cafb799f89712a2209fd04301602571611380cb18f6e5b15764a857e9fbf5c"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Object.clone is the only way to keep a subclass without running its constructor. The copied array of bits depends on a field of our own that says whether the set was made with a size. A test program showed that a JVM keeps the size of such a set and trims any other."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.forEachKey(long,Consumer<?superK>)"
+sha256 = "650949d975992b428b86f474a51b65d209f69f5dbded04e9813e064b92faca1b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that visits pairs, and passes on only the key. It checks the action for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.forEachKey(long,Function<?superK,?extendsU>,Consumer<?superU>)"
+sha256 = "fb7fd81747fdb3f372ae74da015daf27ffbd221fde03b7eeb5549351d88f31b6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that visits pairs, and passes on only the key, after the transformer has changed it. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.forEachValue(long,Consumer<?superV>)"
+sha256 = "39f4002f14d6c6eb34ece66e56e1bfa47d1d2fafdfef34a70d90d011c6ea3e52"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that visits pairs, and passes on only the value. It checks the action for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.forEachValue(long,Function<?superV,?extendsU>,Consumer<?superU>)"
+sha256 = "3dc14b0b9ca52214eacbf1d70f2fb382154a92ed105606559a603fdd16fc0eb2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that visits pairs, and passes on only the value, after the transformer has changed it. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.reduceKeys(long,Function<?superK,?extendsU>,BiFunction<?superU,?superU,?extendsU>)"
+sha256 = "5c9cc6196443f4f161aa1c4209fa847b5594acdb17c37b7c905ceb65b683667c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that reduces pairs, and hands only the key to the transformer. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.reduceKeysToDouble(long,ToDoubleFunction<?superK>,double,DoubleBinaryOperator)"
+sha256 = "e765aca98e6f4774c4609c043cd49d86ec9ea86751da0fcce813a4c7723f6c92"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that reduces pairs to a double, and hands only the key to the transformer. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.reduceKeysToInt(long,ToIntFunction<?superK>,int,IntBinaryOperator)"
+sha256 = "cd5176594025aa1b649ed9ce48c0cd4794f22caeedefb366887eb259bbe41719"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that reduces pairs to an int, and hands only the key to the transformer. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.reduceKeysToLong(long,ToLongFunction<?superK>,long,LongBinaryOperator)"
+sha256 = "56e8f6c3712a4208244b5778a4ea10f0aa4bff9917fd28cc8a821f30fa3d617f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that reduces pairs to a long, and hands only the key to the transformer. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.reduceValues(long,Function<?superV,?extendsU>,BiFunction<?superU,?superU,?extendsU>)"
+sha256 = "f51b548dd4cc45a3930e5aa3e8ce80ff16725c3e8a4f240f82c65e9be2261016"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that reduces pairs, and hands only the value to the transformer. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.reduceValuesToDouble(long,ToDoubleFunction<?superV>,double,DoubleBinaryOperator)"
+sha256 = "ef6574e2c00d19e3ba7dc8987d2acf10acc4c37f1d663e88f43c6b02e680e843"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that reduces pairs to a double, and hands only the value to the transformer. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.reduceValuesToInt(long,ToIntFunction<?superV>,int,IntBinaryOperator)"
+sha256 = "2d6c182dd9cbb148efbb21cd00e51c18a3612275fabee3077f568f875bd9d9d7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that reduces pairs to an int, and hands only the value to the transformer. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.reduceValuesToLong(long,ToLongFunction<?superV>,long,LongBinaryOperator)"
+sha256 = "8544cf81079a162a742c0548279ba16d74aad42e90c9df610f32a2e5f4ee9544"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that reduces pairs to a long, and hands only the value to the transformer. It checks the transformer for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.searchKeys(long,Function<?superK,?extendsU>)"
+sha256 = "bc3de092d7224ebbfd62b455226d8bf4dfa9cd58bc944cc13f9ef8c9be2b24c9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that searches pairs, and looks only at the key. It checks the search function for null first, because the JVM refuses null even for an empty map."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ConcurrentHashMap.java"
+method = "ConcurrentHashMap.searchValues(long,Function<?superV,?extendsU>)"
+sha256 = "78fa6949c0b5cf6ad4dc7d47f3f17f34faa38c4768cc59ea5181283beeb181af"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Calls our own method that searches pairs, and looks only at the value. It checks the search function for null first, because the JVM refuses null even for an empty map."
