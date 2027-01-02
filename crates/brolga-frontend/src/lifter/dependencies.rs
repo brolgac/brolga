@@ -77,6 +77,7 @@ impl Dependencies {
         }
         (metadata.get(class).is_none() && missing(class)).then(|| FindingKind::UnresolvedClass {
             class: class.to_owned(),
+            annotation: None,
         })
     }
 
@@ -100,7 +101,7 @@ impl MethodLifter<'_> {
         let Some(kind) = self.dependencies.missing(self.metadata, class) else {
             return Ok(None);
         };
-        let FindingKind::UnresolvedClass { class: missing } = kind else {
+        let FindingKind::UnresolvedClass { class: missing, .. } = kind else {
             return Ok(Some(kind));
         };
         let kind = match instr {
@@ -139,7 +140,10 @@ impl MethodLifter<'_> {
                     missing_class: Some(missing),
                 }
             }
-            _ => FindingKind::UnresolvedClass { class: missing },
+            _ => FindingKind::UnresolvedClass {
+                class: missing,
+                annotation: None,
+            },
         };
         Ok(Some(kind))
     }
@@ -224,8 +228,25 @@ impl MethodLifter<'_> {
         self.emit_throw(*bb, error, pc)
     }
 
-    fn report_missing(&mut self, pc: usize, kind: FindingKind) {
-        let location = self.location_for_pc(pc);
+    fn report_missing(&mut self, pc: usize, mut kind: FindingKind) {
+        let mut location = self.location_for_pc(pc);
+        if let Some(id) = crate::annotations::factory_index(self.class_name)
+            && let FindingKind::UnresolvedClass { annotation, .. } = &mut kind
+        {
+            let registration = self
+                .metadata
+                .annotations
+                .get(id)
+                .expect("a generated factory belongs to a registration");
+            *annotation = Some(registration.annotation.clone());
+            location = FindingLocation {
+                class: registration.owner.clone(),
+                method_name: String::new(),
+                method_descriptor: String::new(),
+                bytecode_offset: None,
+                line: None,
+            };
+        }
         let finding = self.dependencies.finding(kind, location);
         self.findings.push(finding);
     }

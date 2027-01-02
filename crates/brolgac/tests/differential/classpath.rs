@@ -5,10 +5,10 @@ use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
 use super::common::{
-    Invocation, IrText, assert_class_dir_success_in, assert_fixture_parity_all_modes,
-    compile_and_run_classpath, compile_classpath, compile_java_stages, fixtures_dir,
-    java_classpath, locale_environment, locales_take_effect, run_tool, runtime_staticlib,
-    stdlib_dir,
+    Invocation, IrText, assert_class_dir_parity_in_with, assert_class_dir_success_in,
+    assert_fixture_parity_all_modes, compile_and_run_classpath, compile_classpath,
+    compile_java_stages, fixtures_dir, java_classpath, locale_environment, locales_take_effect,
+    run_tool, runtime_staticlib, stdlib_dir,
 };
 use crate::{oracle, test_program::TestProgram};
 
@@ -5651,6 +5651,449 @@ fn missing_class_parity(main: &str) {
     assert_eq!(plain.warnings, optimized.warnings);
     assert!(!plain.warnings.is_empty());
     assert!(!plain.java_ir_before_opt().contains("getDefaultToolkit"));
+}
+
+/// An annotation whose element type is a missing library class throws when it is read, as
+/// OpenJDK does, whether the value is written or a default, across every reading method and
+/// for repeated, inherited and nested annotations.
+#[test]
+fn annotations_with_a_missing_element_type_throw_when_read_like_openjdk() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    compile_into_cls(
+        work,
+        &[
+            (
+                "lib/Level.java",
+                "package lib; public enum Level { LOW, HIGH }",
+            ),
+            (
+                "lib/Gone.java",
+                "package lib; import java.lang.annotation.*; \
+                 @Retention(RetentionPolicy.RUNTIME) public @interface Gone {}",
+            ),
+            (
+                "lib/Lost.java",
+                "package lib; import java.lang.annotation.*; \
+                 @Retention(RetentionPolicy.RUNTIME) public @interface Lost {}",
+            ),
+            ("lib/Value.java", "package lib; public class Value {}"),
+            ("lib/Ranked.java", "package lib; public interface Ranked {}"),
+            (
+                "lib/Present.java",
+                "package lib; public enum Present { YES }",
+            ),
+            (
+                "Main.java",
+                r#"
+                import java.lang.annotation.*;
+
+                @Retention(RetentionPolicy.RUNTIME) @interface EnumExplicit { lib.Level value(); }
+                @EnumExplicit(lib.Level.HIGH) class MarkedEnumExplicit {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface EnumDefault {
+                    lib.Level value() default lib.Level.LOW;
+                }
+                @EnumDefault class MarkedEnumDefault {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface AnnExplicit { lib.Gone value(); }
+                @AnnExplicit(@lib.Gone) class MarkedAnnExplicit {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface AnnDefault {
+                    lib.Gone value() default @lib.Gone;
+                }
+                @AnnDefault class MarkedAnnDefault {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface EnumArrayExplicit {
+                    lib.Level[] value();
+                }
+                @EnumArrayExplicit({lib.Level.HIGH}) class MarkedEnumArrayExplicit {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface EnumArrayDefault {
+                    lib.Level[] value() default {lib.Level.LOW};
+                }
+                @EnumArrayDefault class MarkedEnumArrayDefault {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface AnnArrayExplicit {
+                    lib.Gone[] value();
+                }
+                @AnnArrayExplicit({@lib.Gone}) class MarkedAnnArrayExplicit {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface AnnArrayDefault {
+                    lib.Gone[] value() default {@lib.Gone};
+                }
+                @AnnArrayDefault class MarkedAnnArrayDefault {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface ClassExplicit {
+                    Class<?> value();
+                    String fine() default "yes";
+                }
+                @ClassExplicit(lib.Value.class) class MarkedClassExplicit {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface Mixed {
+                    lib.Level missing() default lib.Level.LOW;
+                    String fine() default "ok";
+                }
+                @Mixed class MarkedMixed {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface JdkFirst {
+                    javax.lang.model.element.Modifier jdk();
+                    lib.Level lib();
+                }
+                @JdkFirst(
+                    jdk = javax.lang.model.element.Modifier.PUBLIC,
+                    lib = lib.Level.HIGH)
+                class MarkedJdkFirst {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface LibFirst {
+                    lib.Level lib();
+                    javax.lang.model.element.Modifier jdk();
+                }
+                @LibFirst(
+                    lib = lib.Level.HIGH,
+                    jdk = javax.lang.model.element.Modifier.PUBLIC)
+                class MarkedLibFirst {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface ManyFirst {
+                    String s();
+                    int i();
+                    Class<?> c();
+                    lib.Present p();
+                    lib.Level missing();
+                }
+                @ManyFirst(
+                    s = "s",
+                    i = 1,
+                    c = String.class,
+                    p = lib.Present.YES,
+                    missing = lib.Level.HIGH)
+                class MarkedManyFirst {}
+
+                @Retention(RetentionPolicy.RUNTIME)
+                @Repeatable(Reps.class)
+                @interface Rep {
+                    lib.Level value() default lib.Level.LOW;
+                    String other() default "x";
+                }
+                @Retention(RetentionPolicy.RUNTIME) @interface Reps { Rep[] value(); }
+                @Rep @Rep class MarkedRepeated {}
+
+                @Inherited
+                @Retention(RetentionPolicy.RUNTIME)
+                @interface InheritedBad {
+                    lib.Level value() default lib.Level.LOW;
+                }
+                @InheritedBad class InheritedBase {}
+                class InheritedChild extends InheritedBase {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface InnerEnum {
+                    lib.Level value() default lib.Level.LOW;
+                }
+                @Retention(RetentionPolicy.RUNTIME) @interface OuterEnum {
+                    InnerEnum inner() default @InnerEnum;
+                }
+                @OuterEnum class MarkedOuterEnum {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface InnerMissing {
+                    lib.Gone value() default @lib.Gone;
+                }
+                @Retention(RetentionPolicy.RUNTIME) @interface OuterMissing {
+                    InnerMissing inner() default @InnerMissing;
+                }
+                @OuterMissing class MarkedOuterMissing {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface Fine {
+                    String value() default "f";
+                }
+                @lib.Lost @Fine class MarkedMissingInterface {}
+
+                enum Rank implements lib.Ranked { TOP }
+                @Retention(RetentionPolicy.RUNTIME) @interface RankExplicit { Rank value(); }
+                @RankExplicit(Rank.TOP) class MarkedRankExplicit {}
+                @Retention(RetentionPolicy.RUNTIME) @interface RankDefault {
+                    Rank value() default Rank.TOP;
+                    String fine() default "ok";
+                }
+                @RankDefault class MarkedRankDefault {}
+
+                @EnumDefault class NeverRead {}
+
+                public class Main {
+                    interface Body { Object run() throws Throwable; }
+
+                    static void show(String what, Body body) {
+                        try {
+                            System.out.println(what + " -> " + body.run());
+                        } catch (Throwable e) {
+                            Throwable cause = e.getCause();
+                            System.out.println(what + " -> " + e.getClass().getName()
+                                + ": " + e.getMessage() + " | "
+                                + (cause == null ? "no cause"
+                                    : cause.getClass().getName() + ": " + cause.getMessage()));
+                        }
+                    }
+
+                    public static void main(String[] args) {
+                        show("enum explicit",
+                            () -> MarkedEnumExplicit.class.getAnnotation(EnumExplicit.class));
+                        show("enum default",
+                            () -> MarkedEnumDefault.class.getAnnotation(EnumDefault.class));
+                        show("annotation explicit",
+                            () -> MarkedAnnExplicit.class.getAnnotation(AnnExplicit.class));
+                        show("annotation default",
+                            () -> MarkedAnnDefault.class.getAnnotation(AnnDefault.class));
+                        show("enum array explicit",
+                            () -> MarkedEnumArrayExplicit.class.getAnnotation(EnumArrayExplicit.class));
+                        show("enum array default",
+                            () -> MarkedEnumArrayDefault.class.getAnnotation(EnumArrayDefault.class));
+                        show("annotation array explicit",
+                            () -> MarkedAnnArrayExplicit.class.getAnnotation(AnnArrayExplicit.class));
+                        show("annotation array default",
+                            () -> MarkedAnnArrayDefault.class.getAnnotation(AnnArrayDefault.class));
+                        show("class explicit fine",
+                            () -> MarkedClassExplicit.class.getAnnotation(ClassExplicit.class).fine());
+                        show("class explicit value",
+                            () -> MarkedClassExplicit.class.getAnnotation(ClassExplicit.class).value());
+                        show("jdk missing enum first",
+                            () -> MarkedJdkFirst.class.getAnnotation(JdkFirst.class));
+                        show("lib missing enum first",
+                            () -> MarkedLibFirst.class.getAnnotation(LibFirst.class));
+                        show("many before missing enum",
+                            () -> MarkedManyFirst.class.getAnnotation(ManyFirst.class));
+                        show("mixed only fine",
+                            () -> MarkedMixed.class.getAnnotation(Mixed.class).fine());
+                        show("ways getAnnotation",
+                            () -> MarkedEnumDefault.class.getAnnotation(EnumDefault.class));
+                        show("ways getDeclaredAnnotation",
+                            () -> MarkedEnumDefault.class.getDeclaredAnnotation(EnumDefault.class));
+                        show("ways isAnnotationPresent",
+                            () -> MarkedEnumDefault.class.isAnnotationPresent(EnumDefault.class));
+                        show("ways getAnnotations",
+                            () -> MarkedEnumDefault.class.getAnnotations().length);
+                        show("ways getDeclaredAnnotations",
+                            () -> MarkedEnumDefault.class.getDeclaredAnnotations().length);
+                        show("ways getAnnotationsByType",
+                            () -> MarkedEnumDefault.class.getAnnotationsByType(EnumDefault.class).length);
+                        show("repeated container",
+                            () -> MarkedRepeated.class.getAnnotation(Reps.class));
+                        show("repeated by type",
+                            () -> MarkedRepeated.class.getAnnotationsByType(Rep.class).length);
+                        show("repeated declared by type",
+                            () -> MarkedRepeated.class.getDeclaredAnnotationsByType(Rep.class).length);
+                        show("repeated annotations",
+                            () -> MarkedRepeated.class.getAnnotations().length);
+                        show("inherited getAnnotation",
+                            () -> InheritedChild.class.getAnnotation(InheritedBad.class));
+                        show("inherited isAnnotationPresent",
+                            () -> InheritedChild.class.isAnnotationPresent(InheritedBad.class));
+                        show("inherited getAnnotations",
+                            () -> InheritedChild.class.getAnnotations().length);
+                        show("inherited getAnnotationsByType",
+                            () -> InheritedChild.class.getAnnotationsByType(InheritedBad.class).length);
+                        show("nested enum",
+                            () -> MarkedOuterEnum.class.getAnnotation(OuterEnum.class));
+                        show("nested annotation",
+                            () -> MarkedOuterMissing.class.getAnnotation(OuterMissing.class));
+                        show("read twice first",
+                            () -> MarkedEnumExplicit.class.getAnnotation(EnumExplicit.class));
+                        show("read twice second",
+                            () -> MarkedEnumExplicit.class.getAnnotation(EnumExplicit.class));
+                        show("missing interface annotations", () -> {
+                            StringBuilder out = new StringBuilder();
+                            for (Annotation a : MarkedMissingInterface.class.getAnnotations()) {
+                                if (out.length() != 0) out.append(",");
+                                out.append(a.annotationType().getName());
+                            }
+                            return out.toString();
+                        });
+                        show("missing interface declared",
+                            () -> MarkedMissingInterface.class.getDeclaredAnnotations().length);
+                        show("missing interface fine",
+                            () -> MarkedMissingInterface.class.getAnnotation(Fine.class).value());
+                        show("enum without its interface",
+                            () -> MarkedRankExplicit.class.getAnnotation(RankExplicit.class));
+                        show("default enum without its interface",
+                            () -> MarkedRankDefault.class.getAnnotation(RankDefault.class).fine());
+                        System.out.println("never read -> " + NeverRead.class.getName());
+                    }
+                }
+                "#,
+            ),
+        ],
+    );
+    for name in [
+        "lib/Level.class",
+        "lib/Gone.class",
+        "lib/Lost.class",
+        "lib/Value.class",
+        "lib/Ranked.class",
+    ] {
+        fs::remove_file(work.join("cls").join(name)).expect("remove library class");
+    }
+    let (plain, optimized) = assert_class_dir_parity_in_with(
+        &work.join("cls"),
+        "Main",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Drop,
+        |_, what, actual, jvm| {
+            let mut program = actual.clone();
+            if what.contains("JIT") {
+                let errors = String::from_utf8(program.stderr).expect("warnings");
+                assert!(
+                    errors
+                        .lines()
+                        .any(|line| line.starts_with("warning[MissingDependency]")),
+                    "{errors}"
+                );
+                program.stderr = errors
+                    .lines()
+                    .filter(|line| !line.starts_with("warning[MissingDependency]"))
+                    .map(|line| format!("{line}\n"))
+                    .collect::<String>()
+                    .into_bytes();
+            }
+            super::common::assert_same_output(what, &program, jvm);
+        },
+    );
+    assert_eq!(plain.warnings.len(), optimized.warnings.len());
+    assert!(!plain.warnings.is_empty());
+}
+
+/// AnnotatedElement: "If an annotation returned by a method in this interface contains (directly
+/// or indirectly) a Class-valued member referring to a class that is not accessible in this VM,
+/// attempting to read the class by calling the relevant Class-returning method on the returned
+/// annotation will result in a TypeNotPresentException."
+#[test]
+fn class_valued_default_with_missing_type_throws_at_the_getter() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    compile_into_cls(
+        work,
+        &[
+            ("lib/Value.java", "package lib; public class Value {}"),
+            (
+                "Main.java",
+                r#"
+                import java.lang.annotation.*;
+
+                @Retention(RetentionPolicy.RUNTIME) @interface ClassDefault {
+                    Class<?> value() default lib.Value.class;
+                    String fine() default "yes";
+                }
+                @ClassDefault class MarkedClassDefault {}
+
+                public class Main {
+                    public static void main(String[] args) {
+                        ClassDefault a = MarkedClassDefault.class.getAnnotation(ClassDefault.class);
+                        System.out.println("annotation=" + (a != null));
+                        System.out.println("fine=" + a.fine());
+                        try {
+                            System.out.println("value=" + a.value());
+                        } catch (TypeNotPresentException e) {
+                            System.out.println(e.getClass().getName() + ":" + e.getMessage()
+                                + ":" + e.typeName() + ":" + e.getCause().getClass().getName());
+                        }
+                    }
+                }
+                "#,
+            ),
+        ],
+    );
+    fs::remove_file(work.join("cls/lib/Value.class")).expect("remove library class");
+    let out = compile_and_run_classpath(work, "cls", Some("Main"));
+    assert_eq!(
+        out,
+        "annotation=true\n\
+         fine=yes\n\
+         java.lang.TypeNotPresentException:Type lib.Value not present:lib.Value:java.lang.ClassNotFoundException\n"
+    );
+}
+
+/// A class below a missing library class is not accessible either, however deep it lies. Only the
+/// element that names it throws.
+#[test]
+fn class_valued_element_below_a_missing_class_throws_at_the_getter() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    compile_into_cls(
+        work,
+        &[
+            ("lib/Base.java", "package lib; public class Base {}"),
+            ("lib/Face.java", "package lib; public interface Face {}"),
+            (
+                "Main.java",
+                r#"
+                import java.lang.annotation.*;
+
+                class Child extends lib.Base {}
+                class Grandchild extends Child {}
+                class Implementor implements lib.Face {}
+                interface Extended extends lib.Face {}
+
+                @Retention(RetentionPolicy.RUNTIME) @interface Given {
+                    Class<?> value();
+                    Class<?>[] many() default {};
+                    String fine() default "yes";
+                }
+                @Retention(RetentionPolicy.RUNTIME) @interface Preset {
+                    Class<?> value() default Child.class;
+                    String fine() default "yes";
+                }
+
+                @Given(Child.class) class A {}
+                @Given(Grandchild.class) class B {}
+                @Given(Implementor.class) class C {}
+                @Given(Extended.class) class D {}
+                @Given(Child[].class) class E {}
+                @Given(value = String.class, many = {String.class, Child.class}) class F {}
+                @Preset class G {}
+                @Preset(String.class) class H {}
+
+                public class Main {
+                    interface Body { Object run(); }
+
+                    static String read(Body body) {
+                        try {
+                            return String.valueOf(body.run());
+                        } catch (TypeNotPresentException e) {
+                            return "no " + e.typeName();
+                        }
+                    }
+
+                    public static void main(String[] args) {
+                        for (Class<?> c : new Class<?>[] {
+                                A.class, B.class, C.class, D.class, E.class, F.class}) {
+                            Given g = c.getAnnotation(Given.class);
+                            System.out.println(c.getName() + " " + g.fine() + ", "
+                                + read(g::value) + ", " + read(() -> g.many().length));
+                        }
+                        for (Class<?> c : new Class<?>[] {G.class, H.class}) {
+                            Preset p = c.getAnnotation(Preset.class);
+                            System.out.println(c.getName() + " " + p.fine() + ", " + read(p::value));
+                        }
+                    }
+                }
+                "#,
+            ),
+        ],
+    );
+    for name in ["Base", "Face"] {
+        fs::remove_file(work.join(format!("cls/lib/{name}.class"))).expect("remove library class");
+    }
+    let out = compile_and_run_classpath(work, "cls", Some("Main"));
+    assert_eq!(
+        out,
+        "A yes, no Child, 0\n\
+         B yes, no Grandchild, 0\n\
+         C yes, no Implementor, 0\n\
+         D yes, no Extended, 0\n\
+         E yes, no Child, 0\n\
+         F yes, class java.lang.String, no Child\n\
+         G yes, no Child\n\
+         H yes, class java.lang.String\n"
+    );
 }
 
 fn project_output(work: &Path, args: &[&str]) -> std::process::Output {

@@ -524,7 +524,7 @@ fn no_program_can_give_a_tls_server_a_key() {
         .iter()
         .map(|finding| match &finding.kind {
             FindingKind::UnresolvedMethod { owner, name, .. } => format!("{owner}.{name}"),
-            FindingKind::UnresolvedClass { class } => class.clone(),
+            FindingKind::UnresolvedClass { class, .. } => class.clone(),
             other => format!("{other:?}"),
         })
         .collect();
@@ -838,7 +838,9 @@ fn release_refusals_still_name_missing_apis() {
             ("class" | "super", FindingKind::MissingSupertype(missing)) => {
                 missing.supertype == entry.owner
             }
-            ("class" | "method", FindingKind::UnresolvedClass { class }) => class == &entry.owner,
+            ("class" | "method", FindingKind::UnresolvedClass { class, .. }) => {
+                class == &entry.owner
+            }
             ("class", FindingKind::UnresolvedMethod { missing_class, .. })
             | ("class", FindingKind::UnresolvedField { missing_class, .. }) => {
                 missing_class.as_deref() == Some(entry.owner.as_str())
@@ -1098,6 +1100,7 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
             line: Some(26),
             kind: FindingKind::UnresolvedClass {
                 class: "MissingDep".to_owned(),
+                annotation: None,
             },
         },
         ObservedFinding {
@@ -4006,7 +4009,8 @@ fn a_lambda_over_an_absent_jdk_class_reports_that_class() {
         assert!(
             findings.iter().any(|f| f.kind
                 == FindingKind::UnresolvedClass {
-                    class: class.to_owned()
+                    class: class.to_owned(),
+                    annotation: None,
                 }),
             "{class}: {findings:#?}"
         );
@@ -6273,7 +6277,7 @@ fn unresolved_class_findings(report: &CheckReport) -> Vec<(String, String, Strin
     let mut found: Vec<(String, String, String)> = all_program_findings(report)
         .into_iter()
         .map(|finding| {
-            let FindingKind::UnresolvedClass { class } = &finding.kind else {
+            let FindingKind::UnresolvedClass { class, .. } = &finding.kind else {
                 panic!("expected an unresolved class: {finding}");
             };
             let location = &finding.location;
@@ -6636,7 +6640,7 @@ public class Main {
                     .to_owned(),
             );
             assert!(
-                !matches!(&finding.kind, FindingKind::UnresolvedClass { class } if class == "dep/Mark"),
+                !matches!(&finding.kind, FindingKind::UnresolvedClass { class, .. } if class == "dep/Mark"),
                 "an annotation type is not a use: {finding}"
             );
         } else {
@@ -6741,6 +6745,87 @@ public class Main {
     assert!(strict_reachable.refuses_build());
 }
 
+/// An annotation whose element type is a missing library class is a warning in `--check` with
+/// `missing-dependencies = "warn"`, and an error with `"error"` in both the whole-input and the
+/// reachable check. Without a main class a check lists the error and still exits 0; with one it
+/// exits 3 because the program would be refused.
+#[test]
+fn checking_an_annotation_with_a_missing_element_type_honours_missing_dependencies() {
+    let src = TempDir::new().expect("temp dir");
+    fs::write(
+        src.path().join("Level.java"),
+        "package lib; public enum Level { LOW, HIGH }",
+    )
+    .expect("write Level source");
+    fs::write(
+        src.path().join("Main.java"),
+        r#"import java.lang.annotation.*;
+@Retention(RetentionPolicy.RUNTIME) @interface Uses {
+    lib.Level value() default lib.Level.LOW;
+}
+@Uses class Marked {}
+public class Main {
+    public static void main(String[] args) {
+        System.out.println(Marked.class.getAnnotation(Uses.class) != null);
+    }
+}
+"#,
+    )
+    .expect("write Main source");
+    let (workdir, _paths) = compile_java_sources(
+        &[src.path().join("Level.java"), src.path().join("Main.java")],
+        &[],
+    );
+    fs::remove_file(workdir.path().join("lib/Level.class")).expect("remove library class");
+    for (policy, warning) in [("warn", true), ("error", false)] {
+        fs::write(
+            workdir.path().join("brolga.toml"),
+            format!("[program]\nmissing-dependencies = \"{policy}\"\n"),
+        )
+        .expect("write project file");
+        for (main, expected_status) in [(Some("Main"), if warning { 0 } else { 3 }), (None, 0)] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_brolgac"));
+            command
+                .current_dir(workdir.path())
+                .args(["-cp", ".", "--check", "--stdlib"])
+                .arg(stdlib_classes_dir());
+            if let Some(main) = main {
+                command.args(["--main", main]);
+            }
+            let out = command.output().expect("run brolgac --check");
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                out.status.code(),
+                Some(expected_status),
+                "policy={policy} main={main:?}: {text}"
+            );
+            let expected = if warning { "warning[" } else { "error[" };
+            let other = if warning { "error[" } else { "warning[" };
+            assert!(
+                text.contains(expected) && text.contains("UnresolvedClass:MissingDependency"),
+                "policy={policy} main={main:?}: {text}"
+            );
+            assert!(text.contains("lib.Level"), "policy={policy}: {text}");
+            assert!(
+                text.contains("Marked") && text.contains("Uses"),
+                "policy={policy} main={main:?}: {text}"
+            );
+            assert!(
+                !text.contains("AnnotationFactory") && !text.contains("brolga.internal"),
+                "policy={policy} main={main:?}: {text}"
+            );
+            assert!(
+                !text.contains(other),
+                "policy={policy} main={main:?}: {text}"
+            );
+        }
+    }
+}
+
 /// A private member of another nest mate needs the nest host to load. A build without `--check`
 /// and a reachable check both refuse the missing host, as before a missing library became a
 /// warning.
@@ -6784,7 +6869,7 @@ fn a_missing_nest_host_is_an_error_in_a_build_and_a_check() {
     assert!(
         all_program_findings(&check).iter().any(|finding| {
             finding.category == FindingCategory::Unsupported
-                && matches!(&finding.kind, FindingKind::UnresolvedClass { class } if class == "Host")
+                && matches!(&finding.kind, FindingKind::UnresolvedClass { class, .. } if class == "Host")
                 && finding.location.class == "Host$User"
         }),
         "{}",
@@ -6798,7 +6883,7 @@ fn a_missing_nest_host_is_an_error_in_a_build_and_a_check() {
     assert!(
         error.findings().iter().any(|finding| {
             finding.category == FindingCategory::Unsupported
-                && matches!(&finding.kind, FindingKind::UnresolvedClass { class } if class == "Host")
+                && matches!(&finding.kind, FindingKind::UnresolvedClass { class, .. } if class == "Host")
         }),
         "{error}"
     );
