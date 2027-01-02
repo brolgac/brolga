@@ -17,7 +17,7 @@
 | commons-cli | hard | d74613321325 | 36 | 1 / 1 | 46 / 47 | 591 / 593 | 3 | 3 | 0 | 0 |
 | jbock | hard | 1ccf59c277d4 | 36 | 1 / 1 | 49 / 49 | 307 / 307 | 0 | 0 | 0 | 0 |
 | gson | hard | fcd416909db2 | 85 | 1 / 1 | 175 / 208 | 1155 / 1217 | 116 | 42 | 7 | 0 |
-| teavm-classlib | candidate | 96bc6bd76fb9 | 1079 | 1 / 1 | 1337 / 1537 | 11919 / 13129 | 1367 | 387 | 5 | 88 |
+| teavm-classlib | candidate | 96bc6bd76fb9 | 1079 | 1 / 1 | 1337 / 1537 | 11919 / 13129 | 1367 | 377 | 5 | 88 |
 
 ## Failures
 
@@ -170,8 +170,8 @@ No gaps.
 | 2 | `static org/teavm/classlib/PlatformDetector.isJavaScript()Z (missing class)` | 14 | 37 | 37 |
 | 3 | `static org/teavm/classlib/PlatformDetector.isWebAssemblyGC()Z (missing class)` | 11 | 27 | 27 |
 | 4 | `class org/teavm/jso/typedarrays/Int8Array` | 9 | 13 | 14 |
-| 5 | `class org/teavm/jso/typedarrays/DataView` | 8 | 14 | 14 |
-| 6 | `class com/jcraft/jzlib/GZIPException` | 7 | 7 | 7 |
+| 5 | `class com/jcraft/jzlib/GZIPException` | 9 | 9 | 9 |
+| 6 | `class org/teavm/jso/typedarrays/DataView` | 8 | 14 | 14 |
 | 7 | `static org/teavm/classlib/PlatformDetector.isLowLevel()Z (missing class)` | 6 | 21 | 21 |
 | 8 | `virtual org/teavm/jso/typedarrays/DataView.getByteLength()I (missing class)` | 6 | 6 | 6 |
 | 9 | `interface org/teavm/platform/metadata/ResourceMap.has(Ljava/lang/String;)Z (missing class)` | 5 | 13 | 13 |
@@ -179,7 +179,7 @@ No gaps.
 
 ## Library: teavm-classlib
 
-Classes clean 1337 / 1537, methods clean 11919 / 13129, 1367 findings in 387 distinct gaps.
+Classes clean 1337 / 1537, methods clean 11919 / 13129, 1367 findings in 377 distinct gaps.
 
 ### Compiler Gaps
 
@@ -257,8 +257,8 @@ Coupling columns count the package's classes that reference each missing third-p
 | 2 | `static org/teavm/classlib/PlatformDetector.isJavaScript()Z (missing class)` | 14 | 37 | 37 |
 | 3 | `static org/teavm/classlib/PlatformDetector.isWebAssemblyGC()Z (missing class)` | 11 | 27 | 27 |
 | 4 | `class org/teavm/jso/typedarrays/Int8Array` | 9 | 13 | 14 |
-| 5 | `class org/teavm/jso/typedarrays/DataView` | 8 | 14 | 14 |
-| 6 | `class com/jcraft/jzlib/GZIPException` | 7 | 7 | 7 |
+| 5 | `class com/jcraft/jzlib/GZIPException` | 9 | 9 | 9 |
+| 6 | `class org/teavm/jso/typedarrays/DataView` | 8 | 14 | 14 |
 | 7 | `static org/teavm/classlib/PlatformDetector.isLowLevel()Z (missing class)` | 6 | 21 | 21 |
 | 8 | `virtual org/teavm/jso/typedarrays/DataView.getByteLength()I (missing class)` | 6 | 6 | 6 |
 | 9 | `interface org/teavm/platform/metadata/ResourceMap.has(Ljava/lang/String;)Z (missing class)` | 5 | 13 | 13 |
@@ -279,20 +279,20 @@ Coupling columns count the package's classes that reference each missing third-p
 | 24 | `static org/teavm/runtime/fs/VirtualFileSystemProvider.getInstance()Lorg/teavm/runtime/fs/VirtualFileSystem; (missing class)` | 3 | 3 | 3 |
 | 25 | `class org/teavm/interop/AsyncCallback` | 3 | 3 | 3 |
 | 26 | `native method org/teavm/classlib/java/lang/TThrowable.getCause()Lorg/teavm/classlib/java/lang/TThrowable;` | 3 | 3 | 3 |
-| 27 | `interface org/teavm/runtime/fs/VirtualFileSystem.isWindows()Z (missing class)` | 2 | 13 | 13 |
-| 28 | `interface org/teavm/runtime/fs/VirtualFileSystem.getFile(Ljava/lang/String;)Lorg/teavm/runtime/fs/VirtualFile; (missing class)` | 2 | 11 | 11 |
-| 29 | `native method org/teavm/classlib/java/lang/TDouble.isNaN(D)Z` | 2 | 9 | 9 |
-| 30 | `virtual org/teavm/runtime/reflect/ClassInfo.modifiers()I (missing class)` | 2 | 8 | 8 |
-| 31 | `native method org/teavm/classlib/java/lang/TFloat.isNaN(F)Z` | 2 | 7 | 7 |
-| 32 | `virtual org/teavm/jso/typedarrays/DataView.setUint16(IIZ)V (missing class)` | 2 | 6 | 6 |
-| 33 | `virtual org/teavm/runtime/reflect/ClassInfo.itemType()Lorg/teavm/runtime/reflect/ClassInfo; (missing class)` | 2 | 5 | 5 |
-| 34 | `virtual org/teavm/runtime/reflect/MethodInfo.reflection()Lorg/teavm/runtime/reflect/MethodReflectionInfo; (missing class)` | 2 | 5 | 5 |
-| 35 | `virtual org/teavm/jso/typedarrays/DataView.setFloat64(IDZ)V (missing class)` | 2 | 5 | 5 |
-| 36 | `virtual org/teavm/jso/typedarrays/DataView.setFloat32(IFZ)V (missing class)` | 2 | 5 | 5 |
-| 37 | `virtual org/teavm/jso/typedarrays/DataView.setInt16(IIZ)V (missing class)` | 2 | 5 | 5 |
-| 38 | `virtual org/teavm/jso/typedarrays/DataView.setInt32(IIZ)V (missing class)` | 2 | 5 | 5 |
-| 39 | `virtual org/teavm/jso/typedarrays/DataView.setBigInt64(IJZ)V (missing class)` | 2 | 5 | 5 |
-| 40 | `native method org/teavm/classlib/java/lang/TMath.exp(D)D` | 2 | 5 | 5 |
+| 27 | `missing class org/teavm/model/ClassHolderTransformer, the superinterface of org/teavm/classlib/impl/regex/PatternCompileTransformer` | 2 | 19 | 19 |
+| 28 | `interface org/teavm/runtime/fs/VirtualFileSystem.isWindows()Z (missing class)` | 2 | 13 | 13 |
+| 29 | `interface org/teavm/runtime/fs/VirtualFileSystem.getFile(Ljava/lang/String;)Lorg/teavm/runtime/fs/VirtualFile; (missing class)` | 2 | 11 | 11 |
+| 30 | `missing class org/teavm/runtime/EventQueue$Event, the superinterface of org/teavm/classlib/java/lang/ref/TReferenceQueue$RemoveCallback` | 2 | 10 | 10 |
+| 31 | `native method org/teavm/classlib/java/lang/TDouble.isNaN(D)Z` | 2 | 9 | 9 |
+| 32 | `virtual org/teavm/runtime/reflect/ClassInfo.modifiers()I (missing class)` | 2 | 8 | 8 |
+| 33 | `missing class org/teavm/runtime/EventQueue$Event, the superinterface of org/teavm/classlib/java/lang/TObject$NotifyListener` | 2 | 8 | 8 |
+| 34 | `missing class org/teavm/runtime/EventQueue$Event, the superinterface of org/teavm/classlib/java/util/concurrent/TArrayBlockingQueue$WaitHandler` | 2 | 7 | 8 |
+| 35 | `native method org/teavm/classlib/java/lang/TFloat.isNaN(F)Z` | 2 | 7 | 7 |
+| 36 | `virtual org/teavm/jso/typedarrays/DataView.setUint16(IIZ)V (missing class)` | 2 | 6 | 6 |
+| 37 | `missing class org/teavm/platform/metadata/MetadataGenerator, the superinterface of org/teavm/classlib/impl/tz/TimeZoneGenerator` | 2 | 6 | 6 |
+| 38 | `virtual org/teavm/runtime/reflect/ClassInfo.itemType()Lorg/teavm/runtime/reflect/ClassInfo; (missing class)` | 2 | 5 | 5 |
+| 39 | `virtual org/teavm/runtime/reflect/MethodInfo.reflection()Lorg/teavm/runtime/reflect/MethodReflectionInfo; (missing class)` | 2 | 5 | 5 |
+| 40 | `virtual org/teavm/jso/typedarrays/DataView.setFloat64(IDZ)V (missing class)` | 2 | 5 | 5 |
 
 ### Missing JDK Classes (Top 40)
 

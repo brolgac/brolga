@@ -483,12 +483,12 @@ impl<'c> LiftedProgram<'c> {
         let mut missing = FxHashMap::<String, FxHashSet<u32>>::default();
         for finding in &self.dependency_warnings {
             let site = &finding.location;
+            let Some(offset) = site.bytecode_offset else {
+                continue;
+            };
             let symbol =
                 mangle_method_symbol(&site.class, &site.method_name, &site.method_descriptor);
-            missing.entry(symbol).or_default().insert(
-                site.bytecode_offset
-                    .expect("a missing dependency has a resolution instruction"),
-            );
+            missing.entry(symbol).or_default().insert(offset);
         }
         let mut effective = tables.clone();
         let failed: FxHashSet<&str> = self
@@ -1232,9 +1232,13 @@ impl<'a> BodyLifter<'a, '_> {
                 Ok(Some(func))
             }
             Err(FrontendError::Unsupported(finding)) => {
+                let finding = *finding;
+                if finding.category == crate::FindingCategory::Ignored {
+                    self.dependency_warnings.push(finding.clone());
+                }
                 self.lift_failures.push(LiftFailure {
                     symbol: symbol.to_owned(),
-                    finding: *finding,
+                    finding,
                 });
                 Ok(None)
             }
@@ -4780,14 +4784,16 @@ impl<'a> MethodLifter<'a> {
         // A nest host that cannot be loaded is what the user has to repair.
         for class in [self.class_name, declarer].into_iter().filter(|_| private) {
             if let Some(host) = self.metadata.named_nest_host(class) {
-                self.refuse_unloadable(host, self.location_for_pc(pc))?;
-                if self.metadata.get(host).is_none() {
-                    let kind = FindingKind::UnresolvedClass {
+                // An error also where a missing library is the reason: the program can get here.
+                let kind = match self.metadata.load_failure_of(host) {
+                    Some(failure) => failure.clone().into(),
+                    None if self.metadata.get(host).is_none() => FindingKind::UnresolvedClass {
                         class: host.to_owned(),
-                    };
-                    let finding = Finding::unsupported(kind, self.location_for_pc(pc));
-                    return Err(FrontendError::Unsupported(Box::new(finding)));
-                }
+                    },
+                    None => continue,
+                };
+                let finding = Finding::unsupported(kind, self.location_for_pc(pc));
+                return Err(FrontendError::Unsupported(Box::new(finding)));
             }
         }
         let (owner, name, descriptor) = member;
@@ -4850,30 +4856,55 @@ impl<'a> MethodLifter<'a> {
         self.unproven_access(&need.owner, Some(member), pc)
     }
 
+    /// Whether this method is the one a launcher enters at. A main class that cannot be loaded
+    /// stays an error, even when the class below its missing supertype is only a warning.
+    fn is_entry_method(&self) -> bool {
+        !self.metadata.entry_symbol.is_empty()
+            && self.metadata.entry_symbol
+                == mangle_method_symbol(
+                    &self.method_id.class,
+                    &self.method_id.name,
+                    &self.method_id.descriptor,
+                )
+    }
+
     fn refuse_unloadable(
         &self,
         class: &str,
         location: FindingLocation,
     ) -> Result<(), FrontendError> {
-        match self.metadata.load_failure_of(class) {
-            None => Ok(()),
-            Some(failure) => Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
-                failure.clone().into(),
-                location,
-            )))),
+        let Some(failure) = self.metadata.load_failure_of(class) else {
+            return Ok(());
+        };
+        if let Some(kind) = self.dependencies.missing(self.metadata, class)
+            && !(class == self.class_name && self.is_entry_method())
+        {
+            let finding = self.dependencies.finding(kind, location);
+            return Err(FrontendError::Unsupported(Box::new(finding)));
         }
+        Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
+            failure.clone().into(),
+            location,
+        ))))
     }
 
     /// Reports a type test at `pc` of a type the program does not contain. Nothing here can
     /// answer it: the JVM may have the class, and an object that is an instance of it.
     fn report_absent_type(&mut self, target: &str, pc: usize) {
-        if let Some(class) = self.metadata.absent_class(target) {
-            let kind = FindingKind::UnresolvedClass {
-                class: class.to_owned(),
-            };
-            let finding = Finding::unsupported(kind, self.location_for_pc(pc));
-            self.findings.push(finding);
-        }
+        let Some(class) = self.metadata.absent_class(target) else {
+            return;
+        };
+        let location = self.location_for_pc(pc);
+        let finding = match self.dependencies.missing(self.metadata, target) {
+            Some(kind) => self.dependencies.finding(kind, location),
+            None => Finding::unsupported(
+                FindingKind::UnresolvedClass {
+                    class: class.to_owned(),
+                },
+                location,
+            ),
+        };
+        self.findings.push(finding);
     }
 
     /// A handler's catch type is tested wherever its range can throw, and is reported once, at

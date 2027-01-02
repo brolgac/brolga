@@ -10,8 +10,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 use brolga_frontend::{
-    BytecodeSite, ChainId, ClassOrigin, Finding, FindingKind, Frame, FrameChains, LiftFailure,
-    LiftedProgram, MessageId, MethodId, MethodIdx, ProgramMetadata, ResolvedField,
+    BytecodeSite, ChainId, ClassOrigin, Finding, FindingCategory, FindingKind, Frame, FrameChains,
+    LiftFailure, LiftedProgram, MessageId, MethodId, MethodIdx, ProgramMetadata, ResolvedField,
     is_library_class,
     java_dialect::{
         JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaClassDeclOp, JavaGetFieldOp,
@@ -175,6 +175,17 @@ pub(crate) fn reached_failures<'a>(
     program: &'a LiftedProgram,
     reached: Option<&'a FxHashSet<String>>,
 ) -> impl Iterator<Item = &'a LiftFailure> {
+    if let Some(reached) = reached {
+        for failure in &program.lift_failures {
+            assert!(
+                !(reached.contains(&failure.symbol)
+                    && failure.finding.category == FindingCategory::Ignored),
+                "a method the program can reach is never only a warning: {}: {}",
+                failure.symbol,
+                failure.finding
+            );
+        }
+    }
     program
         .lift_failures
         .iter()

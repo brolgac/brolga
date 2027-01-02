@@ -35,9 +35,11 @@ mod platform;
 mod test_stdlib;
 
 use gated::{
-    check_program_bytes_with_stdlib, check_reachable_program_bytes_with_stdlib,
+    check_program_bytes_with_stdlib, check_program_bytes_with_stdlib_and_known,
+    check_reachable_program_bytes_with_stdlib, check_reachable_program_bytes_with_stdlib_and_known,
     check_reachable_program_exceptions_with_stdlib,
     check_reachable_program_performance_with_stdlib, check_reachable_program_why_with_stdlib,
+    check_whole_program_with_null_safety,
 };
 
 /// The compiler's check entry points that take the standard library. Each call lifts the whole
@@ -91,6 +93,57 @@ mod gated {
     ) -> Result<CheckReport, CompilerError> {
         let _permit = Permit::take();
         brolgac::check_reachable_program_bytes_with_stdlib(program, stdlib, entry_class)
+    }
+
+    pub fn check_program_bytes_with_stdlib_and_known(
+        program: &[Vec<u8>],
+        known: brolga_frontend::KnownFacts,
+        stdlib: &[Vec<u8>],
+    ) -> Result<CheckReport, CompilerError> {
+        let _permit = Permit::take();
+        let report = brolgac::check::check_whole_program_with_null_safety(
+            program,
+            known,
+            stdlib,
+            None,
+            brolgac::project::NullSafetyLevel::Off,
+        );
+        crate::platform::release_unused_heap();
+        report
+    }
+
+    pub fn check_reachable_program_bytes_with_stdlib_and_known(
+        program: &[Vec<u8>],
+        known: brolga_frontend::KnownFacts,
+        stdlib: &[Vec<u8>],
+        entry_class: &str,
+    ) -> Result<CheckReport, CompilerError> {
+        let _permit = Permit::take();
+        brolgac::check_reachable_program_with_sections(
+            program,
+            known,
+            stdlib,
+            entry_class,
+            brolgac::CheckSections::default(),
+        )
+    }
+
+    pub fn check_whole_program_with_null_safety(
+        program: &[Vec<u8>],
+        stdlib: &[Vec<u8>],
+        packages: Option<&[String]>,
+        level: brolgac::project::NullSafetyLevel,
+    ) -> Result<CheckReport, CompilerError> {
+        let _permit = Permit::take();
+        let report = brolgac::check::check_whole_program_with_null_safety(
+            program,
+            brolga_frontend::KnownFacts::default(),
+            stdlib,
+            packages,
+            level,
+        );
+        crate::platform::release_unused_heap();
+        report
     }
 
     pub fn check_reachable_program_performance_with_stdlib(
@@ -6441,6 +6494,358 @@ fn classes_with_a_missing_supertype_are_findings() {
             Some(FindingKind::MissingSupertype(_))
         ),
         "{error}"
+    );
+}
+
+/// A missing library class is a warning in a whole-input check as in a reachable one, in every
+/// form a class path uses it: a superclass or interface, directly or further up the hierarchy,
+/// a catch type, a class below a missing exception, and a type in a method, lambda, field or
+/// annotation. A missing JDK supertype, an entry class that cannot load and every use under
+/// `missing-dependencies = "error"` stay errors.
+#[test]
+fn missing_dependencies_are_warnings_in_every_check_form() {
+    let src = TempDir::new().expect("temp dir");
+    let files = [
+        ("dep/Base.java", "package dep; public class Base {}"),
+        ("dep/Face.java", "package dep; public interface Face {}"),
+        (
+            "dep/Ex.java",
+            "package dep; public class Ex extends RuntimeException {}",
+        ),
+        (
+            "dep/Thing.java",
+            "package dep; public class Thing { public int x; public static void go() {} }",
+        ),
+        (
+            "dep/Task.java",
+            "package dep; public interface Task { void run(); }",
+        ),
+        ("dep/Mark.java", "package dep; public @interface Mark {}"),
+        (
+            "Main.java",
+            r#"import java.awt.event.MouseAdapter;
+class Sub extends dep.Base {}
+class Mid extends dep.Base {}
+class Leaf extends Mid {}
+class Impl implements dep.Face {}
+interface MidFace extends dep.Face {}
+class ImplFurther implements MidFace {}
+class Both extends dep.Base implements dep.Face {}
+class MyEx extends dep.Ex {}
+class Orphan extends dep.Base { int x; }
+class JdkSub extends MouseAdapter {}
+class JdkMain extends MouseAdapter { public static void main(String[] a) {} }
+class FieldHolder { dep.Thing f; }
+@dep.Mark class Marked {}
+class Catcher { static void direct() { try { throw new RuntimeException(); } catch (dep.Ex e) {} } }
+class CatcherBelow { static void below() { try { throw new RuntimeException(); } catch (MyEx e) {} } }
+class CatchMain { public static void main(String[] a) { try { System.out.println(); } catch (dep.Ex e) {} } }
+class DeadMain extends dep.Base { public static void main(String[] a) {} }
+public class Main {
+    static Object make() { return new dep.Thing(); }
+    static int fieldUse() { return new dep.Thing().x; }
+    static void bodyCall() { dep.Thing.go(); }
+    static Runnable lambdaBody() { return () -> { new dep.Thing(); }; }
+    static dep.Task lambdaSam() { return () -> {}; }
+    static void useLambdaSam() { dep.Task task = lambdaSam(); task.run(); }
+    static Runnable lambdaRef() { return dep.Thing::go; }
+    static void useSub() { new Sub(); }
+    static void useLeaf() { new Leaf(); }
+    static void useImpl() { new Impl(); }
+    static void useImplFurther() { new ImplFurther(); }
+    static void useBoth() { new Both(); }
+    static void useOrphan() { new Orphan(); }
+    static void catchDirect() { Catcher.direct(); }
+    static void catchBelow() { CatcherBelow.below(); }
+    public static void main(String[] args) {
+        make();
+        fieldUse();
+        bodyCall();
+        lambdaBody().run();
+        useLambdaSam();
+        lambdaRef().run();
+        useSub();
+        useLeaf();
+        useImpl();
+        useImplFurther();
+        useBoth();
+        useOrphan();
+        catchDirect();
+        catchBelow();
+        new FieldHolder();
+        new Marked();
+    }
+}
+"#,
+        ),
+    ];
+    let mut sources = Vec::new();
+    for (rel, text) in files {
+        let path = src.path().join(rel);
+        fs::create_dir_all(path.parent().expect("source parent")).expect("create source dir");
+        fs::write(&path, text).expect("write source");
+        sources.push(path);
+    }
+    let (workdir, class_paths) = compile_java_sources(&sources, &[]);
+    let gone = [
+        "dep/Base.class",
+        "dep/Face.class",
+        "dep/Ex.class",
+        "dep/Thing.class",
+        "dep/Task.class",
+        "dep/Mark.class",
+    ];
+    let binaries: Vec<Vec<u8>> = class_paths
+        .iter()
+        .filter(|path| {
+            let rel = path
+                .strip_prefix(workdir.path())
+                .expect("class is in the build folder");
+            !gone.iter().any(|gone| rel == Path::new(gone))
+        })
+        .map(|path| fs::read(path).expect("read class"))
+        .collect();
+    assert_eq!(binaries.len(), class_paths.len() - gone.len());
+
+    let missing_classes = |report: &CheckReport| -> BTreeSet<String> {
+        all_program_findings(report)
+            .into_iter()
+            .filter_map(|finding| finding.kind.missing_class().map(str::to_owned))
+            .collect()
+    };
+    let expected_missing: BTreeSet<String> =
+        ["dep/Base", "dep/Ex", "dep/Face", "dep/Task", "dep/Thing"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    let mut expected_whole = expected_missing.clone();
+    expected_whole.insert("java/awt/event/MouseAdapter".to_owned());
+
+    // A whole-input check warns for every optional use, while a JDK supertype stays an error.
+    let whole = check_program_bytes_with_stdlib(&binaries, stdlib_classes())
+        .expect("a missing library is a finding");
+    assert_eq!(missing_classes(&whole), expected_whole);
+    let mut ignored = BTreeSet::new();
+    for finding in all_program_findings(&whole) {
+        if finding.category == FindingCategory::Ignored {
+            ignored.insert(
+                finding
+                    .kind
+                    .missing_class()
+                    .expect("a missing class")
+                    .to_owned(),
+            );
+            assert!(
+                !matches!(&finding.kind, FindingKind::UnresolvedClass { class } if class == "dep/Mark"),
+                "an annotation type is not a use: {finding}"
+            );
+        } else {
+            assert!(
+                matches!(&finding.kind, FindingKind::MissingSupertype(missing)
+                    if missing.supertype.starts_with("java/awt/")),
+                "only a missing JDK supertype stays unsupported: {finding}"
+            );
+        }
+    }
+    assert_eq!(ignored, expected_missing);
+    assert!(
+        !all_program_findings(&whole)
+            .iter()
+            .any(|finding| matches!(finding.location.class.as_str(), "FieldHolder" | "Marked")),
+        "a field type and an annotation are not uses"
+    );
+    assert!(
+        all_program_findings(&whole)
+            .iter()
+            .any(|finding| finding.location.class == "Main"
+                && finding.location.method_name == "fieldUse"
+                && finding.category == FindingCategory::Ignored),
+        "a field access on a missing type is a warning"
+    );
+    for class in ["Mid", "Leaf", "ImplFurther"] {
+        assert!(
+            all_program_findings(&whole).iter().any(|finding| {
+                finding.location.class == class
+                    && finding.category == FindingCategory::Ignored
+                    && matches!(finding.kind, FindingKind::MissingSupertype(_))
+            }),
+            "the class below the missing one in {class} is a warning"
+        );
+    }
+
+    // A reachable check from Main agrees, and does not refuse the build.
+    let reachable = check_reachable_program_bytes_with_stdlib(&binaries, stdlib_classes(), "Main")
+        .expect("a missing library is a finding");
+    assert_eq!(missing_classes(&reachable), expected_missing);
+    assert!(
+        all_program_findings(&reachable)
+            .iter()
+            .all(|finding| finding.category == FindingCategory::Ignored),
+        "{}",
+        reachable.format_text()
+    );
+    assert!(!reachable.refuses_build());
+
+    // A main class that cannot load, or cannot verify its catch type, is still refused.
+    for entry in ["CatchMain", "DeadMain"] {
+        let refused = check_reachable_program_bytes_with_stdlib(&binaries, stdlib_classes(), entry)
+            .expect("an unloadable entry is a finding");
+        assert!(
+            all_program_findings(&refused)
+                .iter()
+                .any(|finding| finding.category == FindingCategory::Unsupported),
+            "{entry}: {}",
+            refused.format_text()
+        );
+        assert!(refused.refuses_build(), "{entry}");
+    }
+    let jdk = check_reachable_program_bytes_with_stdlib(&binaries, stdlib_classes(), "JdkMain")
+        .expect("a JDK gap is a finding");
+    assert!(jdk.refuses_build());
+    assert!(all_program_findings(&jdk).iter().any(|finding| {
+        matches!(&finding.kind, FindingKind::MissingSupertype(missing)
+            if missing.supertype == "java/awt/event/MouseAdapter")
+            && finding.category == FindingCategory::Unsupported
+    }));
+
+    // With `missing-dependencies = "error"`, the same uses are unsupported in both scopes.
+    let strict_whole = check_program_bytes_with_stdlib_and_known(
+        &binaries,
+        brolga_frontend::KnownFacts::default().require_dependencies(true),
+        stdlib_classes(),
+    )
+    .expect("strict check reports");
+    assert!(
+        !all_program_findings(&strict_whole).is_empty()
+            && all_program_findings(&strict_whole)
+                .iter()
+                .all(|finding| finding.category == FindingCategory::Unsupported),
+        "{}",
+        strict_whole.format_text()
+    );
+    let strict_reachable = check_reachable_program_bytes_with_stdlib_and_known(
+        &binaries,
+        brolga_frontend::KnownFacts::default().require_dependencies(true),
+        stdlib_classes(),
+        "Main",
+    )
+    .expect("strict check reports");
+    assert!(
+        !all_program_findings(&strict_reachable).is_empty()
+            && all_program_findings(&strict_reachable)
+                .iter()
+                .all(|finding| finding.category == FindingCategory::Unsupported),
+        "{}",
+        strict_reachable.format_text()
+    );
+    assert!(strict_reachable.refuses_build());
+}
+
+/// A private member of another nest mate needs the nest host to load. A build without `--check`
+/// and a reachable check both refuse the missing host, as before a missing library became a
+/// warning.
+#[test]
+fn a_missing_nest_host_is_an_error_in_a_build_and_a_check() {
+    let src = TempDir::new().expect("temp dir");
+    let host = src.path().join("Host.java");
+    let main = src.path().join("Main.java");
+    fs::write(
+        &host,
+        "public class Host {\n\
+         \x20   static class Inner {\n\
+         \x20       private String secret() { return \"secret\"; }\n\
+         \x20   }\n\
+         \x20   static class User {\n\
+         \x20       String call() { return new Inner().secret(); }\n\
+         \x20   }\n\
+         }\n",
+    )
+    .expect("write Host");
+    fs::write(
+        &main,
+        "public class Main {\n\
+         \x20   public static void main(String[] args) {\n\
+         \x20       System.out.println(new Host.User().call());\n\
+         \x20   }\n\
+         }\n",
+    )
+    .expect("write Main");
+    let (workdir, class_paths) = compile_java_sources(&[host, main], &[]);
+    let binaries: Vec<Vec<u8>> = class_paths
+        .iter()
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("Host.class"))
+        .map(|path| fs::read(path).expect("read class"))
+        .collect();
+    assert_eq!(binaries.len(), 3);
+
+    let check = check_reachable_program_bytes_with_stdlib(&binaries, stdlib_classes(), "Main")
+        .expect("a missing nest host is a finding");
+    assert!(check.refuses_build(), "{}", check.format_text());
+    assert!(
+        all_program_findings(&check).iter().any(|finding| {
+            finding.category == FindingCategory::Unsupported
+                && matches!(&finding.kind, FindingKind::UnresolvedClass { class } if class == "Host")
+                && finding.location.class == "Host$User"
+        }),
+        "{}",
+        check.format_text()
+    );
+
+    let mut program = stdlib_classes().to_vec();
+    program.extend(binaries);
+    let tmp = TempDir::new().expect("temp dir");
+    let error = compile_error(&tmp, &program, "Main");
+    assert!(
+        error.findings().iter().any(|finding| {
+            finding.category == FindingCategory::Unsupported
+                && matches!(&finding.kind, FindingKind::UnresolvedClass { class } if class == "Host")
+        }),
+        "{error}"
+    );
+    assert!(!workdir.path().join("Main.bin").exists());
+}
+
+/// A whole-input check with null safety on judges nulls while a warning about a class below a
+/// missing one has no instruction to point at.
+#[test]
+fn null_safety_ignores_a_missing_dependency_warning_without_an_instruction() {
+    let src = TempDir::new().expect("temp dir");
+    let dep = src.path().join("dep");
+    fs::create_dir_all(&dep).expect("create dep");
+    let base = dep.join("Base.java");
+    let program_src = src.path().join("Program.java");
+    fs::write(&base, "package dep; public class Base {}\n").expect("write Base");
+    fs::write(
+        &program_src,
+        "import org.jspecify.annotations.NullMarked;\n\
+         @NullMarked class Marked { static String bad() { return null; } }\n\
+         class Sub extends dep.Base {}\n",
+    )
+    .expect("write Program");
+    let (workdir, class_paths) = compile_java_sources(&[base, program_src], &[]);
+    let binaries: Vec<Vec<u8>> = class_paths
+        .iter()
+        .filter(|path| {
+            path.strip_prefix(workdir.path()).expect("in build folder")
+                != Path::new("dep/Base.class")
+        })
+        .map(|path| fs::read(path).expect("read class"))
+        .collect();
+    let report = check_whole_program_with_null_safety(
+        &binaries,
+        stdlib_classes(),
+        None,
+        brolgac::project::NullSafetyLevel::Warn,
+    )
+    .expect("a warning without an instruction is skipped by null analysis");
+    assert!(
+        all_program_findings(&report).iter().any(|finding| {
+            finding.category == FindingCategory::Ignored
+                && matches!(&finding.kind, FindingKind::MissingSupertype(missing)
+                    if missing.supertype == "dep/Base")
+        }),
+        "{}",
+        report.format_text()
     );
 }
 
