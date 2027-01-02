@@ -79,6 +79,16 @@ impl Dependencies {
             class: class.to_owned(),
         })
     }
+
+    /// The finding for a missing dependency, which `missing-dependencies` makes a warning or
+    /// an error.
+    pub(super) fn finding(&self, kind: FindingKind, location: FindingLocation) -> Finding {
+        if self.required {
+            Finding::unsupported(kind, location)
+        } else {
+            Finding::ignored(kind, location)
+        }
+    }
 }
 
 impl MethodLifter<'_> {
@@ -216,11 +226,8 @@ impl MethodLifter<'_> {
 
     fn report_missing(&mut self, pc: usize, kind: FindingKind) {
         let location = self.location_for_pc(pc);
-        self.findings.push(if self.dependencies.required {
-            Finding::unsupported(kind, location)
-        } else {
-            Finding::ignored(kind, location)
-        });
+        let finding = self.dependencies.finding(kind, location);
+        self.findings.push(finding);
     }
 
     fn throw_missing(

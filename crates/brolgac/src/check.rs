@@ -1501,9 +1501,18 @@ fn format_class_reports(
                 format!("{}{}", m.name, m.descriptor)
             };
             if m.partially_analyzed {
+                let stopped = if m
+                    .findings
+                    .iter()
+                    .all(|finding| finding.category == FindingCategory::Ignored)
+                {
+                    "missing dependency"
+                } else {
+                    "unsupported operation"
+                };
                 let _ = writeln!(
                     out,
-                    "    {method}: [checking stopped at the first unsupported operation]"
+                    "    {method}: [checking stopped at the first {stopped}]"
                 );
             } else {
                 let _ = writeln!(out, "    {method}:");
