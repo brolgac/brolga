@@ -1,6 +1,7 @@
-//! The HTTP relays under `tests/fixtures/packages/relay/`: one with a single thread, and one with a
-//! virtual thread per connection. A stub upstream and a scripted client run on the JVM, and only
-//! the relay between them changes from run to run.
+//! The HTTP relays under `tests/fixtures/packages/relay/`: one that serves one connection at a time,
+//! one with a virtual thread per connection, and one with a single thread and a `Selector`. A stub
+//! upstream and a scripted client run on the JVM, and only the relay between them changes from run
+//! to run.
 
 use std::{
     fs,
@@ -27,6 +28,8 @@ use crate::{
 const BLOCKING: &str = "Relay";
 const VIRTUAL: &str = "RelayThreads";
 const DRAINING: &str = "DrainingRelay";
+const SELECTOR: &str = "RelaySelector";
+const DRAINING_SELECTOR: &str = "DrainingSelector";
 
 /// How long a JVM beside the relay may take. The relay itself runs under the suite's supervisor.
 const HELPER_LIMIT: Duration = Duration::from_secs(300);
@@ -507,6 +510,18 @@ fn a_relay_answers_many_clients_at_once_as_on_openjdk() {
     }
 }
 
+/// `exchange` without the relay's word of a client that had left, where the system does not give it
+/// such a connection.
+fn without_the_gone(exchange: &Exchange, gets_the_gone: bool) -> Exchange {
+    let mut compared = exchange.clone();
+    if !gets_the_gone {
+        let output = String::from_utf8_lossy(&compared.relay.stdout).into_owned();
+        let kept = output.lines().filter(|&line| line != "client gone");
+        compared.relay.stdout = kept.collect::<Vec<_>>().join("\n").into_bytes();
+    }
+    compared
+}
+
 #[test]
 fn a_relay_serves_on_beside_clients_that_leave_early_as_on_openjdk() {
     // A client can be gone before the relay accepts it, and the relay says so if it gets it at all.
@@ -514,15 +529,7 @@ fn a_relay_serves_on_beside_clients_that_leave_early_as_on_openjdk() {
         "needs a macOS expectation: `accept` passes over a connection that was reset while it \
          waited, which OpenJDK returns",
     );
-    let compared = |exchange: &Exchange| {
-        let mut compared = exchange.clone();
-        if !gets_the_gone {
-            let output = String::from_utf8_lossy(&compared.relay.stdout).into_owned();
-            let kept = output.lines().filter(|&line| line != "client gone");
-            compared.relay.stdout = kept.collect::<Vec<_>>().join("\n").into_bytes();
-        }
-        compared
-    };
+    let compared = |exchange: &Exchange| without_the_gone(exchange, gets_the_gone);
     for main in [BLOCKING, VIRTUAL] {
         let expected = "after they left: HTTP/1.1 200 OK";
         // Leave time for scheduling and collection while these clients depart.
@@ -573,30 +580,37 @@ fn a_relay_drops_a_client_that_takes_no_answer_as_on_openjdk() {
 #[test]
 fn a_relay_ends_on_a_stop_signal_while_requests_run_as_on_openjdk() {
     // The blocking relay never gets to the other two, so their ends are resets.
-    for (main, group, other) in [
-        (BLOCKING, "signal", ": java.net.SocketException"),
-        (VIRTUAL, "signal-beside", " rest: \n"),
-    ] {
-        assert_builds_agree(main, group, &[], signalled_exchange, |name, ours, jvm| {
-            let Some(jvm) = jvm else {
-                for end in [
-                    "busy rest: \n",
-                    &format!("half{other}"),
-                    &format!("idle{other}"),
-                ] {
-                    assert!(ours.client.contains(end), "{end}: {}", ours.client);
-                }
-                return;
-            };
-            assert_same_exchange(name, &ordered(ours), &ordered(jvm));
-        });
-    }
+    assert_ends_on_a_signal(BLOCKING, "signal", ": java.net.SocketException");
+    assert_ends_on_a_signal(VIRTUAL, "signal-beside", " rest: \n");
+}
+
+/// The relay `main` ends on `SIGTERM` in the middle of `group` as on the JVM. `other` is how the
+/// ends of the two connections that are not waiting for upstream are printed.
+fn assert_ends_on_a_signal(main: &str, group: &str, other: &str) {
+    assert_builds_agree(main, group, &[], signalled_exchange, |name, ours, jvm| {
+        let Some(jvm) = jvm else {
+            for end in [
+                "busy rest: \n",
+                &format!("half{other}"),
+                &format!("idle{other}"),
+            ] {
+                assert!(ours.client.contains(end), "{end}: {}", ours.client);
+            }
+            return;
+        };
+        assert_same_exchange(name, &ordered(ours), &ordered(jvm));
+    });
 }
 
 #[test]
 fn a_relay_with_a_shutdown_hook_ends_its_requests_on_a_stop_signal_as_on_openjdk() {
+    assert_drains_on_a_signal(DRAINING);
+}
+
+/// The relay `main`, which has a shutdown hook, lets its connections end on `SIGTERM`.
+fn assert_drains_on_a_signal(main: &str) {
     assert_builds_agree(
-        DRAINING,
+        main,
         "drain",
         &["--wait", "2000"],
         signalled_exchange,
@@ -619,6 +633,11 @@ fn a_relay_with_a_shutdown_hook_ends_its_requests_on_a_stop_signal_as_on_openjdk
 /// and every control character and blank in every part of a request and of a reply.
 #[test]
 fn a_relay_treats_every_case_of_the_table_as_on_openjdk() {
+    assert_treats_the_table(&[BLOCKING, VIRTUAL]);
+}
+
+/// Runs `relay.Walk`'s groups with each of the relays `mains`, all at once.
+fn assert_treats_the_table(mains: &[&str]) {
     // Only the cases whose upstream stays silent wait this long. On a busy machine, or with a
     // collection at every allocation, a relay takes seconds to read what upstream has sent.
     let wait = if under_gc_stress() { "10000" } else { "5000" };
@@ -648,7 +667,7 @@ fn a_relay_treats_every_case_of_the_table_as_on_openjdk() {
         ),
     ];
     thread::scope(|scope| {
-        for main in [BLOCKING, VIRTUAL] {
+        for &main in mains {
             for (group, options, expected) in groups {
                 spawn_in_test(scope, move || {
                     assert_relay_parity(main, group, options, expected);
@@ -660,13 +679,15 @@ fn a_relay_treats_every_case_of_the_table_as_on_openjdk() {
 
 #[test]
 fn a_relay_gives_up_peers_that_send_a_byte_at_a_time_as_on_openjdk() {
-    let options = [
-        "--idle", "2000", "--wait", "1000", "--head", "1000", "--body", "1500", "--drain", "1000",
-    ];
     for main in [BLOCKING, VIRTUAL] {
-        assert_relay_parity(main, "trickle", &options, "after them: HTTP/1.1 200 OK");
+        assert_relay_parity(main, "trickle", &TRICKLE, "after them: HTTP/1.1 200 OK");
     }
 }
+
+/// Short limits for a whole head, body and reply, and for what follows a last answer.
+const TRICKLE: [&str; 10] = [
+    "--idle", "2000", "--wait", "1000", "--head", "1000", "--body", "1500", "--drain", "1000",
+];
 
 #[test]
 fn a_relay_at_its_connection_limit_serves_the_next_client_later_as_on_openjdk() {
@@ -678,25 +699,29 @@ fn a_relay_at_its_connection_limit_serves_the_next_client_later_as_on_openjdk() 
     );
 }
 
-/// `relay.FlakyRelay` is both relays on a socket whose first three accepts fail.
+/// `relay.FlakyRelay` is each relay on a listener whose first three accepts fail.
 #[test]
 fn a_relay_accepts_again_after_a_failed_accept_as_on_openjdk() {
     for main in ["FlakyRelay", "FlakyRelay$Blocking"] {
-        assert_builds_agree(main, "once", &[], exchange, |name, ours, jvm| {
-            let relay = String::from_utf8_lossy(&ours.relay.stdout);
-            assert_eq!(
-                relay.matches("accept failed\n").count(),
-                3,
-                "{name}: {relay}"
-            );
-            assert!(!relay.contains("without a pause"), "{name}: {relay}");
-            let expected = "once: HTTP/1.1 200 OK";
-            assert!(ours.client.contains(expected), "{name}: {}", ours.client);
-            if let Some(jvm) = jvm {
-                assert_same_exchange(name, &ordered(ours), &ordered(jvm));
-            }
-        });
+        assert_accepts_again(main);
     }
+}
+
+fn assert_accepts_again(main: &str) {
+    assert_builds_agree(main, "once", &[], exchange, |name, ours, jvm| {
+        let relay = String::from_utf8_lossy(&ours.relay.stdout);
+        assert_eq!(
+            relay.matches("accept failed\n").count(),
+            3,
+            "{name}: {relay}"
+        );
+        assert!(!relay.contains("without a pause"), "{name}: {relay}");
+        let expected = "once: HTTP/1.1 200 OK";
+        assert!(ours.client.contains(expected), "{name}: {}", ours.client);
+        if let Some(jvm) = jvm {
+            assert_same_exchange(name, &ordered(ours), &ordered(jvm));
+        }
+    });
 }
 
 /// `relay.SendRace`: a write and its time limit that end together agree on the socket.
@@ -822,6 +847,7 @@ fn peak_kib(argument: &str) -> u64 {
 fn crowd(
     programs: &Programs,
     build: Build<'_>,
+    main: &str,
     name: &str,
     silent: u32,
     kept: u32,
@@ -831,18 +857,18 @@ fn crowd(
     let dir = around.dir.path();
     let (client, relay, peak) = thread::scope(|scope| {
         let relay = scope.spawn(|| match build {
-            Build::Jvm => jvm_relay(programs, VIRTUAL, &around.arguments)
+            Build::Jvm => jvm_relay(programs, main, &around.arguments)
                 .limit(HELPER_LIMIT)
                 .output()
                 .expect("run the relay on the JVM"),
-            // Every waiting thread reserves a stack of address space, more than the default
-            // limit of a test program holds.
             Build::Native(_) | Build::Jit(_) => {
-                let mut relay = our_relay(build, VIRTUAL, &around.arguments);
-                let limits = RunLimits {
-                    address_space_mib: CROWD_ADDRESS_SPACE_MIB,
-                    ..RunLimits::for_command(&relay)
-                };
+                let mut relay = our_relay(build, main, &around.arguments);
+                let mut limits = RunLimits::for_command(&relay);
+                // Every waiting thread reserves a stack of address space, more than the default
+                // limit of a test program holds. The selector's relay keeps that default.
+                if main == VIRTUAL {
+                    limits.address_space_mib = CROWD_ADDRESS_SPACE_MIB;
+                }
                 test_program::run_with_limits(&mut relay, name, Stdio::null(), limits)
                     .unwrap_or_else(|limit| panic!("{limit}"))
             }
@@ -907,8 +933,15 @@ fn hard_limits() -> (u64, u64) {
 /// checked under AddressSanitizer, whose own memory counts as the program's.
 const KIB_PER_IDLE_CONNECTION: u64 = 64;
 
+/// As [`KIB_PER_IDLE_CONNECTION`] for the selector's relay, which has no stack for a connection.
+const KIB_PER_SELECTED_CONNECTION: u64 = 16;
+
 #[test]
 fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
+    assert_holds_a_crowd(VIRTUAL, KIB_PER_IDLE_CONNECTION);
+}
+
+fn assert_holds_a_crowd(main: &str, kib_per_connection: u64) {
     // A collection on every allocation looks at every waiting thread.
     let (silent, kept): (u32, u32) = if std::env::var_os("JRT_GC_STRESS").is_some() {
         (60, 20)
@@ -924,7 +957,7 @@ fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
     // The relay holds a file for each connection and one more for the upstream of each that has
     // asked: at most ten for each of `kept`, with eight silent ones beside it.
     let (files, address_space) = hard_limits();
-    if address_space < CROWD_ADDRESS_SPACE_MIB << 20 {
+    if main == VIRTUAL && address_space < CROWD_ADDRESS_SPACE_MIB << 20 {
         eprintln!(
             "SKIP: the crowd needs {CROWD_ADDRESS_SPACE_MIB} MiB of address space, and the hard \
              limit is {} MiB",
@@ -940,7 +973,8 @@ fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
         return;
     }
     let programs = programs();
-    let (jvm, jvm_peak) = crowd(&programs, Build::Jvm, "crowd on the JVM", silent, kept);
+    let jvm_name = "crowd on the JVM";
+    let (jvm, jvm_peak) = crowd(&programs, Build::Jvm, main, jvm_name, silent, kept);
     let expected = format!("open {}, answered {kept}", silent + kept);
     assert!(jvm.client.contains(&expected), "{}", jvm.client);
     let all = format!("all {} answered", silent + kept);
@@ -953,20 +987,162 @@ fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
         let exe = dir.path().join("relay");
         compile_program_to_executable_with_opts(
             &programs.binaries,
-            &format!("relay/{VIRTUAL}"),
+            &format!("relay/{main}"),
             runtime_staticlib(),
             &exe,
             opt,
         )
         .unwrap_or_else(|e| panic!("{label} compilation of the relay failed: {e}"));
         let name = format!("crowd {label}");
-        let (ours, peak) = crowd(&programs, Build::Native(&exe), &name, silent, kept);
+        let (ours, peak) = crowd(&programs, Build::Native(&exe), main, &name, silent, kept);
         assert_same_exchange(&name, &ordered(&ours), &ordered(&jvm));
         println!("{name}: peak {peak} KiB, on the JVM {jvm_peak} KiB");
-        let bound = (32 << 10) + u64::from(silent + kept) * KIB_PER_IDLE_CONNECTION;
+        let bound = (32 << 10) + u64::from(silent + kept) * kib_per_connection;
         assert!(
             under_asan() || peak < bound,
             "{name}: peak {peak} KiB, bound {bound} KiB"
         );
     }
+}
+
+// The relay with one thread and a `Selector`, in the groups of the threaded relay. The two blocking
+// forms `slow` and `stuck` expect a connection to hold up the others, and `relay.SendRace` tests the
+// watcher thread of a blocking write, which this relay does not have.
+
+#[test]
+fn a_selector_relay_answers_good_and_bad_requests_as_on_openjdk() {
+    let expected = "a byte at a time: HTTP/1.1 200 OK";
+    assert_relay_parity(SELECTOR, "requests", &[], expected);
+}
+
+#[test]
+fn a_selector_relay_answers_for_a_chunked_slow_or_broken_upstream_as_on_openjdk() {
+    let expected = "/never: HTTP/1.1 504 Gateway Timeout";
+    assert_relay_parity(SELECTOR, "upstream", &["--wait", "3000"], expected);
+}
+
+#[test]
+fn a_selector_relay_answers_for_an_absent_upstream_as_on_openjdk() {
+    let expected = "still none: HTTP/1.1 502 Bad Gateway";
+    assert_relay_parity(SELECTOR, "absent", &[], expected);
+}
+
+#[test]
+fn a_selector_relay_drops_an_idle_client_as_on_openjdk() {
+    let expected = "half a request: HTTP/1.1 408 Request Timeout";
+    assert_relay_parity(SELECTOR, "idle", &["--idle", "1000"], expected);
+}
+
+#[test]
+fn a_selector_relay_serves_on_after_a_client_leaves_mid_answer_as_on_openjdk() {
+    let expected = "the whole big answer: HTTP/1.1 200 OK";
+    assert_relay_parity(SELECTOR, "leaving", &[], expected);
+}
+
+#[test]
+fn a_selector_relay_answers_many_clients_at_once_as_on_openjdk() {
+    let (group, expected) = if under_gc_stress() {
+        ("few", "19 second of two: HTTP/1.1 200 OK")
+    } else {
+        ("many", "99 second of two: HTTP/1.1 200 OK")
+    };
+    assert_relay_parity(SELECTOR, group, &[], expected);
+}
+
+#[test]
+fn a_selector_relay_serves_on_beside_clients_that_leave_early_as_on_openjdk() {
+    let gets_the_gone = platform::on_linux(
+        "needs a macOS expectation: `accept` passes over a connection that was reset while it \
+         waited, which OpenJDK returns",
+    );
+    assert_relay_parity_of(
+        SELECTOR,
+        "early",
+        &["--wait", "600000", "--head", "600000", "--body", "600000"],
+        "after they left: HTTP/1.1 200 OK",
+        |exchange| without_the_gone(exchange, gets_the_gone),
+    );
+}
+
+#[test]
+fn a_selector_relay_answers_beside_a_client_that_sends_slowly_as_on_openjdk() {
+    assert_relay_parity(SELECTOR, "slow-beside", &[], "beside 9: HTTP/1.1 200 OK");
+}
+
+#[test]
+fn a_selector_relay_answers_while_a_request_waits_for_its_upstream_as_on_openjdk() {
+    let expected = "held: HTTP/1.1 200 OK";
+    assert_relay_parity(SELECTOR, "stuck-beside", &["--wait", "60000"], expected);
+}
+
+#[test]
+fn a_selector_relay_drops_a_client_that_takes_no_answer_as_on_openjdk() {
+    let expected = "the unread answer was cut short";
+    assert_relay_parity(SELECTOR, "unread", &["--idle", "1000"], expected);
+}
+
+#[test]
+fn a_selector_relay_ends_on_a_stop_signal_while_requests_run_as_on_openjdk() {
+    assert_ends_on_a_signal(SELECTOR, "signal-beside", " rest: \n");
+}
+
+#[test]
+fn a_selector_relay_with_a_shutdown_hook_ends_its_requests_on_a_stop_signal_as_on_openjdk() {
+    assert_drains_on_a_signal(DRAINING_SELECTOR);
+}
+
+#[test]
+fn a_selector_relay_treats_every_case_of_the_table_as_on_openjdk() {
+    assert_treats_the_table(&[SELECTOR]);
+}
+
+#[test]
+fn a_selector_relay_gives_up_peers_that_send_a_byte_at_a_time_as_on_openjdk() {
+    let expected = "after them: HTTP/1.1 200 OK";
+    assert_relay_parity(SELECTOR, "trickle", &TRICKLE, expected);
+}
+
+#[test]
+fn a_selector_relay_at_its_connection_limit_serves_the_next_client_later_as_on_openjdk() {
+    let expected = "the third: HTTP/1.1 200 OK";
+    assert_relay_parity(SELECTOR, "limit", &["--connections", "2"], expected);
+}
+
+#[test]
+fn a_selector_relay_accepts_again_after_a_failed_accept_as_on_openjdk() {
+    assert_accepts_again("FlakyRelay$Selecting");
+}
+
+#[test]
+fn a_selector_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
+    assert_holds_a_crowd(SELECTOR, KIB_PER_SELECTED_CONNECTION);
+}
+
+/// Both run on the JVM: the tests above hold the compiled relay to the same bytes as its own run
+/// there.
+#[test]
+fn a_selector_relay_answers_with_the_bytes_of_the_threaded_relay() {
+    let programs = programs();
+    let programs = &programs;
+    let groups: [(&str, &[&str]); 6] = [
+        ("requests", &[]),
+        ("upstream", &["--wait", "3000"]),
+        ("absent", &[]),
+        ("trickle", &TRICKLE),
+        ("table", &["--wait", "10000"]),
+        ("deaf", &["--wait", "1500"]),
+    ];
+    thread::scope(|scope| {
+        for (group, options) in groups {
+            let group = match group {
+                "table" if platform::PORTS_RUN_OUT => "small-table",
+                group => group,
+            };
+            spawn_in_test(scope, move || {
+                let [threads, selector] = [VIRTUAL, SELECTOR]
+                    .map(|main| exchange(programs, Build::Jvm, main, group, group, options));
+                assert_eq!(selector.client, threads.client, "{group}");
+            });
+        }
+    });
 }

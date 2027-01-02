@@ -10,13 +10,29 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * {@link RelayThreads}, and as {@link Blocking} {@link Relay}, on a socket whose first accepts
- * fail as they do when the process is out of files. It says so if one follows a failure at once.
+ * {@link RelayThreads}, as {@link Blocking} {@link Relay} and as {@link Selecting}
+ * {@link RelaySelector}, on a listener whose first accepts fail as they do when the process is out
+ * of files. It says so if one follows a failure at once.
  */
 public final class FlakyRelay {
-    private static final class Flaky extends ServerSocket {
-        private int failures;
+    /** Fails the first three accepts. */
+    private static final class Failures {
+        private int count;
         private long failed;
+
+        void beforeAccept() throws SocketException {
+            if (count > 0 && count <= 3 && System.nanoTime() - failed < 50_000_000) {
+                System.out.println("accepted again without a pause");
+            }
+            if (count++ < 3) {
+                failed = System.nanoTime();
+                throw new SocketException("Too many open files");
+            }
+        }
+    }
+
+    private static final class Flaky extends ServerSocket {
+        private final Failures failures = new Failures();
 
         Flaky(int backlog) throws IOException {
             super(0, backlog, InetAddress.getLoopbackAddress());
@@ -24,13 +40,7 @@ public final class FlakyRelay {
 
         @Override
         public Socket accept() throws IOException {
-            if (failures > 0 && failures <= 3 && System.nanoTime() - failed < 50_000_000) {
-                System.out.println("accepted again without a pause");
-            }
-            if (failures++ < 3) {
-                failed = System.nanoTime();
-                throw new SocketException("Too many open files");
-            }
+            failures.beforeAccept();
             return super.accept();
         }
     }
@@ -51,6 +61,18 @@ public final class FlakyRelay {
                     Connection connection = new Connection(settings)) {
                 Files.writeString(settings.portFile(), server.getLocalPort() + "\n");
                 Relay.serve(settings, server, connection);
+            }
+        }
+    }
+
+    public static final class Selecting {
+        public static void main(String[] args) throws IOException {
+            Failures failures = new Failures();
+            try (RelaySelector relay = new RelaySelector(Settings.of(args), server -> {
+                failures.beforeAccept();
+                return server.accept();
+            })) {
+                relay.run();
             }
         }
     }
