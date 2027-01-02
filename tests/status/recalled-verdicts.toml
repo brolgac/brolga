@@ -11486,3 +11486,20 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra and Gemini 4 Neon: keep. Claude Opus 5.6: write again. The judge with OpenJDK's source (decision 0287, Claude Opus 5.6): keep. 2027-01-01"
 reason = "A loop that notes each buffer with data, where its data starts and how much there is. The judge that saw OpenJDK's file says that the two are written differently and that any programmer would write it like this."
+
+[[verdict]]
+file = "classlib/src/java/util/Base64.java"
+method = "Base64.DecodingStream.close()"
+sha256 = "f461f2933b0ae5664c6aff6529c8cfb4f5b424deac1834686e741846ef6a0339"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Closes the stream below on the first call and does nothing on later ones. Test programs on a JVM showed that it tries only once, even if that fails. A flag and an early return are the usual way to write this."
+
+[[verdict]]
+file = "classlib/src/java/util/Base64.java"
+method = "Base64.EncodingStream.write(byte[],int,int)"
+sha256 = "e682565ea689b85c11ac2314e4d7a925d41473cd6e4f718184ce391632ebe236"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "Encodes whole groups of three bytes and keeps the rest for the next write. Test programs showed which calls reach the stream below. The layout is our own: a three-byte array for the rest, a helper that encodes whole groups, and a count that changes only after they have been written."
