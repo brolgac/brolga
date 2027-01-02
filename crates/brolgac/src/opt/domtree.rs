@@ -109,9 +109,10 @@ pub struct DomTree {
     pub entry: Ptr<BasicBlock>,
     pub rpo: Vec<Ptr<BasicBlock>>,
     rpo_num: FxHashMap<Ptr<BasicBlock>, usize>,
-    idom: FxHashMap<Ptr<BasicBlock>, Ptr<BasicBlock>>,
-    children: FxHashMap<Ptr<BasicBlock>, Vec<Ptr<BasicBlock>>>,
-    preds: FxHashMap<Ptr<BasicBlock>, Vec<Ptr<BasicBlock>>>,
+    // The remaining tables are indexed by reverse postorder number.
+    idom: Vec<usize>,
+    children: Vec<Vec<Ptr<BasicBlock>>>,
+    preds: Vec<Vec<Ptr<BasicBlock>>>,
 }
 
 impl DomTree {
@@ -142,7 +143,8 @@ impl DomTree {
 
     /// Whether an edge into `bb` goes backward in reverse postorder. Every cycle has one.
     pub fn closes_cycle(&self, bb: Ptr<BasicBlock>) -> bool {
-        self.preds[&bb].iter().any(|&p| self.goes_backward(p, bb))
+        let i = self.rpo_num[&bb];
+        self.preds[i].iter().any(|p| self.rpo_num[p] >= i)
     }
 
     /// Whether the edge from `from` to `to` goes backward in reverse postorder.
@@ -161,60 +163,40 @@ impl DomTree {
         }
 
         // Every successor of a reachable block is reachable.
-        let mut preds: FxHashMap<Ptr<BasicBlock>, Vec<Ptr<BasicBlock>>> =
-            FxHashMap::with_capacity_and_hasher(rpo.len(), Default::default());
-        for &bb in &rpo {
-            preds.entry(bb).or_default();
-        }
+        let mut preds = vec![Vec::new(); rpo.len()];
         for (bb, succs) in cfg.blocks.iter().rev() {
             for succ in succs {
-                preds
-                    .get_mut(succ)
-                    .expect("a successor of a reachable block is reachable")
-                    .push(*bb);
+                preds[rpo_num[succ]].push(*bb);
             }
         }
 
         // Cooper-Harvey-Kennedy iterative dominator algorithm.
-        let mut idom: FxHashMap<Ptr<BasicBlock>, Ptr<BasicBlock>> =
-            FxHashMap::with_capacity_and_hasher(rpo.len(), Default::default());
-        idom.insert(entry, entry);
+        const UNSEEN: usize = usize::MAX;
+        let mut idom = vec![UNSEEN; rpo.len()];
+        idom[0] = 0;
 
         // A block's idom only moves to an earlier block in reverse postorder, so each block
         // changes at most `rpo.len()` times and the loop ends within `rpo.len()` squared passes.
         let mut changed = true;
         while changed {
             changed = false;
-            for &bb in rpo.iter().skip(1) {
-                let bb_preds = &preds[&bb];
-                let mut new_idom: Option<Ptr<BasicBlock>> = None;
-                for &p in bb_preds {
-                    if !idom.contains_key(&p) {
-                        continue;
-                    }
-                    new_idom = Some(match new_idom {
-                        None => p,
-                        Some(cur) => intersect(&rpo_num, &idom, p, cur),
-                    });
-                }
-                if let Some(d) = new_idom
-                    && idom.get(&bb).copied() != Some(d)
-                {
-                    idom.insert(bb, d);
+            for i in 1..rpo.len() {
+                let d = preds[i]
+                    .iter()
+                    .map(|p| rpo_num[p])
+                    .filter(|&p| idom[p] != UNSEEN)
+                    .reduce(|a, b| intersect(&idom, a, b))
+                    .expect("a reachable non-entry block has an earlier predecessor");
+                if idom[i] != d {
+                    idom[i] = d;
                     changed = true;
                 }
             }
         }
 
-        let mut children: FxHashMap<Ptr<BasicBlock>, Vec<Ptr<BasicBlock>>> =
-            FxHashMap::with_capacity_and_hasher(rpo.len(), Default::default());
-        for &bb in &rpo {
-            children.entry(bb).or_default();
-        }
-        for &bb in rpo.iter().skip(1) {
-            if let Some(&d) = idom.get(&bb) {
-                children.entry(d).or_default().push(bb);
-            }
+        let mut children = vec![Vec::new(); rpo.len()];
+        for i in 1..rpo.len() {
+            children[idom[i]].push(rpo[i]);
         }
 
         Self {
@@ -235,26 +217,19 @@ impl DomTree {
         if bb == self.entry {
             None
         } else {
-            self.idom.get(&bb).copied()
+            self.rpo_num.get(&bb).map(|&i| self.rpo[self.idom[i]])
         }
     }
 
-    pub fn dominates(&self, a: Ptr<BasicBlock>, mut b: Ptr<BasicBlock>) -> bool {
-        if !self.is_reachable(a) || !self.is_reachable(b) {
+    pub fn dominates(&self, a: Ptr<BasicBlock>, b: Ptr<BasicBlock>) -> bool {
+        let (Some(&a), Some(&descendant)) = (self.rpo_num.get(&a), self.rpo_num.get(&b)) else {
             return false;
+        };
+        let mut ancestor = descendant;
+        while ancestor > a {
+            ancestor = self.idom[ancestor];
         }
-        let a_num = self.rpo_num[&a];
-        while b != a {
-            let b_num = self.rpo_num[&b];
-            if b_num < a_num || b == self.entry {
-                return false;
-            }
-            let Some(&d) = self.idom.get(&b) else {
-                return false;
-            };
-            b = d;
-        }
-        true
+        ancestor == a
     }
 
     pub fn strictly_dominates(&self, a: Ptr<BasicBlock>, b: Ptr<BasicBlock>) -> bool {
@@ -262,11 +237,11 @@ impl DomTree {
     }
 
     pub fn children(&self, bb: Ptr<BasicBlock>) -> &[Ptr<BasicBlock>] {
-        self.children.get(&bb).map_or(&[], Vec::as_slice)
+        self.rpo_num.get(&bb).map_or(&[], |&i| &self.children[i])
     }
 
     pub fn preds(&self, bb: Ptr<BasicBlock>) -> &[Ptr<BasicBlock>] {
-        self.preds.get(&bb).map_or(&[], Vec::as_slice)
+        self.rpo_num.get(&bb).map_or(&[], |&i| &self.preds[i])
     }
 
     /// The body of each natural loop: its header and every block that reaches one of its
@@ -323,21 +298,15 @@ impl DomTree {
     }
 }
 
-fn intersect(
-    rpo_num: &FxHashMap<Ptr<BasicBlock>, usize>,
-    idom: &FxHashMap<Ptr<BasicBlock>, Ptr<BasicBlock>>,
-    mut b1: Ptr<BasicBlock>,
-    mut b2: Ptr<BasicBlock>,
-) -> Ptr<BasicBlock> {
-    while b1 != b2 {
-        while rpo_num[&b1] > rpo_num[&b2] {
-            b1 = idom[&b1];
-        }
-        while rpo_num[&b2] > rpo_num[&b1] {
-            b2 = idom[&b2];
+fn intersect(idom: &[usize], mut a: usize, mut b: usize) -> usize {
+    while a != b {
+        if a > b {
+            a = idom[a];
+        } else {
+            b = idom[b];
         }
     }
-    b1
+    a
 }
 
 #[cfg(test)]

@@ -57,7 +57,7 @@ fn edge(ctx: &Context, branch: JrtCondBrOp, index: usize) -> Edge {
 }
 
 fn cond_br(ctx: &Context, block: Ptr<BasicBlock>) -> Option<(JrtCondBrOp, Ptr<Operation>)> {
-    let terminator = block.deref(ctx).get_terminator(ctx)?;
+    let terminator = block.deref(ctx).get_tail()?;
     let branch = Operation::get_op::<JrtCondBrOp>(terminator, ctx)?;
     let condition = terminator.deref(ctx).get_operand(0).defining_op()?;
     Some((branch, condition))

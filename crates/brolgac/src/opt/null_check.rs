@@ -48,7 +48,7 @@ use brolga_frontend::{
         JavaGetFieldOp, JavaGetStaticOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
         JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaNewArrayOp,
         JavaNewOp, JavaNonnullFoldCheckOp, JavaNullCheckOp, JavaPutFieldOp, JavaPutStaticOp,
-        JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUpcastOp,
+        JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp, JavaThrowOp,
     },
     mangle_method_symbol,
 };
@@ -66,7 +66,7 @@ use pliron::{
     },
     context::{Context, Ptr},
     identifier::Identifier,
-    linked_list::ContainsLinkedList,
+    linked_list::{ContainsLinkedList, LinkedList},
     op::Op,
     operation::Operation,
     r#type::Typed,
@@ -384,6 +384,13 @@ fn callees_first(succs: &[Vec<usize>]) -> Vec<usize> {
     order
 }
 
+/// Facts at the end of a block. The deferred values hold only on the normal edge.
+struct BlockFacts {
+    nonnull: FxHashSet<Value>,
+    deferred: Vec<Value>,
+    slots: Slots,
+}
+
 /// Runs the pass on `func`. Returns the first `java.return` whose value it could not show
 /// non-null, or `None` when every return passes a non-null value.
 fn run_in_func(
@@ -424,9 +431,8 @@ fn run_in_func(
         mark_proven_params(ctx, func, &proven_params);
     }
 
-    let mut out_nonnull: FxHashMap<Ptr<BasicBlock>, FxHashSet<Value>> = FxHashMap::default();
-    let mut deferred_by_bb: FxHashMap<Ptr<BasicBlock>, Vec<Value>> = FxHashMap::default();
-    let mut slots_by_bb: FxHashMap<Ptr<BasicBlock>, Slots> = FxHashMap::default();
+    let mut out: FxHashMap<Ptr<BasicBlock>, BlockFacts> =
+        FxHashMap::with_capacity_and_hasher(dom.rpo.len(), Default::default());
     let mut unproven = None;
 
     for &bb in &dom.rpo {
@@ -436,26 +442,17 @@ fn run_in_func(
             let idom = dom
                 .idom(bb)
                 .expect("reachable non-entry block must have idom");
-            let mut set = out_nonnull.get(&idom).cloned().unwrap_or_default();
-            if dom.preds(bb).len() == 1 {
-                let pred = dom.preds(bb)[0];
-                if let Some(pred_out) = out_nonnull.get(&pred) {
-                    set.extend(pred_out.iter().copied());
-                }
-                apply_edge_refinement(
-                    ctx,
-                    pred,
-                    bb,
-                    deferred_by_bb.get(&pred).map_or(&[], Vec::as_slice),
-                    &mut set,
-                );
+            let mut set = out[&idom].nonnull.clone();
+            // A sole predecessor is the immediate dominator. Only its edge facts are new.
+            if let &[pred] = dom.preds(bb) {
+                apply_edge_refinement(ctx, pred, bb, &out[&pred].deferred, &mut set);
             }
-            propagate_block_arg_nonnull(ctx, &dom, bb, &out_nonnull, &deferred_by_bb, &mut set);
+            propagate_block_arg_nonnull(ctx, &dom, bb, &out, &mut set);
             set
         };
 
         let mut slots = Slots {
-            entry: entry_slots(ctx, &dom, bb, &out_nonnull, &deferred_by_bb, &slots_by_bb),
+            entry: entry_slots(ctx, &dom, bb, &out),
             stores: FxHashMap::default(),
         };
         let deferred = process_block(
@@ -468,16 +465,21 @@ fn run_in_func(
             eliminated,
         );
         if unproven.is_none()
-            && let Some(term) = bb.deref(ctx).get_terminator(ctx)
+            && let Some(term) = bb.deref(ctx).get_tail()
             && Operation::is_op::<JavaReturnOp>(term, ctx)
             && term.deref(ctx).get_num_operands() > 0
             && !is_known_nonnull(ctx, &nonnull, term.deref(ctx).get_operand(0))
         {
             unproven = Some(term);
         }
-        out_nonnull.insert(bb, nonnull);
-        deferred_by_bb.insert(bb, deferred);
-        slots_by_bb.insert(bb, slots);
+        out.insert(
+            bb,
+            BlockFacts {
+                nonnull,
+                deferred,
+                slots,
+            },
+        );
     }
 
     unproven
@@ -518,27 +520,22 @@ fn entry_slots(
     ctx: &Context,
     dom: &DomTree,
     bb: Ptr<BasicBlock>,
-    out_nonnull: &FxHashMap<Ptr<BasicBlock>, FxHashSet<Value>>,
-    deferred_by_bb: &FxHashMap<Ptr<BasicBlock>, Vec<Value>>,
-    slots_by_bb: &FxHashMap<Ptr<BasicBlock>, Slots>,
+    out: &FxHashMap<Ptr<BasicBlock>, BlockFacts>,
 ) -> FxHashSet<u16> {
     let mut entry: Option<FxHashSet<u16>> = None;
     for &pred in dom.preds(bb) {
-        let (Some(pred_facts), Some(pred_slots)) = (out_nonnull.get(&pred), slots_by_bb.get(&pred))
-        else {
+        let Some(facts) = out.get(&pred) else {
             return FxHashSet::default();
         };
+        let pred_slots = &facts.slots;
         let mut refined = FxHashSet::default();
-        apply_edge_refinement(
-            ctx,
-            pred,
-            bb,
-            deferred_by_bb.get(&pred).map_or(&[], Vec::as_slice),
-            &mut refined,
-        );
+        if !pred_slots.stores.is_empty() {
+            apply_edge_refinement(ctx, pred, bb, &facts.deferred, &mut refined);
+        }
         let on_edge = |slot: &u16| match pred_slots.stores.get(slot) {
             Some(&value) => {
-                is_known_nonnull(ctx, pred_facts, value) || is_known_nonnull(ctx, &refined, value)
+                is_known_nonnull(ctx, &facts.nonnull, value)
+                    || is_known_nonnull(ctx, &refined, value)
             }
             None => pred_slots.entry.contains(slot),
         };
@@ -712,11 +709,11 @@ fn resolve_callee(
 }
 
 fn is_known_nonnull(ctx: &Context, nonnull: &FxHashSet<Value>, val: Value) -> bool {
-    nonnull.contains(&val) || nonnull.contains(&unwrap_upcast(ctx, val))
+    nonnull.contains(&unwrap_upcast(ctx, val))
 }
 
 fn record_nonnull(ctx: &Context, nonnull: &mut FxHashSet<Value>, val: Value) {
-    nonnull.insert(val);
+    // An upcast and its input denote the same reference. Store only the underlying value.
     nonnull.insert(unwrap_upcast(ctx, val));
 }
 
@@ -759,13 +756,11 @@ fn process_block(
     provenance: &mut OpProvenance<'_>,
     eliminated: &mut usize,
 ) -> Vec<Value> {
-    let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
     let mut deferred: Vec<Value> = Vec::new();
-
-    for (idx, &op_ptr) in ops.iter().enumerate() {
-        let throws_next = ops
-            .get(idx + 1)
-            .is_some_and(|&next| Operation::is_op::<JavaCheckExceptionOp>(next, ctx));
+    let mut next = bb.deref(ctx).get_head();
+    while let Some(op_ptr) = next {
+        next = op_ptr.deref(ctx).get_next();
+        let throws_next = next.is_some_and(|op| Operation::is_op::<JavaCheckExceptionOp>(op, ctx));
         let mut after = AfterOp {
             nonnull: &mut *nonnull,
             deferred: &mut deferred,
@@ -817,11 +812,6 @@ fn process_block(
             record_nonnull(ctx, after.nonnull, op.get_result(ctx));
         } else if let Some(op) = Operation::get_op::<JavaCatchExceptionOp>(op_ptr, ctx) {
             record_nonnull(ctx, after.nonnull, op.get_result(ctx));
-        } else if let Some(op) = Operation::get_op::<JavaUpcastOp>(op_ptr, ctx) {
-            let src = op_ptr.deref(ctx).get_operand(0);
-            if is_known_nonnull(ctx, after.nonnull, src) {
-                record_nonnull(ctx, after.nonnull, op.get_result(ctx));
-            }
         } else if let Some(op) = Operation::get_op::<JavaCheckCastOp>(op_ptr, ctx) {
             let src = op_ptr.deref(ctx).get_operand(0);
             if is_known_nonnull(ctx, after.nonnull, src) {
@@ -967,7 +957,7 @@ fn apply_edge_refinement(
     deferred: &[Value],
     out_set: &mut FxHashSet<Value>,
 ) {
-    let Some(term_op) = pred.deref(ctx).get_terminator(ctx) else {
+    let Some(term_op) = pred.deref(ctx).get_tail() else {
         return;
     };
     if Operation::is_op::<JavaCheckExceptionOp>(term_op, ctx) {
@@ -1027,8 +1017,7 @@ fn propagate_block_arg_nonnull(
     ctx: &Context,
     dom: &DomTree,
     bb: Ptr<BasicBlock>,
-    out_nonnull: &FxHashMap<Ptr<BasicBlock>, FxHashSet<Value>>,
-    deferred_by_bb: &FxHashMap<Ptr<BasicBlock>, Vec<Value>>,
+    out: &FxHashMap<Ptr<BasicBlock>, BlockFacts>,
     target_set: &mut FxHashSet<Value>,
 ) {
     let bb_args: Vec<Value> = bb.deref(ctx).arguments().collect();
@@ -1042,22 +1031,16 @@ fn propagate_block_arg_nonnull(
 
     // Require every predecessor to have already been analyzed (acyclic join) before proving
     // block arguments non-null from incoming branch operands.
-    let mut edge_facts: Vec<(FxHashSet<Value>, Vec<Value>)> = Vec::new();
+    let mut proven = vec![true; bb_args.len()];
     for &pred in preds {
-        let Some(pred_out) = out_nonnull.get(&pred) else {
+        let Some(facts) = out.get(&pred) else {
             return;
         };
-        let Some(term_op) = pred.deref(ctx).get_terminator(ctx) else {
+        let Some(term_op) = pred.deref(ctx).get_tail() else {
             return;
         };
-        let mut pred_edge_set = pred_out.clone();
-        apply_edge_refinement(
-            ctx,
-            pred,
-            bb,
-            deferred_by_bb.get(&pred).map_or(&[], Vec::as_slice),
-            &mut pred_edge_set,
-        );
+        let mut refined = FxHashSet::default();
+        apply_edge_refinement(ctx, pred, bb, &facts.deferred, &mut refined);
 
         let succ_count = term_op.deref(ctx).get_num_successors();
         let mut matched_any = false;
@@ -1077,7 +1060,10 @@ fn propagate_block_arg_nonnull(
             if forwarded.len() != bb_args.len() {
                 return;
             }
-            edge_facts.push((pred_edge_set.clone(), forwarded));
+            for (known, value) in proven.iter_mut().zip(forwarded) {
+                *known &= is_known_nonnull(ctx, &facts.nonnull, value)
+                    || is_known_nonnull(ctx, &refined, value);
+            }
             matched_any = true;
         }
         if !matched_any {
@@ -1085,14 +1071,8 @@ fn propagate_block_arg_nonnull(
         }
     }
 
-    if edge_facts.is_empty() {
-        return;
-    }
-    for (arg_idx, &bb_arg) in bb_args.iter().enumerate() {
-        let all_nonnull = edge_facts
-            .iter()
-            .all(|(facts, forwarded)| is_known_nonnull(ctx, facts, forwarded[arg_idx]));
-        if all_nonnull {
+    for (bb_arg, known) in bb_args.into_iter().zip(proven) {
+        if known {
             record_nonnull(ctx, target_set, bb_arg);
         }
     }

@@ -550,6 +550,7 @@ Six trees in one locked session, instructions retired by the compiler and linker
 - One change in 0.139 costs 2.7% to 3.6% of the cycles in those four programs. wasmtime#15205 computes some values again at each use where 0.138 kept them; it was undone alone in a copy of the crate to measure it. It also makes `print` and `buffer` 2% to 4% faster. `docs/upstream-bugs.md` has the row.
 - One layout is not a measurement: a build of the `HashMap` loop with `int` keys varied by 9% in cycles, at the same instruction count, when unrelated methods moved its code. Compare compilers over several layouts (add methods that never run) before blaming a change of a few percent.
 - Since then (decision 0041): two pass skips, −1.2% to −2.0%, and a dominator-tree cache keyed by the whole CFG snapshot, −2.9% to −3.4%. Budget on the reference CPU now: hello 2.50 G, gateway 8.07 G, `exp4j` 4.39 G, `nbody-1` 6.42 G. The rented x86 CPU (AMD EPYC 9R45) has its own entry, so `just verify` checks the budget there too.
+- Less repeated work in the compiler (#1309, 2027-01-01, i9-13900HX): building Hello, exp4j, nbody-1 and SnakeYAML takes 5.27%, 5.46%, 5.23% and 5.37% fewer instructions than without the change, and the programs are the same byte for byte. Decision 0294 has the build times and the attempts left out.
 
 **What one more reachable method costs (issue 200, 2026-12-11).** Measured on the reference CPU with the release compiler, in user-mode instructions, by adding synthetic methods and nothing else (200, 400 and 800 of each kind):
 

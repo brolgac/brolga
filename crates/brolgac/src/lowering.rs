@@ -7,7 +7,7 @@ mod ops;
 
 use crate::opt::null_check::CallTargets;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::LazyLock};
 
 use brolga_frontend::{
     BytecodeSite, ChainId, ClassOrigin, Finding, FindingKind, Frame, FrameChains, LiftFailure,
@@ -3213,11 +3213,17 @@ fn lookup_intrinsic_target(
     name: &str,
     descriptor: &str,
 ) -> Option<IntrinsicTarget> {
-    INTRINSICS.iter().find_map(|entry| {
-        let owner_matches = entry.owner.is_none_or(|expected| expected == owner);
+    // Keep table order within each name, including entries that match every owner.
+    static BY_NAME: LazyLock<FxHashMap<&str, Vec<&IntrinsicEntry>>> = LazyLock::new(|| {
+        let mut index = FxHashMap::default();
+        for entry in INTRINSICS {
+            index.entry(entry.name).or_insert_with(Vec::new).push(entry);
+        }
+        index
+    });
+    BY_NAME.get(name)?.iter().find_map(|entry| {
         (entry.call_kind == call_kind
-            && owner_matches
-            && entry.name == name
+            && entry.owner.is_none_or(|expected| expected == owner)
             && entry.descriptor == descriptor)
             .then_some(entry.target)
     })

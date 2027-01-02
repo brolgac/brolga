@@ -464,7 +464,7 @@ fn edge_refinement(
     pred_facts: &FxHashMap<Value, TypeFact>,
     metadata: &ProgramMetadata,
 ) -> Option<EdgeRefinement> {
-    let term_op = pred.deref(ctx).get_terminator(ctx)?;
+    let term_op = pred.deref(ctx).get_tail()?;
     if Operation::is_op::<JavaCheckExceptionOp>(term_op, ctx) {
         if succ != term_op.deref(ctx).get_successor(0) {
             return None;
@@ -592,7 +592,7 @@ fn propagate_block_arg_facts(
         let Some(pred_out) = out_facts.get(&pred) else {
             return;
         };
-        let Some(term_op) = pred.deref(ctx).get_terminator(ctx) else {
+        let Some(term_op) = pred.deref(ctx).get_tail() else {
             return;
         };
         let edge_ref = edge_refinement(ctx, pred, bb, pred_out, metadata);

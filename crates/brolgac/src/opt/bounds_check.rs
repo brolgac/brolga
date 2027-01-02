@@ -45,7 +45,7 @@ use pliron::{
         ops::{FuncOp, ModuleOp},
     },
     context::{Context, Ptr},
-    linked_list::ContainsLinkedList,
+    linked_list::{ContainsLinkedList, LinkedList},
     op::Op,
     operation::Operation,
     value::Value,
@@ -147,9 +147,9 @@ fn run_in_func(ctx: &mut Context, func: FuncOp, log: &mut DecisionLog) -> usize 
 
     for &bb in &dom.rpo {
         let active_guards = block_guards.get(&bb).cloned().unwrap_or_default();
-        let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-
-        for op_ptr in ops {
+        let mut next = bb.deref(ctx).get_head();
+        while let Some(op_ptr) = next {
+            next = op_ptr.deref(ctx).get_next();
             if let Some(cmp) = Operation::get_op::<JavaICmpOp>(op_ptr, ctx)
                 && cmp.folded_value(ctx).is_none()
                 && let Some(expected) = folded_compare(ctx, cmp, &active_guards, &nonneg_slots)
@@ -273,7 +273,7 @@ fn accesses_already_checked(ctx: &Context, dom: &DomTree) -> FxHashSet<Ptr<Opera
         let normal = covered.map(|_| {
             let term = bb
                 .deref(ctx)
-                .get_terminator(ctx)
+                .get_tail()
                 .expect("a block ends in a terminator");
             (
                 term.deref(ctx).get_successor(0),
@@ -305,7 +305,7 @@ fn collect_dom_guards(
 ) -> Vec<(Ptr<BasicBlock>, Vec<GuardFact>)> {
     out.insert(bb, incoming.clone());
 
-    let term = bb.deref(ctx).get_terminator(ctx);
+    let term = bb.deref(ctx).get_tail();
     let mut next = Vec::with_capacity(dom.children(bb).len());
     for &child in dom.children(bb) {
         let mut child_guards = incoming.clone();

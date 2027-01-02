@@ -183,13 +183,31 @@ enum BodySource {
     },
 }
 
-/// A program's concrete methods by symbol, lifted or not. Abstract and native methods have no
-/// body and are not concrete.
-pub struct ConcreteMethods(FxHashMap<String, BodySource>);
+/// The bodies of concrete methods and the positions of all members in class file order.
+pub struct ConcreteMethods {
+    methods: FxHashMap<String, (BodySource, usize)>,
+    fields: FxHashMap<Ptr<Operation>, usize>,
+}
 
 impl ConcreteMethods {
+    fn len(&self) -> usize {
+        self.methods.len() + self.fields.len()
+    }
+
+    fn record(&mut self, symbol: String, source: BodySource) {
+        self.methods.insert(symbol, (source, self.len()));
+    }
+
+    fn record_field(&mut self, field: JavaStaticFieldOp) {
+        self.fields.insert(field.get_operation(), self.len());
+    }
+
+    fn source(&self, symbol: &str) -> Option<BodySource> {
+        self.methods.get(symbol).map(|&(source, _)| source)
+    }
+
     pub fn contains(&self, symbol: &str) -> bool {
-        self.0.contains_key(symbol)
+        self.methods.contains_key(symbol)
     }
 }
 
@@ -223,9 +241,6 @@ struct MethodBodies<'c> {
     /// How the entry class is launched, when the program has one.
     launch: Option<Launch>,
     sources: ConcreteMethods,
-    /// The position of each concrete method and static field in the module, by symbol: class
-    /// file order, each class's static fields before its methods, then lambda methods.
-    order: FxHashMap<String, usize>,
 }
 
 impl<'c> MethodBodies<'c> {
@@ -850,9 +865,9 @@ impl<'c> LiftedProgram<'c> {
                 if *is_native {
                     return true;
                 }
-                let source = self.bodies.sources.0.get(symbol)
+                let source = self.bodies.sources.source(symbol)
                     .expect("a concrete non-native finalizer has a body source");
-                let BodySource::Method { class: slot, method } = *source else {
+                let BodySource::Method { class: slot, method } = source else {
                     panic!("a concrete non-native finalizer has a class-file method body");
                 };
                 let cf = self.bodies.class_file(slot)
@@ -930,7 +945,7 @@ impl<'c> LiftedProgram<'c> {
     /// handlers whose `try` region has no throwing bytecode and therefore no dispatch block in the
     /// lifted IR. Computed on demand so normal builds pay nothing. `symbol` must be lifted.
     pub fn declared_catch_handlers(&self, symbol: &str) -> Vec<DeclaredCatchHandler> {
-        let Some(&BodySource::Method { class, method }) = self.bodies.sources.0.get(symbol) else {
+        let Some(BodySource::Method { class, method }) = self.bodies.sources.source(symbol) else {
             return Vec::new();
         };
         let cf = self.bodies.loaded_class_file(class);
@@ -990,7 +1005,7 @@ impl<'c> LiftedProgram<'c> {
     /// bodies were lifted in, with the stubs of empty table entries last in symbol order, sorts
     /// `lift_failures` the same way, and verifies the module.
     pub fn finish_lifting(&mut self, ctx: &mut Context) -> Result<(), FrontendError> {
-        let order = &self.bodies.order;
+        let order = &self.bodies.sources;
         let stub_position = |symbol: &str| {
             let rank = self
                 .empty_slot_stubs
@@ -1008,17 +1023,18 @@ impl<'c> LiftedProgram<'c> {
         let body = self.module.get_body(ctx, 0);
         let mut placed: Vec<(usize, Ptr<Operation>)> = Vec::new();
         for op in body.deref(ctx).iter(ctx) {
-            let symbol = if let Some(func) = Operation::get_op::<FuncOp>(op, ctx) {
-                func.get_symbol_name(ctx).to_string()
-            } else if let Some(field) = Operation::get_op::<JavaStaticFieldOp>(op, ctx) {
-                field.symbol(ctx)
+            let position = if let Some(func) = Operation::get_op::<FuncOp>(op, ctx) {
+                let symbol = func.get_symbol_name(ctx).to_string();
+                order
+                    .methods
+                    .get(&symbol)
+                    .map(|&(_, position)| position)
+                    .unwrap_or_else(|| stub_position(&symbol))
+            } else if Operation::is_op::<JavaStaticFieldOp>(op, ctx) {
+                order.fields[&op]
             } else {
                 continue;
             };
-            let position = order
-                .get(&symbol)
-                .copied()
-                .unwrap_or_else(|| stub_position(&symbol));
             placed.push((position, op));
         }
         if !placed.is_sorted_by_key(|(position, _)| *position) {
@@ -1028,7 +1044,8 @@ impl<'c> LiftedProgram<'c> {
                 op.insert_at_back(body, ctx);
             }
         }
-        self.lift_failures.sort_by_key(|f| order[&f.symbol]);
+        self.lift_failures
+            .sort_by_key(|f| order.methods[&f.symbol].1);
         verify_op(&self.module, ctx).map_err(|e| FrontendError::Verification(e.to_string()))
     }
 }
@@ -1086,10 +1103,9 @@ impl<'a> BodyLifter<'a, '_> {
         symbol: &str,
     ) -> Result<Option<FuncOp>, FrontendError> {
         let bodies = self.bodies;
-        let source = *bodies
+        let source = bodies
             .sources
-            .0
-            .get(symbol)
+            .source(symbol)
             .unwrap_or_else(|| panic!("`{symbol}` is not a concrete method"));
         // A closure's methods allocate it, cast to the classes it names and call its
         // implementation, so one of them that cannot be loaded refuses all of them.
@@ -1659,7 +1675,7 @@ fn load_program<'c>(
         class_files.push(cf);
     }
     let class_names: Vec<String> = facts.iter().map(|class| class.info.name.clone()).collect();
-    let input_method_counts = facts.iter().map(|class| class.info.methods.len()).collect();
+    let input_method_counts: Vec<_> = facts.iter().map(|class| class.info.methods.len()).collect();
     let (lambdas, lambda_sites) = name_lambdas(&mut facts, &mentioned);
     let mut static_values = Vec::with_capacity(facts.len());
     let mut source_files = FxHashMap::default();
@@ -1699,8 +1715,13 @@ fn load_program<'c>(
     metadata.generic_methods = generic_methods;
     let module = ModuleOp::new(ctx, make_ident(entry_class.unwrap_or("check")));
 
-    let mut sources: FxHashMap<String, BodySource> = FxHashMap::default();
-    let mut order: FxHashMap<String, usize> = FxHashMap::default();
+    // Class file order, each class's static fields before its methods, then lambda members.
+    let methods: usize = input_method_counts.iter().sum();
+    let fields: usize = static_values.iter().map(Vec::len).sum();
+    let mut sources = ConcreteMethods {
+        methods: FxHashMap::with_capacity_and_hasher(methods, Default::default()),
+        fields: FxHashMap::with_capacity_and_hasher(fields, Default::default()),
+    };
 
     for info in &metadata.classes {
         if info.origin == ClassOrigin::User {
@@ -1719,7 +1740,6 @@ fn load_program<'c>(
         for (field, value) in info.static_fields.iter().zip(values) {
             let pliron_ty = jvm_type_to_pliron(ctx, &field.jvm_type);
             let symbol = mangle_field_symbol(class_name, &field.name, &field.descriptor);
-            order.insert(symbol.clone(), order.len());
             let field_op = match value {
                 None => JavaStaticFieldOp::new(ctx, symbol, pliron_ty, None),
                 Some(StaticValue::Bits(bits)) => {
@@ -1731,6 +1751,7 @@ fn load_program<'c>(
                     op
                 }
             };
+            sources.record_field(field_op);
             module.append_operation(ctx, field_op.get_operation(), 0);
         }
 
@@ -1740,8 +1761,7 @@ fn load_program<'c>(
             if method.is_abstract || method.is_native {
                 continue;
             }
-            order.insert(method.symbol.clone(), order.len());
-            sources.insert(
+            sources.record(
                 method.symbol.clone(),
                 BodySource::Method {
                     class: class_idx,
@@ -1760,10 +1780,8 @@ fn load_program<'c>(
         synthesized.insert(init.clone());
         synthesized.insert(sam.clone());
         adapters.insert(sam.clone(), lambda.site);
-        order.insert(init.clone(), order.len());
-        sources.insert(init, BodySource::LambdaInit(idx));
-        order.insert(sam.clone(), order.len());
-        sources.insert(
+        sources.record(init, BodySource::LambdaInit(idx));
+        sources.record(
             sam,
             BodySource::LambdaSam {
                 lambda: idx,
@@ -1774,8 +1792,7 @@ fn load_program<'c>(
             let symbol = mangle_method_symbol(&lambda.class_name, &lambda.sam_name, descriptor);
             synthesized.insert(symbol.clone());
             adapters.insert(symbol.clone(), lambda.site);
-            order.insert(symbol.clone(), order.len());
-            sources.insert(
+            sources.record(
                 symbol,
                 BodySource::LambdaSam {
                     lambda: idx,
@@ -1786,14 +1803,13 @@ fn load_program<'c>(
         if lambda.is_singleton() {
             let descriptor = lambda.instance_descriptor();
             let field = mangle_field_symbol(&lambda.class_name, LAMBDA_INSTANCE_FIELD, &descriptor);
-            order.insert(field.clone(), order.len());
             let ty = jvm_type_to_pliron(ctx, &JvmType::Reference(lambda.class_name.clone()));
             let field_op = JavaStaticFieldOp::new(ctx, field, ty, None);
+            sources.record_field(field_op);
             module.append_operation(ctx, field_op.get_operation(), 0);
             let clinit = lambda.clinit_symbol();
             synthesized.insert(clinit.clone());
-            order.insert(clinit.clone(), order.len());
-            sources.insert(clinit, BodySource::LambdaClinit(idx));
+            sources.record(clinit, BodySource::LambdaClinit(idx));
         }
     }
 
@@ -1806,8 +1822,7 @@ fn load_program<'c>(
             launch.declare_launcher(&mut metadata);
             let symbol = launch.entry_symbol();
             synthesized.insert(symbol.clone());
-            order.insert(symbol.clone(), order.len());
-            sources.insert(symbol, BodySource::Launcher);
+            sources.record(symbol, BodySource::Launcher);
         }
     }
 
@@ -1872,8 +1887,7 @@ fn load_program<'c>(
             },
             upcalls: handles.upcalls,
             launch,
-            sources: ConcreteMethods(sources),
-            order,
+            sources,
         },
         class_names,
         passed_library: library_len + passed_library,
