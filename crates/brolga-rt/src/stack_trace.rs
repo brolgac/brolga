@@ -76,7 +76,7 @@ enum FrameTableState {
 /// `table` must point to a valid `FrameTable` whose stream and function array stay valid while
 /// compiled code runs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jrt_init_frame_table(table: *const FrameTable) {
+pub unsafe extern "C" fn jrt_init_frame_table_v2(table: *const FrameTable) {
     FRAMES.with(|f| *f.borrow_mut() = Some(FrameTableState::Registered(table)));
 }
 
@@ -105,13 +105,18 @@ fn decode(stream: &'static [u8], funcs: &[*const u8]) -> Option<Frames> {
         });
     }
     let mut frames = Vec::new();
-    let count = r.number() as usize;
-    frames.try_reserve_exact(count).ok()?;
-    for _ in 0..count {
+    let count = r.number();
+    frames.try_reserve_exact(count as usize).ok()?;
+    let mut method = 0;
+    for index in 0..count {
+        method = r.delta(method);
+        debug_assert!((method as usize) < methods.len(), "a frame names a method");
+        let line = r.optional();
+        let caller = r.caller(index);
         frames.push(Frame {
-            method: r.number(),
-            line: r.optional(),
-            caller: r.optional(),
+            method,
+            line,
+            caller,
         });
     }
     let mut messages = Vec::new();
@@ -155,9 +160,12 @@ fn decode(stream: &'static [u8], funcs: &[*const u8]) -> Option<Frames> {
         let count = r.number() as usize;
         stream_sites.try_reserve(count).ok()?;
         let mut offset = 0usize;
+        let mut frame = 0;
         for _ in 0..count {
             offset += r.number() as usize;
-            stream_sites.push((func as usize + offset, r.number()));
+            frame = r.delta(frame);
+            debug_assert!((frame as usize) < frames.len(), "a site names a frame");
+            stream_sites.push((func as usize + offset, frame));
         }
         ranges.push((func as usize, start, stream_sites.len()));
     }
@@ -252,7 +260,7 @@ fn try_decode() -> bool {
             .as_mut()
             .expect("a compiled program registers its frame table at startup");
         if let FrameTableState::Registered(table) = *state {
-            // SAFETY: `jrt_init_frame_table`'s caller guarantees the table and the data it
+            // SAFETY: `jrt_init_frame_table_v2`'s caller guarantees the table and the data it
             // points to are valid static data.
             let (stream, funcs) = unsafe {
                 let t = &*table;
@@ -1262,7 +1270,7 @@ mod tests {
         write(&mut s, 4);
         write(&mut s, 0);
         write(&mut s, 200);
-        write(&mut s, 1);
+        write(&mut s, 2);
         write(&mut s, 0);
         static STREAM: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         let stream: &'static [u8] = STREAM.get_or_init(|| s);

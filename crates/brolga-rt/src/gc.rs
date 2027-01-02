@@ -300,14 +300,30 @@ pub fn with_gc_roots<const N: usize, R>(
     f(&mut handle)
 }
 
-/// One call's roots, relative to its function and stack pointer (16 bytes).
+/// One return offset and the index of its shared stack map (8 bytes).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SafepointEntry {
     pub code_offset: u32,
-    pub frame_span: u32,
-    pub offsets_start: u32,
-    pub offsets_len: u32,
+    pub map_start: u32,
+}
+
+impl SafepointEntry {
+    /// Each map holds the frame span, root count and SP-relative byte offsets.
+    pub fn append_map(maps: &mut Vec<u32>, span: u32, slots: &[u32]) -> u32 {
+        let index = u32::try_from(maps.len()).expect("stack map index fits in u32");
+        maps.push(span);
+        maps.push(u32::try_from(slots.len()).expect("root count fits in u32"));
+        maps.extend_from_slice(slots);
+        index
+    }
+
+    fn roots(self, maps: &[u32]) -> (u32, &[u32]) {
+        let [span, count, slots @ ..] = &maps[self.map_start as usize..] else {
+            panic!("a stack map has a span and root count");
+        };
+        (*span, &slots[..*count as usize])
+    }
 }
 
 /// One function address and its contiguous range of calls (16 bytes).
@@ -2801,12 +2817,8 @@ fn mark_frames(state: &GcState, stack_top_fp: usize, entry_fp: usize, worklist: 
 #[inline(always)]
 fn frame_roots(state: &GcState, fp: usize, ret_pc: usize) -> Option<(usize, &[u32])> {
     let entry = find_safepoint(&state.safepoint_functions, state.safepoints, ret_pc)?;
-    let start = entry.offsets_start as usize;
-    let end = start + (entry.offsets_len as usize);
-    Some((
-        fp - (entry.frame_span as usize),
-        &state.safepoint_offsets[start..end],
-    ))
+    let (span, slots) = entry.roots(state.safepoint_offsets);
+    Some((fp - span as usize, slots))
 }
 
 fn find_safepoint<'a>(
@@ -3540,6 +3552,7 @@ fn index_safepoints<'a>(
     if cfg!(debug_assertions) || checks {
         let mut next_call = 0;
         let mut next_offset = 0;
+        let mut starts = vec![false; offsets.len()];
         for function in functions {
             assert!(
                 !function.func_addr.is_null(),
@@ -3561,16 +3574,22 @@ fn index_safepoints<'a>(
                     "stack map calls are strictly ordered"
                 );
                 previous = call.code_offset;
-                assert_eq!(
-                    call.offsets_start as usize, next_offset,
-                    "stack map root ranges have no gaps"
-                );
-                next_offset = next_offset
-                    .checked_add(call.offsets_len as usize)
-                    .expect("root range fits");
-                for &offset in &offsets[call.offsets_start as usize..next_offset] {
+                let start = call.map_start as usize;
+                if start < next_offset {
                     assert!(
-                        offset as usize + size_of::<usize>() <= call.frame_span as usize,
+                        starts[start],
+                        "a shared stack map starts at a record boundary"
+                    );
+                    continue;
+                }
+                assert_eq!(start, next_offset, "stack map root ranges have no gaps");
+                let (span, slots) = call.roots(offsets);
+                assert!(!slots.is_empty(), "a stack map names at least one root");
+                starts[start] = true;
+                next_offset += 2 + slots.len();
+                for &offset in slots {
+                    assert!(
+                        offset as usize + size_of::<usize>() <= span as usize,
                         "a stack map root fits in its frame"
                     );
                 }
@@ -3611,7 +3630,7 @@ fn index_safepoints<'a>(
 /// # Safety
 /// A non-null `table` and all slices it describes must remain valid until `reset_runtime`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jrt_gc_init_stack_maps_v2(table: *const SafepointTable) {
+pub unsafe extern "C" fn jrt_gc_init_stack_maps_v3(table: *const SafepointTable) {
     crate::pauses::arm();
     let checks = with_gc(|state| {
         state.process_heap = true;
@@ -4547,17 +4566,50 @@ mod tests {
         fn calls() -> [SafepointEntry; 3] {
             [10, 40, 20].map(|code_offset| SafepointEntry {
                 code_offset,
-                frame_span: 32,
-                offsets_start: 0,
-                offsets_len: 0,
+                map_start: 0,
             })
+        }
+
+        #[test]
+        fn shared_maps_keep_the_span_and_full_width_offsets() {
+            let mut maps = Vec::new();
+            let word = u32::try_from(size_of::<usize>()).unwrap();
+            let small = SafepointEntry::append_map(&mut maps, word, &[0]);
+            let slots = [0, u32::MAX - word];
+            let large = SafepointEntry::append_map(&mut maps, u32::MAX, &slots);
+            let functions = directory();
+            let mut calls = calls();
+            calls[0].map_start = small;
+            calls[1].map_start = large;
+            calls[2].map_start = small;
+            let indexed = index_safepoints(&functions, &calls, &maps, true);
+            for pc in [0x100a, 0x2014] {
+                let entry = find_safepoint(&indexed, &calls, pc).unwrap();
+                assert_eq!(entry.roots(&maps), (word, &[0][..]));
+            }
+            let entry = find_safepoint(&indexed, &calls, 0x1028).unwrap();
+            assert_eq!(entry.roots(&maps), (u32::MAX, slots.as_slice()));
+        }
+
+        #[test]
+        #[should_panic(expected = "a shared stack map starts at a record boundary")]
+        fn a_call_cannot_reuse_the_middle_of_a_map() {
+            let mut calls = calls();
+            calls[1].map_start = 1;
+            index_safepoints(&directory(), &calls, &[32, 1, 0], true);
+        }
+
+        #[test]
+        #[should_panic(expected = "a stack map root fits in its frame")]
+        fn a_root_cannot_cross_the_end_of_its_frame() {
+            index_safepoints(&directory(), &calls(), &[32, 1, 25], true);
         }
 
         #[test]
         fn first_and_last_calls_are_found_exactly() {
             let functions = directory();
             let calls = calls();
-            let indexed = index_safepoints(&functions, &calls, &[], true);
+            let indexed = index_safepoints(&functions, &calls, &[32, 1, 0], true);
             assert!(matches!(indexed, std::borrow::Cow::Borrowed(_)));
             for (pc, offset) in [(0x100a, 10), (0x1028, 40), (0x2014, 20)] {
                 assert_eq!(
@@ -4590,7 +4642,7 @@ mod tests {
             let functions = directory();
             let mut calls = calls();
             calls[1].code_offset = 0x1000;
-            let indexed = index_safepoints(&functions, &calls, &[], true);
+            let indexed = index_safepoints(&functions, &calls, &[32, 1, 0], true);
             let found = find_safepoint(&indexed, &calls, 0x2000).unwrap();
             assert_eq!(found.code_offset, 0x1000);
         }
@@ -4601,7 +4653,7 @@ mod tests {
             functions[0].func_addr = ptr::without_provenance(0x2000);
             functions[1].func_addr = ptr::without_provenance(0x1000);
             let calls = calls();
-            let indexed = index_safepoints(&functions, &calls, &[], true);
+            let indexed = index_safepoints(&functions, &calls, &[32, 1, 0], true);
             assert!(matches!(indexed, std::borrow::Cow::Owned(_)));
             assert_eq!(
                 find_safepoint(&indexed, &calls, 0x1014)
@@ -4623,7 +4675,7 @@ mod tests {
             let functions = directory();
             let mut calls = calls();
             calls.swap(0, 1);
-            index_safepoints(&functions, &calls, &[], true);
+            index_safepoints(&functions, &calls, &[32, 1, 0], true);
         }
 
         #[test]
@@ -4631,7 +4683,7 @@ mod tests {
         fn a_call_range_gap_is_rejected() {
             let mut functions = directory();
             functions[1].calls_start += 1;
-            index_safepoints(&functions, &calls(), &[], true);
+            index_safepoints(&functions, &calls(), &[32, 1, 0], true);
         }
 
         #[test]
@@ -4639,7 +4691,7 @@ mod tests {
         fn a_root_range_gap_is_rejected() {
             let functions = directory();
             let mut calls = calls();
-            calls[0].offsets_start = 1;
+            calls[0].map_start = 1;
             index_safepoints(&functions, &calls, &[0], true);
         }
 
@@ -4648,7 +4700,7 @@ mod tests {
         fn duplicate_function_addresses_are_rejected() {
             let mut functions = directory();
             functions[1].func_addr = functions[0].func_addr;
-            index_safepoints(&functions, &calls(), &[], true);
+            index_safepoints(&functions, &calls(), &[32, 1, 0], true);
         }
 
         #[cfg(not(debug_assertions))]
@@ -4656,7 +4708,7 @@ mod tests {
         fn unchecked_registration_only_indexes_the_directory() {
             let functions = directory();
             let mut calls = calls();
-            calls[0].offsets_start = u32::MAX;
+            calls[0].map_start = u32::MAX;
             let indexed = index_safepoints(&functions, &calls, &[], false);
             assert!(matches!(indexed, std::borrow::Cow::Borrowed(_)));
         }
@@ -4677,11 +4729,9 @@ mod tests {
                 }];
                 let calls = vec![SafepointEntry {
                     code_offset: 10,
-                    frame_span: 32,
-                    offsets_start: 0,
-                    offsets_len: 1,
+                    map_start: 0,
                 }];
-                let offsets = vec![0];
+                let offsets = vec![32, 1, 0];
                 let table = SafepointTable {
                     functions: functions.as_ptr(),
                     functions_len: functions.len(),
@@ -4691,7 +4741,7 @@ mod tests {
                     offsets_len: offsets.len(),
                 };
                 // SAFETY: The descriptor and its arrays stay alive until reset completes.
-                unsafe { jrt_gc_init_stack_maps_v2(&table) };
+                unsafe { jrt_gc_init_stack_maps_v3(&table) };
                 with_gc(|state| {
                     assert!(matches!(
                         state.safepoint_functions,

@@ -1221,12 +1221,12 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             Some(id) => self.data_address(id),
             None => self.builder.ins().iconst(ptr_ty, 0),
         };
-        self.call_runtime_void("jrt_gc_init_stack_maps_v2", &[entries_ptr])?;
+        self.call_runtime_void("jrt_gc_init_stack_maps_v3", &[entries_ptr])?;
         let frame_table = tables
             .frame_table
             .expect("the frame table is emitted before the C-ABI `main`");
         let frame_table = self.data_address(frame_table);
-        self.call_runtime_void("jrt_init_frame_table", &[frame_table])?;
+        self.call_runtime_void("jrt_init_frame_table_v2", &[frame_table])?;
         for (data, init) in [
             (tables.frame_classes, "jrt_init_frame_classes"),
             (tables.frame_descriptors, "jrt_init_frame_descriptors"),

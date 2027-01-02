@@ -1379,7 +1379,7 @@ pub(crate) fn hook_program() -> impl Drop {
     }
     crate::reset_runtime();
     // SAFETY: A null descriptor registers no tables.
-    unsafe { gc::jrt_gc_init_stack_maps_v2(ptr::null()) };
+    unsafe { gc::jrt_gc_init_stack_maps_v3(ptr::null()) };
     // SAFETY: The test starts no task, so the runner is never called.
     unsafe {
         crate::tasks::jrt_set_task_runner(

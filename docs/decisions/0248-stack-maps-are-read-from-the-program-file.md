@@ -43,3 +43,7 @@ Measured on 2026-12-27 on an i9-13900HX with release compilers, 60 runs each. `B
 
 - A platform whose linker always reorders functions, so that every start sorts.
 - For literals: a way to make them on demand that keeps a use at one load, such as strings that lie ready in the program file.
+
+## Amendment, 2027-01-01
+
+Calls with equal maps share one map, and an entry for a call has 8 bytes instead of 16 (0295). The rest of this decision is unchanged.

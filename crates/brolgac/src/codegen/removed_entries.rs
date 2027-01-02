@@ -3,7 +3,7 @@
 //! Each entry is a few instructions under a short local symbol, `jremoved_<n>`. It loads the
 //! offset of its method's name into the first argument register and jumps to one shared tail. The
 //! tail loads the address of the name table into the second argument register and jumps to
-//! `jrt_removed_method_index`, which prints the name and aborts. An entry is reached by a call and
+//! `jrt_removed_method_index_v2`, which prints the name and aborts. An entry is reached by a call and
 //! makes no call itself, so it never appears as a frame. A backtrace from the runtime function
 //! goes straight to the caller of the dispatch. The symbol keeps debuggers and
 //! profilers from counting an address inside an entry as part of the function before it; they
@@ -25,7 +25,7 @@ pub(crate) enum Piece {
     /// tail.
     Entry { name_offset: u32 },
     /// Shared by every entry. It puts the name table's address in the second argument register
-    /// and jumps to `jrt_removed_method_index`.
+    /// and jumps to `jrt_removed_method_index_v2`.
     Tail,
 }
 
@@ -174,18 +174,20 @@ fn codegen_error(e: cranelift_module::ModuleError) -> CompilerError {
     CompilerError::Codegen(e.to_string())
 }
 
-/// Builds the name table: for each name, a little-endian `u32` length and the name's bytes.
-/// Returns the table and each name's offset in it.
-fn name_table(names: &[String]) -> (Vec<u8>, Vec<u32>) {
-    let mut table = Vec::with_capacity(names.iter().map(|n| n.len() + 4).sum());
-    let mut offsets = Vec::with_capacity(names.len());
-    for name in names {
-        offsets.push(u32::try_from(table.len()).expect("name table fits in 4 GiB"));
-        let len = u32::try_from(name.len()).expect("method name fits in 4 GiB");
-        table.extend(len.to_le_bytes());
-        table.extend(name.as_bytes());
+/// Intern the three parts independently, in first-use order.
+fn name_table(entries: &[(FuncId, String)]) -> (Vec<u8>, Vec<u32>) {
+    let mut table = brolga_rt::frame_format::RemovedNames::default();
+    let mut parts = FxHashMap::default();
+    let mut offsets = Vec::with_capacity(entries.len());
+    for (_, name) in entries {
+        let (class, member) = name.split_once('.').expect("a removed method has a class");
+        let (method, descriptor) =
+            member.split_at(member.find('(').expect("a method has a descriptor"));
+        let indices = [class, method, descriptor]
+            .map(|part| *parts.entry(part).or_insert_with(|| table.text(part)));
+        offsets.push(table.entry(indices));
     }
-    (table, offsets)
+    (table.finish(), offsets)
 }
 
 /// Declares one entry per removed method, and returns their ids in order.
@@ -214,14 +216,13 @@ pub(super) fn define<M: Module>(
         return Ok(());
     }
     let isa = EntryIsa::of(module.isa().triple())?;
-    let names: Vec<String> = entries.iter().map(|(_, name)| name.clone()).collect();
-    let (table, offsets) = name_table(&names);
+    let (table, offsets) = name_table(entries);
     let table_id = define_readonly_bytes(module, "jremoved_names", &table, 1)?;
     let ptr_ty = module.isa().pointer_type();
     let handler = declare_runtime_import(
         module,
         runtime_funcs,
-        "jrt_removed_method_index",
+        "jrt_removed_method_index_v2",
         &[types::I32, ptr_ty],
         None,
     )?;
@@ -498,18 +499,20 @@ mod tests {
     }
 
     #[test]
-    fn the_name_table_holds_each_name_after_its_length() {
-        let names = ["A.f()V".to_owned(), String::new(), "p/B.g(I)J".to_owned()];
-        let (table, offsets) = name_table(&names);
-        assert_eq!(offsets, [0, 10, 14]);
-        for (name, &offset) in names.iter().zip(&offsets) {
-            let at = offset as usize;
-            let len = u32::from_le_bytes(table[at..at + 4].try_into().unwrap()) as usize;
-            assert_eq!(&table[at + 4..at + 4 + len], name.as_bytes());
-        }
+    fn shared_parts_reproduce_each_removed_method_name() {
+        let entries = ["A.f()V", "A.λ(I)J", "p/B.f(I)J", "A.f()V"]
+            .map(|name| (FuncId::from_u32(0), name.to_owned()));
+        let (table, offsets) = name_table(&entries);
+        let (len, data) = table.split_at(size_of::<u32>());
         assert_eq!(
-            table.len(),
-            names.iter().map(|n| n.len() + 4).sum::<usize>()
+            u32::from_le_bytes(len.try_into().unwrap()) as usize,
+            data.len()
         );
+        for ((_, name), offset) in entries.iter().zip(offsets) {
+            let [class, method, desc] = brolga_rt::frame_format::RemovedNames::read(data, offset)
+                .next()
+                .expect("a stub names a removed method");
+            assert_eq!(&format!("{class}.{method}{desc}"), name);
+        }
     }
 }

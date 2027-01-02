@@ -93,22 +93,20 @@ use crate::throw_guard::{debug_assert_declared_throw, enter_runtime_entry, pause
 /// Reports a call to a method that the compiler's reachability analysis removed, and aborts.
 /// Each removed method's entry jumps here, so a wrong analysis fails loudly and names the method.
 ///
-/// `names` is the program's name table. At `offset` it holds a little-endian `u32` length
-/// followed by that many bytes of `Class.methodDescriptor`.
-///
 /// # Safety
-/// `names` must point to the name table and `offset` to the start of one of its entries.
+/// `names` must point to a table from `RemovedNames::finish` and `offset` to an entry in it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn jrt_removed_method_index(offset: u32, names: *const u8) {
-    // SAFETY: The entry passes the offset of its own name in the table.
-    let entry = unsafe { names.add(offset as usize) };
-    // SAFETY: Every entry starts with four length bytes; the table has no alignment.
-    let len = u32::from_le_bytes(unsafe { entry.cast::<[u8; 4]>().read_unaligned() });
-    // SAFETY: The length is followed by that many name bytes.
-    let bytes = unsafe { slice::from_raw_parts(entry.add(4), len as usize) };
+pub unsafe extern "C" fn jrt_removed_method_index_v2(offset: u32, names: *const u8) {
+    // SAFETY: The table starts with its payload length, followed by that many bytes.
+    let data = unsafe {
+        let len = u32::from_le(names.cast::<u32>().read_unaligned());
+        slice::from_raw_parts(names.add(size_of::<u32>()), len as usize)
+    };
+    let [class, method, descriptor] = frame_format::RemovedNames::read(data, offset)
+        .next()
+        .expect("a stub names a removed method");
     report(format_args!(
-        "brolgac: called {}, which reachability analysis removed as unreachable",
-        String::from_utf8_lossy(bytes)
+        "brolgac: called {class}.{method}{descriptor}, which reachability analysis removed as unreachable"
     ));
     std::process::abort();
 }
@@ -6821,8 +6819,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         ),
         rt3("jrt_main_args", jrt_main_args, MayThrow::No),
         rt2(
-            "jrt_removed_method_index",
-            jrt_removed_method_index,
+            "jrt_removed_method_index_v2",
+            jrt_removed_method_index_v2,
             MayThrow::No,
         )
         .never_allocates(),
@@ -7078,8 +7076,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         )
         .never_allocates(),
         rt1(
-            "jrt_gc_init_stack_maps_v2",
-            gc::jrt_gc_init_stack_maps_v2,
+            "jrt_gc_init_stack_maps_v3",
+            gc::jrt_gc_init_stack_maps_v3,
             MayThrow::No,
         )
         .never_allocates(),
@@ -7288,8 +7286,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         )
         .never_allocates(),
         rt1(
-            "jrt_init_frame_table",
-            stack_trace::jrt_init_frame_table,
+            "jrt_init_frame_table_v2",
+            stack_trace::jrt_init_frame_table_v2,
             MayThrow::No,
         )
         .never_allocates(),
@@ -9514,7 +9512,7 @@ mod tests {
             funcs_len: 0,
         };
         // SAFETY: The table outlives its registration, which `reset_runtime` below ends.
-        unsafe { stack_trace::jrt_init_frame_table(&table) };
+        unsafe { stack_trace::jrt_init_frame_table_v2(&table) };
         stack_trace::decode_frame_table();
 
         let cast_source = with_gc_roots([ptr::null_mut()], |roots| {
@@ -9677,7 +9675,7 @@ mod tests {
             funcs_len: 0,
         };
         // SAFETY: The table outlives its registration, which `reset_runtime` below ends.
-        unsafe { stack_trace::jrt_init_frame_table(&table) };
+        unsafe { stack_trace::jrt_init_frame_table_v2(&table) };
         let backtrace_len = || {
             let exc = get_pending_exception();
             // SAFETY: `exc` is the pending `Throwable`, with its backtrace at its offset.
