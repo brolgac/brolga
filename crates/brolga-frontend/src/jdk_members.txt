@@ -447,7 +447,6 @@ java/net/http/HttpClient$Builder localAddress (Ljava/net/InetAddress;)Ljava/net/
 java/nio/ByteBuffer allocateDirect (I)Ljava/nio/ByteBuffer; static public
 java/nio/channels/ServerSocketChannel open (Ljava/net/ProtocolFamily;)Ljava/nio/channels/ServerSocketChannel; static public
 java/nio/channels/SocketChannel open (Ljava/net/ProtocolFamily;)Ljava/nio/channels/SocketChannel; static public
-java/nio/channels/SocketChannel open (Ljava/net/SocketAddress;)Ljava/nio/channels/SocketChannel; static public
 java/nio/channels/spi/SelectorProvider inheritedChannel ()Ljava/nio/channels/Channel; virtual public
 java/nio/channels/spi/SelectorProvider openDatagramChannel ()Ljava/nio/channels/DatagramChannel; virtual public
 java/nio/channels/spi/SelectorProvider openDatagramChannel (Ljava/net/ProtocolFamily;)Ljava/nio/channels/DatagramChannel; virtual public

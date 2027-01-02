@@ -53,7 +53,10 @@ public class ChannelVectors {
                 var over = new ByteBuffer[1026];
                 Arrays.fill(over, ByteBuffer.wrap(new byte[]{7}));
                 over[over.length - 1] = null;
+                // Non-blocking: a blocking write goes on to every buffer, the null too.
+                c.configureBlocking(false);
                 long batch = c.write(over);
+                c.configureBlocking(true);
                 ByteBuffer received = ByteBuffer.allocate((int) batch);
                 while (received.hasRemaining()) p.read(received);
                 System.out.println(batch > 0 && batch < over.length - 1 && over[0].position() == 1);

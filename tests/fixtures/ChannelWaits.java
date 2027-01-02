@@ -131,7 +131,12 @@ public class ChannelWaits {
                 Wait w = new Wait(() -> {
                     if (!write) return later.run();
                     // Fill most of the queue in one call before testing single-byte writes.
-                    if (style.equals("byte")) c.write(ByteBuffer.wrap(DATA));
+                    // Non-blocking, as a blocking write returns only when all is written.
+                    if (style.equals("byte")) {
+                        c.configureBlocking(false);
+                        c.write(ByteBuffer.wrap(DATA));
+                        c.configureBlocking(true);
+                    }
                     do {
                         transfer(style, true, c, in, out, DATA);
                     } while (!draining.get());

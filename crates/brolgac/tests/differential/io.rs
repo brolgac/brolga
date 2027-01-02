@@ -21,12 +21,12 @@ use super::common::{
     assert_class_dir_parity_in, assert_fixture_merged_streams_parity,
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_args, assert_fixture_parity_with_stdin,
-    assert_native_output_all_modes, assert_same_output, build_fixture_natively,
-    check_natively_in_all_modes_within, collect_files_with_ext, compile_and_run_classpath,
-    compile_java_stages, compile_program_to_executable_with_opts, fixtures_dir,
-    iso_8859_15_locale_is_installed, java_classpath, javac_with_stdlib, jit_arguments,
-    join_rethrowing, optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib,
-    stdlib_classes, under_asan, under_gc_stress, workspace_root,
+    assert_native_output_all_modes, assert_native_output_all_modes_with, assert_same_output,
+    build_fixture_natively, check_natively_in_all_modes_within, collect_files_with_ext,
+    compile_and_run_classpath, compile_java_stages, compile_program_to_executable_with_opts,
+    fixtures_dir, iso_8859_15_locale_is_installed, java_classpath, javac_with_stdlib,
+    jit_arguments, join_rethrowing, optimizer_runs, run_fixture_natively, run_tool,
+    runtime_staticlib, stdlib_classes, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -3513,6 +3513,87 @@ fn tcp_channel_echo_and_adaptors_match_the_jvm() {
 #[test]
 fn tcp_channel_connect_states_match_the_jvm() {
     assert_fixture_parity_all_modes("ChannelConnect", &[]);
+}
+
+#[test]
+fn tcp_channel_open_with_an_address_matches_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelOpen", &[]);
+}
+
+#[test]
+fn a_channel_that_is_not_opened_is_closed_also_where_the_system_fails() {
+    if on_linux("needs a macOS port: `close` and `socket` are made to fail with `LD_PRELOAD`") {
+        assert_preload_parity(
+            "ChannelOpen",
+            include_str!("failing_sockets.c"),
+            &[&["failing"]],
+            &[],
+            |_| {},
+        );
+    }
+}
+
+#[test]
+fn tcp_channel_writes_match_the_jvm() {
+    assert_fixture_parity_all_modes("ChannelWrite", &[]);
+}
+
+/// Where OpenJDK returns from a blocking write with a part written, the documentation of `write`
+/// and of `InterruptibleChannel` says that it writes the rest or throws.
+#[test]
+fn a_blocking_channel_write_returns_only_with_everything_written() {
+    use std::fmt::Write as _;
+
+    let mut expected = String::new();
+    let threads = ["platform", "virtual"];
+    for who in threads {
+        for data in [
+            "heap",
+            "read-only",
+            "slice",
+            "several",
+            "range",
+            "1200 buffers of 2",
+            "1200 buffers of 200",
+            "3000 buffers of 2",
+            "3000 buffers of 200",
+        ] {
+            writeln!(expected, "{who} {data} all true agree true").expect("a string takes it");
+        }
+    }
+    for (event, thrown, open, interrupted) in [
+        (
+            "close",
+            "java.nio.channels.AsynchronousCloseException",
+            false,
+            false,
+        ),
+        (
+            "interrupt",
+            "java.nio.channels.ClosedByInterruptException",
+            false,
+            true,
+        ),
+        (
+            "shutdownOutput",
+            "java.nio.channels.AsynchronousCloseException",
+            true,
+            false,
+        ),
+        ("reset", "java.io.IOException", true, false),
+    ] {
+        for who in threads {
+            for data in ["", " several"] {
+                writeln!(
+                    expected,
+                    "{event} {who}{data} waiting true {thrown} open {open} \
+                     interrupted {interrupted} partly true"
+                )
+                .expect("a string takes it");
+            }
+        }
+    }
+    assert_native_output_all_modes_with("ChannelWrite", &[("WRITE_WHOLE", "1")], &expected);
 }
 
 #[test]

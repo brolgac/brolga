@@ -463,7 +463,7 @@ final class TcpChannels {
             Objects.requireNonNull(src);
             synchronized (writing) {
                 boolean block = operationBlocks(this);
-                return (int) send(new Spans(new ByteBuffer[]{src}, 0, 1, true), block);
+                return (int) send(new Spans(new ByteBuffer[]{src}, 0, 1, true, Spans.LIMIT), block);
             }
         }
 
@@ -472,7 +472,7 @@ final class TcpChannels {
             synchronized (reading) {
                 boolean block = operationBlocks(this);
                 connected();
-                Spans spans = new Spans(buffers, offset, length, false);
+                Spans spans = new Spans(buffers, offset, length, false, Spans.LIMIT);
                 byte[] bytes = spans.scratch();
                 int count = receive(bytes, 0, bytes.length, 0, block);
                 if (count > 0) spans.advance(count, bytes);
@@ -485,7 +485,8 @@ final class TcpChannels {
             synchronized (writing) {
                 boolean block = operationBlocks(this);
                 connected();
-                return send(new Spans(buffers, offset, length, true), block);
+                // A blocking write takes every buffer, as it returns only when all are written.
+                return send(new Spans(buffers, offset, length, true, block ? length : Spans.LIMIT), block);
             }
         }
 
@@ -518,22 +519,24 @@ final class TcpChannels {
             try {
                 checkOpen(this);
                 if (outputEnded) throw new AsynchronousCloseException();
-                boolean oneAttempt = !block || Thread.currentThread().isVirtual();
                 while (spans.sent < spans.total) {
                     int count;
                     try {
                         count = spans.send(endpoint.handle, block);
                     } catch (SocketException failed) {
-                        if (spans.sent != 0) break;
                         if (outputEnded) throw new AsynchronousCloseException();
                         throw new IOException(failed.getMessage());
                     }
                     spans.advance(count, null);
-                    if (oneAttempt || !isOpen() || outputEnded) break;
+                    if (!block) break;
+                    // ChannelWrite: closed or shut down while it waited, with bytes left over.
+                    if (spans.sent < spans.total && (!isOpen() || outputEnded)) {
+                        throw new AsynchronousCloseException();
+                    }
                 }
                 return spans.sent;
             } finally {
-                if (block) end(spans.sent > 0);
+                if (block) end(spans.sent == spans.total);
             }
         }
 
@@ -575,7 +578,7 @@ final class TcpChannels {
         }
     }
 
-    /** Snapshots nonempty ranges up to the host vector limit, including repeated buffers. */
+    /** Snapshots up to {@code limit} nonempty ranges, including repeated buffers. */
     private static final class Spans {
         private static final int LIMIT = NativeSockets.vectorLimit();
         private final ByteBuffer[] buffers;
@@ -587,8 +590,8 @@ final class TcpChannels {
         long total;
         long sent;
 
-        Spans(ByteBuffer[] group, int offset, int length, boolean source) {
-            int max = Math.min(length, LIMIT);
+        Spans(ByteBuffer[] group, int offset, int length, boolean source, int limit) {
+            int max = Math.min(length, limit);
             buffers = new ByteBuffer[max];
             starts = new int[max];
             sizes = new int[max];
