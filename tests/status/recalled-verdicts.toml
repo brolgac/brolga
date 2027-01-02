@@ -11469,3 +11469,20 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
 reason = "One test that throws the documented exception for a closed selector. Several methods share it."
+
+[[verdict]]
+file = "jstdlib/java/nio/channels/SocketChannel.java"
+method = "SocketChannel.open(SocketAddress)"
+sha256 = "c2fa4102adf80d0438e426d59501421724f6fd7ccfbc3927fb2e6009385576dc"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2027-01-01"
+reason = "The documentation says that the method opens a channel, connects it and returns it. A test program showed which bad addresses are refused before a channel is opened, and that a failed connection leaves no channel open. Closing it without losing the first exception is the usual Java form."
+
+[[verdict]]
+file = "jstdlib/java/net/TcpChannels.java"
+method = "TcpChannels.Spans.Spans(ByteBuffer[],int,int,boolean,int)"
+sha256 = "9d4cc59451eaa8fc23aa49e51d6ad2c135e4b293b8e5c854f3f58d8a65e0a8b8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra and Gemini 4 Neon: keep. Claude Opus 5.6: write again. The judge with OpenJDK's source (decision 0287, Claude Opus 5.6): keep. 2027-01-01"
+reason = "A loop that notes each buffer with data, where its data starts and how much there is. The judge that saw OpenJDK's file says that the two are written differently and that any programmer would write it like this."
