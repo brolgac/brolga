@@ -58,4 +58,26 @@ public abstract class SocketChannel extends AbstractSelectableChannel implements
     }
 
     public abstract SocketAddress getLocalAddress() throws IOException;
+
+    // Last, and with names written out, so the lines above stay where a program's traces have them.
+    public static SocketChannel open(SocketAddress remote) throws IOException {
+        // ChannelOpen: these two are refused before a channel is opened, so also where none can be.
+        java.util.Objects.requireNonNull(remote);
+        if (!(remote instanceof java.net.InetSocketAddress)) {
+            throw new UnsupportedAddressTypeException();
+        }
+        SocketChannel channel = open();
+        try {
+            channel.connect(remote);
+        } catch (Throwable failed) {
+            // connect closes only for a checked exception.
+            try {
+                channel.close();
+            } catch (Throwable closing) {
+                failed.addSuppressed(closing);
+            }
+            throw failed;
+        }
+        return channel;
+    }
 }

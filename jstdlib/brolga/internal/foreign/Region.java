@@ -581,30 +581,29 @@ public final class Region implements MemorySegment {
         return address == 0 ? element : Math.min(element, own);
     }
 
-    // No segment here is mapped. ForeignArrays: a JVM says so before it looks at the scope.
-
+    // No segment here is mapped. ForeignArrays: a JVM says so also where the scope is closed.
     @Override
     public boolean isLoaded() {
-        throw notMapped();
+        throw unmapped();
     }
 
     @Override
     public void load() {
-        throw notMapped();
+        throw unmapped();
     }
 
     @Override
     public void unload() {
-        throw notMapped();
+        throw unmapped();
     }
 
     @Override
     public void force() {
-        throw notMapped();
+        throw unmapped();
     }
 
-    private static UnsupportedOperationException notMapped() {
-        throw new UnsupportedOperationException("Not a mapped segment");
+    private static UnsupportedOperationException unmapped() {
+        return new UnsupportedOperationException("Not a mapped segment");
     }
 
     /**

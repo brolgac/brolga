@@ -298,6 +298,8 @@ public class ForeignArrays {
         t("overlap closed", () -> dead.asOverlappingSlice(dead).isPresent());
         t("force closed", () -> { dead.force(); return 1; });
         t("isLoaded closed", dead::isLoaded);
+        v("load closed", dead::load);
+        v("unload closed", dead::unload);
         t("isMapped closed", dead::isMapped);
         t("native alignment", () -> MemorySegment.NULL.maxByteAlignment() + " "
                 + MemorySegment.ofAddress(24).maxByteAlignment() + " " + MemorySegment.ofAddress(64).maxByteAlignment()
