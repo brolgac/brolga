@@ -4813,14 +4813,16 @@ fn a_build_under_a_memory_limit_passes_however_many_threads_are_asked_for() {
 /// symbols cannot show this here: a runtime with debug assertions refers to every function.
 #[test]
 fn a_native_method_no_call_selects_leaves_the_tables() {
-    let stand_ins = |class: &str| -> Box<dyn Fn(&str) -> bool> {
+    use object::{Object, ObjectSection, ObjectSymbol};
+
+    let stand_ins = |class: &str| {
         let work = TempDir::new().expect("temp dir");
         compile_java_stages(&[vec![fixture(&format!("{class}.java"))]], work.path());
         let exe = work.path().join("program");
         let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
             .arg("-cp")
             .arg(work.path())
-            .args(["--main", class, "--no-project", "-o"])
+            .args(["--main", class, "--no-project", "--no-strip", "-o"])
             .arg(&exe)
             .arg("--stdlib")
             .arg(stdlib_dir())
@@ -4834,10 +4836,22 @@ fn a_native_method_no_call_selects_leaves_the_tables() {
             String::from_utf8_lossy(&out.stderr)
         );
         let bytes = fs::read(&exe).expect("the binary is readable");
-        Box::new(move |method: &str| {
-            let name = format!("java/lang/String.{method}");
-            bytes.windows(name.len()).any(|w| w == name.as_bytes())
-        })
+        let file = object::File::parse(&*bytes).unwrap();
+        let table = file
+            .symbol_by_name("jremoved_names")
+            .or_else(|| file.symbol_by_name("_jremoved_names"))
+            .expect("the binary has removed methods");
+        let section = file
+            .section_by_index(table.section_index().unwrap())
+            .unwrap();
+        let start = usize::try_from(table.address() - section.address()).unwrap();
+        let data = &section.data().unwrap()[start..];
+        let (len, data) = data.split_first_chunk::<4>().unwrap();
+        let payload = &data[..u32::from_le_bytes(*len) as usize];
+        brolga_rt::frame_format::RemovedNames::read(payload, 0)
+            .filter(|[class, _, _]| *class == "java/lang/String")
+            .map(|[_, method, desc]| format!("{method}{desc}"))
+            .collect::<BTreeSet<_>>()
     };
     let through_tables = ["isEmpty()Z", "charAt(I)C", "length()I"];
     let never_called = [
@@ -4849,14 +4863,14 @@ fn a_native_method_no_call_selects_leaves_the_tables() {
     ];
     let used = stand_ins("NativeThroughCharSequence");
     for method in through_tables {
-        assert!(!used(method), "{method} is called through a table");
+        assert!(!used.contains(method), "{method} is called through a table");
     }
     for method in never_called {
-        assert!(used(method), "{method} is never called");
+        assert!(used.contains(method), "{method} is never called");
     }
     // Printing reads a `CharSequence`, so a hello world selects `charAt` and `length`.
     let unused = stand_ins("CompileCacheProbe");
     for method in ["isEmpty()Z", "compareTo(Ljava/lang/String;)I"] {
-        assert!(unused(method), "{method} is never called");
+        assert!(unused.contains(method), "{method} is never called");
     }
 }

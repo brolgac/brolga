@@ -2174,6 +2174,28 @@ struct SafepointTables {
     c_call_sites: Option<DataId>,
 }
 
+/// Assign shared maps in first-use order, keeping each function's calls in code order.
+fn encode_stack_maps(safepoints: &[EmittedSafepoint], offsets: &[u32]) -> (Vec<u8>, Vec<u32>) {
+    let mut indices = FxHashMap::default();
+    let mut maps = Vec::new();
+    let mut calls = vec![0u8; safepoints.len() * SAFEPOINT_ENTRY_SIZE];
+    let (records, _) = calls.as_chunks_mut::<SAFEPOINT_ENTRY_SIZE>();
+    for (call, sp) in records.iter_mut().zip(safepoints) {
+        let start = sp.offsets_start as usize;
+        let slots = &offsets[start..start + sp.offsets_len as usize];
+        let map = *indices
+            .entry((sp.frame_span, slots))
+            .or_insert_with(|| SafepointEntry::append_map(&mut maps, sp.frame_span, slots));
+        write_le_u32(
+            call,
+            offset_of!(SafepointEntry, code_offset),
+            sp.code_offset,
+        );
+        write_le_u32(call, offset_of!(SafepointEntry, map_start), map);
+    }
+    (calls, maps)
+}
+
 fn emit_safepoint_tables<M: Module>(
     module: &mut M,
     safepoints: &[EmittedSafepoint],
@@ -2191,38 +2213,24 @@ fn emit_safepoint_tables<M: Module>(
         });
     }
 
-    let offsets_data = if offsets.is_empty() {
-        None
-    } else {
-        let mut raw = Vec::with_capacity(offsets.len() * 4);
-        for &off in offsets {
-            raw.extend_from_slice(&off.to_le_bytes());
-        }
-        Some(define_readonly_bytes(
-            module,
-            "jrt_safepoint_offsets",
-            &raw,
-            4,
-        )?)
-    };
-
-    let mut calls = vec![0u8; safepoints.len() * SAFEPOINT_ENTRY_SIZE];
+    let (calls, maps) = encode_stack_maps(safepoints, offsets);
     let mut functions: Vec<(FuncId, usize, usize)> = Vec::new();
     for (index, sp) in safepoints.iter().enumerate() {
         match functions.last_mut() {
             Some((id, _, len)) if *id == sp.func_id => *len += 1,
             _ => functions.push((sp.func_id, index, 1)),
         }
-        let base = index * SAFEPOINT_ENTRY_SIZE;
-        for (field, value) in [
-            (offset_of!(SafepointEntry, code_offset), sp.code_offset),
-            (offset_of!(SafepointEntry, frame_span), sp.frame_span),
-            (offset_of!(SafepointEntry, offsets_start), sp.offsets_start),
-            (offset_of!(SafepointEntry, offsets_len), sp.offsets_len),
-        ] {
-            write_le_u32(&mut calls, base + field, value);
-        }
     }
+    let mut raw = Vec::with_capacity(std::mem::size_of_val(maps.as_slice()));
+    for &word in &maps {
+        raw.extend_from_slice(&word.to_le_bytes());
+    }
+    let offsets_data = define_readonly_bytes(
+        module,
+        "jrt_safepoint_offsets",
+        &raw,
+        std::mem::align_of::<u32>() as u64,
+    )?;
     let calls_id = define_readonly_bytes(
         module,
         "jrt_safepoint_calls",
@@ -2269,7 +2277,7 @@ fn emit_safepoint_tables<M: Module>(
     for (field, len) in [
         (offset_of!(SafepointTable, functions_len), functions.len()),
         (offset_of!(SafepointTable, calls_len), safepoints.len()),
-        (offset_of!(SafepointTable, offsets_len), offsets.len()),
+        (offset_of!(SafepointTable, offsets_len), maps.len()),
     ] {
         raw[field..field + size_of::<usize>()].copy_from_slice(&len.to_le_bytes());
     }
@@ -2279,10 +2287,7 @@ fn emit_safepoint_tables<M: Module>(
     for (field, id) in [
         (offset_of!(SafepointTable, functions), functions_id),
         (offset_of!(SafepointTable, calls), calls_id),
-        (
-            offset_of!(SafepointTable, offsets),
-            offsets_data.expect("every call has roots"),
-        ),
+        (offset_of!(SafepointTable, offsets), offsets_data),
     ] {
         let data = module.declare_data_in_data(id, &mut desc);
         desc.write_data_addr(
@@ -3756,6 +3761,44 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("runtime ABI mismatch"));
+    }
+
+    #[test]
+    fn stack_maps_share_only_equal_spans_and_slots() {
+        let call = |code_offset, frame_span, offsets_start| EmittedSafepoint {
+            func_id: FuncId::from_u32(0),
+            code_offset,
+            frame_span,
+            offsets_start,
+            offsets_len: 1,
+        };
+        let calls = [
+            call(1, 32, 0),
+            call(2, 64, 1),
+            call(3, 32, 2),
+            call(u32::MAX, 32, 3),
+        ];
+        let (bytes, maps) = encode_stack_maps(&calls, &[0, 0, 8, 0]);
+        let mut expected = Vec::new();
+        let first = SafepointEntry::append_map(&mut expected, 32, &[0]);
+        let second = SafepointEntry::append_map(&mut expected, 64, &[0]);
+        let third = SafepointEntry::append_map(&mut expected, 32, &[8]);
+        assert_eq!(maps, expected);
+        let (records, extra) = bytes.as_chunks::<SAFEPOINT_ENTRY_SIZE>();
+        assert!(extra.is_empty());
+        let mut records = records.iter();
+        for (call, map) in calls.iter().zip([first, second, third, first]) {
+            let record = records.next().unwrap();
+            let word = |at: usize| {
+                u32::from_le_bytes(record[at..at + size_of::<u32>()].try_into().unwrap())
+            };
+            assert_eq!(
+                word(offset_of!(SafepointEntry, code_offset)),
+                call.code_offset
+            );
+            assert_eq!(word(offset_of!(SafepointEntry, map_start)), map);
+        }
+        assert!(records.next().is_none());
     }
 
     #[test]
@@ -5325,7 +5368,7 @@ mod tests {
     #[test]
     fn inline_monitor_paths_leave_the_word_as_the_runtime_does() {
         use brolga_rt::gc::{
-            jrt_alloc_object, jrt_gc_collect, jrt_gc_init_stack_maps_v2, with_gc_roots,
+            jrt_alloc_object, jrt_gc_collect, jrt_gc_init_stack_maps_v3, with_gc_roots,
         };
         use brolga_rt::tasks::{
             JRT_TASK_PATHS, JRT_THIN_LOCKS, THIN_MAX, jrt_monitor_enter, jrt_monitor_exit,
@@ -5374,7 +5417,7 @@ mod tests {
         let run = |enter: MonitorFn, exit: MonitorFn| -> Vec<(u32, u32)> {
             brolga_rt::reset_runtime();
             // SAFETY: A null descriptor registers no tables.
-            unsafe { jrt_gc_init_stack_maps_v2(ptr::null()) };
+            unsafe { jrt_gc_init_stack_maps_v3(ptr::null()) };
             // SAFETY: The test starts no task, so the runner is never called.
             unsafe { jrt_set_task_runner(no_runner as *const (), 0, &JRT_TASK_PATHS, 0, 0) };
             // SAFETY: `META` is a valid static `ClassMeta`.

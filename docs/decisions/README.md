@@ -325,3 +325,4 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0288](0288-a-small-for-each-loop-gets-a-copy-for-arraylist.md) | A small for-each loop over an interface tests once for `ArrayList` and then runs a copy without an iterator (issue 1290) | Adopted |
 | [0287](0287-a-judge-with-openjdks-source-settles-disputed-methods.md) | When the judges of a library method disagree, one more judge sees OpenJDK's source in a closed container and answers with a form | Adopted |
 | [0294](0294-a-saving-in-compile-time-must-not-cost-another-program.md) | A saving in the compiler's work is kept when it saves at least 0.3% on one of four measured programs and costs nothing on the others; six attempts left out (issue 1309) | Adopted |
+| [0295](0295-tables-in-the-program-file-share-what-repeats.md) | Stack maps, names of removed methods and stack trace entries are in the program file once, which makes a web shop 8.8% smaller (issue 1278) | Adopted |

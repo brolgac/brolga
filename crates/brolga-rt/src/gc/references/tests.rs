@@ -1107,7 +1107,7 @@ fn a_stack_walk_without_memory_clears_soft_targets() {
         // Registered after the first collection, which would decode it.
         with_gc(|s| s.collections = 1);
         // SAFETY: The table is static, and the heap's reset ends its registration.
-        unsafe { crate::stack_trace::jrt_init_frame_table(&table) };
+        unsafe { crate::stack_trace::jrt_init_frame_table_v2(&table) };
         let before = collections();
         refusing(|| {
             if open {

@@ -29,3 +29,7 @@ On any other target architecture the compiler returns an error where these entri
 ## Amendment, 2026-12-06: aarch64
 
 The condition "work on a second target architecture" was met the same day. The entries now have an aarch64 encoding beside the x86-64 one: an entry is `movz w0`, `movk w0`, `b tail` (12 bytes), and the tail is `adrp x1`, `add x1`, `b jrt_removed_method_index`. The tail reaches the name table page-relatively, so the in-process JIT keeps a run's code and data in one reserved region on aarch64. The abort message is byte-identical in all five dispatch cases, AOT and JIT, on both architectures. Any other architecture is still refused with an error. The x86-64 evidence above is unchanged.
+
+## Amendment, 2027-01-01
+
+The name of a removed method is three offsets into a pool that holds each class, method and descriptor once (0295). The entries, the shared tail and the message are unchanged, and the function that prints the message is now `jrt_removed_method_index_v2`.

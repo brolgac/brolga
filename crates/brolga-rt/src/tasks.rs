@@ -3252,7 +3252,7 @@ mod tests {
         crate::reset_runtime();
         take_log();
         // SAFETY: A null descriptor registers no tables.
-        unsafe { gc::jrt_gc_init_stack_maps_v2(ptr::null()) };
+        unsafe { gc::jrt_gc_init_stack_maps_v3(ptr::null()) };
         limits::jrt_arm_limits(0, 256 * 1024);
         // SAFETY: Test tasks never call the runner.
         unsafe { jrt_set_task_runner(no_runner as *const (), 0, &JRT_TASK_PATHS, 0, 0) };

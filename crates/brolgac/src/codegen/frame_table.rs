@@ -2,7 +2,6 @@
 
 use rustc_hash::FxHashMap;
 use std::{
-    collections::BTreeMap,
     fmt::Write as _,
     mem::{offset_of, size_of},
 };
@@ -16,7 +15,7 @@ use brolga_rt::{
     frame_format::{
         FrameTable, METHOD_HIDDEN, METHOD_LIBRARY, METHOD_LOGGER, NULL_ASSIGN_FIELD, NULL_FIXED,
         NULL_INVOKE, NULL_READ_FIELD, SOURCE_EXPRESSION, SOURCE_NONE, SOURCE_RESULT, write,
-        write_optional,
+        write_caller, write_delta, write_optional,
     },
 };
 use cranelift_codegen::{CompiledCode, ir::SourceLoc};
@@ -162,10 +161,12 @@ pub(super) fn emit_frame_table<M: Module>(
         write(&mut stream, m.flags);
     }
     write(&mut stream, len_u32(builder.frames.len()));
-    for f in &builder.frames {
-        write(&mut stream, f.method);
+    let mut last_method = 0;
+    for (index, f) in builder.frames.iter().enumerate() {
+        write_delta(&mut stream, last_method, f.method);
+        last_method = f.method;
         write_optional(&mut stream, f.line);
-        write_optional(&mut stream, f.caller);
+        write_caller(&mut stream, len_u32(index), f.caller);
     }
     write(&mut stream, len_u32(builder.messages.len()));
     for m in &builder.messages {
@@ -187,9 +188,11 @@ pub(super) fn emit_frame_table<M: Module>(
     for (_, sites) in &functions {
         write(&mut stream, len_u32(sites.len()));
         let mut previous = 0;
+        let mut last_frame = 0;
         for &(ret_offset, frame) in sites {
             write(&mut stream, ret_offset - previous);
-            write(&mut stream, frame);
+            write_delta(&mut stream, last_frame, frame);
+            last_frame = frame;
             previous = ret_offset;
         }
     }
@@ -461,7 +464,7 @@ struct Method {
 /// Renumbers the chains calls use, densely, with their methods and deduplicated strings.
 struct TableBuilder<'a> {
     frames_in: &'a JrtFrames,
-    chain_index: BTreeMap<ChainId, u32>,
+    chain_index: FxHashMap<ChainId, u32>,
     frames: Vec<Frame>,
     method_index: FxHashMap<MethodIdx, u32>,
     methods: Vec<Method>,
@@ -479,7 +482,7 @@ impl<'a> TableBuilder<'a> {
     fn new(frames_in: &'a JrtFrames) -> Self {
         Self {
             frames_in,
-            chain_index: BTreeMap::new(),
+            chain_index: FxHashMap::default(),
             frames: Vec::new(),
             method_index: FxHashMap::default(),
             methods: Vec::new(),

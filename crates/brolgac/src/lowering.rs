@@ -56,7 +56,7 @@ use crate::{
     },
     layout::{
         ClassLayout, LATE_CLASS_ID, Layouts, ProgramLayout, UNINSTANTIATED_DISPATCH,
-        unused_native_symbol,
+        UNUSED_NATIVE_PREFIX,
     },
     reach::Reachability,
     shutdown,
@@ -1191,7 +1191,7 @@ pub(crate) fn removed_method_entries(
     layout: &ProgramLayout,
     defined_funcs: &FxHashSet<String>,
 ) -> Vec<JrtRemovedMethodOp> {
-    let mut referenced: BTreeSet<&str> = BTreeSet::new();
+    let mut referenced: FxHashSet<&str> = FxHashSet::default();
     for cls in layout.laid_out() {
         for entry in &cls.vtable {
             if let Some(sym) = entry.impl_symbol.as_deref().filter(|_| !entry.is_runtime) {
@@ -1225,38 +1225,42 @@ pub(crate) fn removed_method_entries(
     referenced.extend(enum_values);
 
     // A runtime function's stand-in is named after the first method that runs the function.
-    let mut natives: FxHashMap<String, String> = FxHashMap::default();
+    let mut natives = FxHashMap::default();
     for class in &metadata.classes {
         for m in class.methods.iter().filter(|m| m.is_runtime) {
-            natives
-                .entry(unused_native_symbol(&m.symbol))
-                .or_insert_with(|| format!("{}.{}{}", class.name, m.name, m.descriptor));
+            natives.entry(m.symbol.as_str()).or_insert((class, m));
         }
     }
 
     // A stub no call reaches is named after the method its entry lacks.
-    let stubs: FxHashMap<&str, String> = layout
+    let stubs: FxHashMap<_, _> = layout
         .laid_out()
         .flat_map(|c| &c.empty_slots)
-        .map(|s| {
-            (
-                s.symbol.as_str(),
-                format!("{}.{}{}", s.class, s.name, s.descriptor),
-            )
-        })
+        .map(|s| (s.symbol.as_str(), s))
         .collect();
 
-    referenced
+    // Only the surviving entries need a stable order and a printable name.
+    let mut removed: Vec<_> = referenced
         .into_iter()
         .filter(|sym| !defined_funcs.contains(*sym))
+        .collect();
+    removed.sort_unstable();
+    removed
+        .into_iter()
         .map(|sym| {
-            let name = stubs.get(sym).or_else(|| natives.get(sym)).cloned();
-            let name = name.unwrap_or_else(|| {
-                let (class, method) = metadata
-                    .method_of_symbol(sym)
-                    .expect("a removed function is a method");
+            let name = if let Some(s) = stubs.get(sym) {
+                format!("{}.{}{}", s.class, s.name, s.descriptor)
+            } else {
+                let (class, method) = if let Some(runtime) = sym.strip_prefix(UNUSED_NATIVE_PREFIX)
+                {
+                    natives[runtime]
+                } else {
+                    metadata
+                        .method_of_symbol(sym)
+                        .expect("a removed function is a method")
+                };
                 format!("{}.{}{}", class.name, method.name, method.descriptor)
-            });
+            };
             JrtRemovedMethodOp::new(ctx, sym, name)
         })
         .collect()
