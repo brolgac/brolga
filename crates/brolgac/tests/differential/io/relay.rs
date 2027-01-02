@@ -640,10 +640,13 @@ fn a_relay_treats_every_case_of_the_table_as_on_openjdk() {
 fn assert_treats_the_table(mains: &[&str]) {
     // Only the cases whose upstream stays silent wait this long. On a busy machine, or with a
     // collection at every allocation, a relay takes seconds to read what upstream has sent.
-    let wait = if under_gc_stress() { "10000" } else { "5000" };
+    // The client itself gives up after 60 seconds.
+    let wait = if under_gc_stress() { "20000" } else { "5000" };
     // Each case takes a port, and another for its request to the upstream.
     let table = if platform::PORTS_RUN_OUT {
         "small-table"
+    } else if under_gc_stress() {
+        "slow-table"
     } else {
         "table"
     };
