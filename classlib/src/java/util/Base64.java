@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import java.io.*;
 import java.nio.ByteBuffer;
 
 /*
@@ -29,7 +30,6 @@ import java.nio.ByteBuffer;
  * - a MIME decoder skips any other byte before the padding, and after it skips everything but
  *   alphabet characters;
  * - an error index is into the source array, plus one for a MIME decoder after padding.
- * Encoder.wrap and Decoder.wrap are not provided.
  */
 public final class Base64 {
     private static final byte[] BASIC = alphabet('+', '/');
@@ -195,6 +195,11 @@ public final class Base64 {
         public Encoder withoutPadding() {
             return padding ? new Encoder(alphabet, separator, lineMax, false) : this;
         }
+
+        public OutputStream wrap(OutputStream os) {
+            Objects.requireNonNull(os);
+            return new EncodingStream(os, this);
+        }
     }
 
     public static class Decoder {
@@ -357,6 +362,224 @@ public final class Base64 {
             }
             buffer.position(buffer.limit());
             return ByteBuffer.wrap(out);
+        }
+
+        public InputStream wrap(InputStream is) {
+            Objects.requireNonNull(is);
+            return new DecodingStream(is, values, mime);
+        }
+    }
+
+    /*
+     * The two wrap streams. Where the documentation is silent, JVM probes settle what the stream
+     * below sees, what a failure leaves behind and each error's text (fixture Base64Streams).
+     * A failed write below never leaves the encoder holding bytes that it has already sent.
+     */
+    private static final class EncodingStream extends FilterOutputStream {
+        // The most characters one write below carries when lines aren't split.
+        private static final int UNBROKEN_CHUNK = 8124;
+
+        private final Encoder unbroken;
+        private final byte[] separator;
+        private final int lineMax;
+        private final byte[] chars;
+        private final byte[] held = new byte[3];
+        private int count;
+        private int line;
+        private boolean closed;
+
+        EncodingStream(OutputStream os, Encoder encoder) {
+            super(os);
+            unbroken = new Encoder(encoder.alphabet, null, -1, encoder.padding);
+            separator = encoder.separator;
+            lineMax = encoder.lineMax;
+            chars = new byte[separator == null ? UNBROKEN_CHUNK : lineMax];
+        }
+
+        private void requireOpen() throws IOException {
+            if (closed) {
+                throw new IOException("Stream is closed");
+            }
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            requireOpen();
+            held[count] = (byte) b;
+            if (count < 2) {
+                count++;
+                return;
+            }
+            // A failed write below drops this byte and keeps the two before it.
+            writeUnits(held, 0, 1);
+            count = 0;
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            requireOpen();
+            int length = b.length;
+            if (off < 0 || len < 0 || len > length - off) {
+                throw new ArrayIndexOutOfBoundsException(
+                        "Range [" + off + ", " + off + " + " + len + ") out of bounds for length " + length);
+            }
+            if (count > 0) {
+                int taken = 3 - count;
+                if (len < taken) {
+                    System.arraycopy(b, off, held, count, len);
+                    count += len;
+                    return;
+                }
+                System.arraycopy(b, off, held, count, taken);
+                writeUnits(held, 0, 1);
+                count = 0;
+                off += taken;
+                len -= taken;
+            }
+            // The count is set once the units are out: a failed write below holds none of b.
+            writeUnits(b, off, len / 3);
+            count = len % 3;
+            System.arraycopy(b, off + len - count, held, 0, count);
+        }
+
+        /** Writes whole units of three bytes, starting each new line with the separator. */
+        private void writeUnits(byte[] src, int from, int units) throws IOException {
+            while (units > 0) {
+                breakFullLine();
+                int room = separator == null ? chars.length : lineMax - line;
+                int now = Math.min(units, room / 4);
+                unbroken.encode(src, from, from + 3 * now, chars);
+                out.write(chars, 0, 4 * now);
+                if (separator != null) {
+                    line += 4 * now;
+                }
+                from += 3 * now;
+                units -= now;
+            }
+        }
+
+        private void breakFullLine() throws IOException {
+            if (separator != null && line == lineMax) {
+                out.write(separator);
+                line = 0;
+            }
+        }
+
+        // The stream below is not flushed, and stays open when writing the last unit fails.
+        @Override
+        public void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (count > 0) {
+                breakFullLine();
+                // Not into chars, which the stream below was last handed and may still read.
+                byte[] tail = new byte[4];
+                int last = unbroken.encode(held, 0, count, tail);
+                for (int i = 0; i < last; i++) {
+                    out.write(tail[i]);
+                }
+            }
+            out.close();
+        }
+    }
+
+    private static final class DecodingStream extends InputStream {
+        private final InputStream in;
+        private final int[] values;
+        private final boolean mime;
+        // The bytes of the last unit read, of which those from at to end are still to be returned.
+        private final byte[] unit = new byte[3];
+        private int at;
+        private int end;
+        private boolean ended;
+        private boolean closed;
+
+        DecodingStream(InputStream in, int[] values, boolean mime) {
+            this.in = in;
+            this.values = values;
+            this.mime = mime;
+        }
+
+        private void requireOpen() throws IOException {
+            if (closed) {
+                throw new IOException("Stream is closed");
+            }
+        }
+
+        @Override
+        public int read() throws IOException {
+            requireOpen();
+            return at < end || readUnit() ? unit[at++] & 0xFF : -1;
+        }
+
+        // What a failure throws away includes the bytes this call has already stored.
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            requireOpen();
+            Objects.checkFromIndexSize(off, len, b.length);
+            int stored = 0;
+            while (stored < len && (at < end || readUnit())) {
+                b[off + stored++] = unit[at++];
+            }
+            return stored == 0 && len > 0 ? -1 : stored;
+        }
+
+        /**
+         * Reads the next unit, byte by byte, and decodes it. Returns false at the end of the text.
+         * After a failure the next call starts a new unit with the next byte below.
+         */
+        private boolean readUnit() throws IOException {
+            if (ended) {
+                return false;
+            }
+            int bits = 0;
+            int count = 0;
+            while (count < 4) {
+                int c = in.read();
+                // Every negative answer is the end of the text, not only -1.
+                if (c < 0) {
+                    if (count == 1) {
+                        throw new IOException("Base64 stream has one un-decoded dangling byte.");
+                    }
+                    ended = true;
+                    break;
+                }
+                if (c == '=') {
+                    if (count < 2 || count == 2 && in.read() != '=') {
+                        throw new IOException("Illegal base64 ending sequence:" + (24 - 6 * count));
+                    }
+                    ended = true;
+                    break;
+                }
+                // An answer above 255 throws ArrayIndexOutOfBoundsException, as on the JVM.
+                int value = values[c];
+                if (value >= 0) {
+                    bits = bits << 6 | value;
+                    count++;
+                } else if (!mime) {
+                    throw new IOException("Illegal base64 character 0x" + Integer.toHexString(c));
+                }
+            }
+            at = 0;
+            end = Decoder.writeUnit(bits, count, unit, 0);
+            return end > 0;
+        }
+
+        @Override
+        public int available() throws IOException {
+            requireOpen();
+            return in.available();
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            in.close();
         }
     }
 }

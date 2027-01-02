@@ -13,10 +13,10 @@ use tempfile::TempDir;
 
 use super::common::{
     CachedJavac, assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
-    assert_fixture_parity_with_stdin, build_fixture_natively, collect_files_with_ext,
-    compile_and_run_classpath, compile_program_to_executable_with_opts, java_classpath,
-    javac_command, run_fixture_natively, run_tool, runtime_staticlib, stdin_file, stdlib_classes,
-    stdlib_dir, under_asan, under_gc_stress, workspace_root,
+    assert_fixture_parity_with_stdin, assert_native_output_all_modes, build_fixture_natively,
+    collect_files_with_ext, compile_and_run_classpath, compile_program_to_executable_with_opts,
+    java_classpath, javac_command, run_fixture_natively, run_tool, runtime_staticlib, stdin_file,
+    stdlib_classes, stdlib_dir, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle, regex_battery,
@@ -230,6 +230,17 @@ fn integer_division_matches_openjdk() {
 #[test]
 fn base64_codec_match_openjdk() {
     assert_fixture_parity_all_modes("Base64Codec", &[]);
+}
+
+#[test]
+fn base64_wrap_streams_match_openjdk() {
+    assert_fixture_parity_all_modes("Base64Streams", &[]);
+}
+
+/// What was sent before a failed write is never sent again.
+#[test]
+fn a_failed_write_leaves_a_base64_stream_holding_nothing_it_sent() {
+    assert_native_output_all_modes("Base64StreamAfterFailure", "0 wrong\n");
 }
 
 #[test]

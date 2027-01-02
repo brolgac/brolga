@@ -77,6 +77,11 @@ fn arrays_parallel_prefix_matches_openjdk() {
     );
 }
 
+#[test]
+fn arrays_parallel_sort_and_set_all_match_openjdk() {
+    assert_fixture_parity_all_modes("ArraysParallelSort", &[]);
+}
+
 /// A program that uses `Arrays` without `parallelPrefix` links none of its overloads.
 #[test]
 fn only_a_program_that_calls_parallel_prefix_links_it() {
