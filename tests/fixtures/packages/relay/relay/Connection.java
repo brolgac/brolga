@@ -12,9 +12,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * between them. A relay uses one per thread.
  */
 final class Connection implements AutoCloseable {
-    private static final int BODY_LIMIT = 1 << 20;
-    private static final int UPSTREAM_LIMIT = 32 << 20;
-    private static final int DRAIN_LIMIT = 4 << 20;
+    static final int BODY_LIMIT = 1 << 20;
+    static final int UPSTREAM_LIMIT = 32 << 20;
+    static final int DRAIN_LIMIT = 4 << 20;
 
     private final Settings settings;
     private Socket upstream;
