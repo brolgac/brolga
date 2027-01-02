@@ -224,6 +224,7 @@ fn reject_missing_dependency<const N: usize>(
         None => Ok(()),
         Some(class) => Err(FindingKind::UnresolvedClass {
             class: class.to_owned(),
+            annotation: None,
         }),
     }
 }

@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 pub const TABLE: &str = "brolga/internal/AnnotationTable";
 pub const HELPER: &str = "brolga/internal/Annotations";
 const FACTORY: &str = "brolga/internal/Annotations$Factory";
+const FACTORY_PREFIX: &str = "brolga/internal/AnnotationFactory$";
 const BASE: &str = "brolga/internal/AnnotationValue";
 const OBJECT: &str = "java/lang/Object";
 const BOXED: &str = "Ljava/lang/Object;";
@@ -34,6 +35,11 @@ pub struct Registration {
     pub owner: String,
     pub annotation: String,
     pub repeated: Option<String>,
+}
+
+/// The registration whose factory the class `name` is.
+pub(crate) fn factory_index(name: &str) -> Option<usize> {
+    name.strip_prefix(FACTORY_PREFIX)?.parse().ok()
 }
 
 pub fn is_query(name: &str, descriptor: &str) -> bool {
@@ -216,11 +222,41 @@ fn definition<'a>(cf: &'a ClassFile<'a>, index: usize) -> Result<Definition<'a>,
     Ok(def)
 }
 
+/// The classes that cannot load because a library below them is missing. To an annotation they
+/// are missing too. Each round but the last finds a class, so there is at most one per class.
+fn without_supertypes<'a>(
+    facts: &'a [ClassFacts],
+    classes: &FxHashSet<&str>,
+    set_aside: &FxHashSet<String>,
+) -> FxHashSet<&'a str> {
+    let mut lost = FxHashSet::default();
+    loop {
+        let before = lost.len();
+        for info in facts.iter().map(|f| &f.info) {
+            if is_library_class(&info.name) {
+                continue;
+            }
+            let mut supertypes = info.super_name.iter().chain(&info.interfaces);
+            if supertypes.any(|name| {
+                lost.contains(name.as_str())
+                    || !classes.contains(name.as_str())
+                        && crate::hierarchy::optional_dependency(name, set_aside)
+            }) {
+                lost.insert(info.name.as_str());
+            }
+        }
+        if lost.len() == before {
+            return lost;
+        }
+    }
+}
+
 /// Only classes with annotation attributes need opening from the library index.
 pub(crate) fn plan(
     program: &[ClassFile],
     facts: &[ClassFacts],
     library: Option<&LibraryClasses>,
+    set_aside: &FxHashSet<String>,
 ) -> Result<Plan, FrontendError> {
     let mut plan = Plan::default();
     if !facts.iter().any(|f| f.info.name == TABLE)
@@ -271,12 +307,20 @@ pub(crate) fn plan(
             );
         }
     }
+    for class in without_supertypes(facts, &classes, set_aside) {
+        classes.remove(class);
+    }
     let types = Types {
         definitions,
         classes,
         constants,
+        set_aside,
     };
     for (name, def) in &types.definitions {
+        // No factory creates such an annotation, and a getter would cast to the missing class.
+        if types.missing_element(name).is_some() {
+            continue;
+        }
         let mut b = implementation(name, def)?;
         // Resolve defaults once, before the first explicit value (Activation.java).
         // Sharing avoids expanding nested defaults at every use.
@@ -323,7 +367,7 @@ pub(crate) fn plan(
                 continue;
             };
             let id = plan.registrations.len();
-            let factory = format!("brolga/internal/AnnotationFactory${id}");
+            let factory = format!("{FACTORY_PREFIX}{id}");
             let owner = cf.class_name()?.to_rust_string();
             let repeated = containers.get(name).cloned();
             let mut add = Code::default();
@@ -484,6 +528,7 @@ struct Types<'a> {
     definitions: BTreeMap<String, Definition<'a>>,
     classes: FxHashSet<&'a str>,
     constants: FxHashMap<&'a str, FxHashSet<&'a str>>,
+    set_aside: &'a FxHashSet<String>,
 }
 
 /// An element that fails when accessed (AnnotatedElement's binary compatibility rules).
@@ -557,8 +602,15 @@ impl Types<'_> {
         init.push(I::Return);
         b.method(Flags::PUBLIC, "<init>", "()V", Some((init, 1)))?;
         let mut create = Code::default();
-        self.construct(&mut b, &mut create, pool, annotation)?;
-        create.push(I::Areturn);
+        // The JVM resolves every element type before it creates the annotation.
+        let desc = pool.try_get_utf8(annotation.type_index)?.to_rust_string();
+        let annotation_name = constant_name(&desc);
+        if let Some(missing) = self.missing_element(annotation_name) {
+            b.class_object(&mut create, &missing)?;
+        } else {
+            self.construct(&mut b, &mut create, pool, annotation)?;
+            create.push(I::Areturn);
+        }
         b.method(Flags::PUBLIC, "create", CREATE, Some((create, 1)))?;
         // The @Repeatable declaration exists even without any uses of the container.
         if pool.try_get_utf8(annotation.type_index)? == "Ljava/lang/annotation/Repeatable;"
@@ -582,6 +634,36 @@ impl Types<'_> {
             )?;
         }
         Ok(b.class)
+    }
+
+    /// The element type the JVM cannot find when it creates an annotation of `annotation`.
+    /// JDK classes are left to the library's own missing-class handling.
+    fn missing_element(&self, annotation: &str) -> Option<String> {
+        self.missing_element_in(annotation, &mut FxHashSet::default())
+    }
+
+    fn missing_element_in(&self, annotation: &str, seen: &mut FxHashSet<String>) -> Option<String> {
+        if !seen.insert(annotation.to_owned()) {
+            return None;
+        }
+        let def = self.definitions.get(annotation)?;
+        for member in &def.members {
+            let desc = member.descriptor.as_str();
+            let component = desc.trim_start_matches('[');
+            if !component.starts_with('L') {
+                continue;
+            }
+            let name = constant_name(desc);
+            let class = element_class(name).expect("a reference descriptor names a class");
+            if self.classes.contains(class) {
+                if let Some(missing) = self.missing_element_in(class, seen) {
+                    return Some(missing);
+                }
+            } else if crate::hierarchy::optional_dependency(class, self.set_aside) {
+                return Some(desc.to_owned());
+            }
+        }
+        None
     }
 
     fn construct(

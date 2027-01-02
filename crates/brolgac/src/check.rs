@@ -743,6 +743,7 @@ fn check_program(
         _ => (CheckScope::WholeInput, every_class),
     };
     list_bodiless_methods(&mut checked_classes, &all_findings);
+    list_bodiless_methods(&mut checked_classes, &lifted.dependency_warnings);
     let performance = match entry_class.filter(|_| performance) {
         None => None,
         Some(_) if !all_findings.is_empty() => Some(PerformanceSection::NotRun {
@@ -823,34 +824,37 @@ fn classes_with_lambda_deserializers<'a>(lifted: &'a LiftedProgram<'_>) -> FxHas
         .collect()
 }
 
-/// Adds each method without bytecode that a finding sits on to its class. The lifter lists only
-/// methods with bytecode.
+/// Adds each method without bytecode that a finding sits on to its class, and an entry without a
+/// name for a finding about a class as a whole. The lifter lists only methods with bytecode.
 fn list_bodiless_methods(classes: &mut Vec<CheckedClassInfo>, findings: &[Finding]) {
     for finding in findings {
-        let (FindingKind::NativeMethod {
-            owner,
-            name,
-            descriptor,
-        }
-        | FindingKind::MarkWithoutBody {
-            class: owner,
-            name,
-            descriptor,
-        }) = &finding.kind
-        else {
-            continue;
-        };
         let at = &finding.location;
-        // Otherwise the finding sits on a call.
-        if (&at.class, &at.method_name, &at.method_descriptor) != (owner, name, descriptor) {
-            continue;
-        }
+        let (owner, name, descriptor) = match &finding.kind {
+            FindingKind::NativeMethod {
+                owner,
+                name,
+                descriptor,
+            }
+            | FindingKind::MarkWithoutBody {
+                class: owner,
+                name,
+                descriptor,
+            } if (&at.class, &at.method_name, &at.method_descriptor)
+                == (owner, name, descriptor) =>
+            {
+                (owner.as_str(), name.as_str(), descriptor.as_str())
+            }
+            _ if at.method_name.is_empty() && at.method_descriptor.is_empty() => {
+                (at.class.as_str(), "", "")
+            }
+            _ => continue,
+        };
         let index = classes
             .iter()
-            .position(|class| class.name == *owner)
+            .position(|class| class.name == owner)
             .unwrap_or_else(|| {
                 classes.push(CheckedClassInfo {
-                    name: owner.clone(),
+                    name: owner.to_owned(),
                     methods: Vec::new(),
                 });
                 classes.len() - 1
@@ -858,11 +862,11 @@ fn list_bodiless_methods(classes: &mut Vec<CheckedClassInfo>, findings: &[Findin
         let methods = &mut classes[index].methods;
         if !methods
             .iter()
-            .any(|m| m.name == *name && m.descriptor == *descriptor)
+            .any(|m| m.name == name && m.descriptor == descriptor)
         {
             methods.push(CheckedMethodInfo {
-                name: name.clone(),
-                descriptor: descriptor.clone(),
+                name: name.to_owned(),
+                descriptor: descriptor.to_owned(),
                 symbol: mangle_method_symbol(owner, name, descriptor),
                 partially_analyzed: false,
             });
@@ -1607,6 +1611,7 @@ mod tests {
         };
         let ext_direct = FindingKind::UnresolvedClass {
             class: "ext/Missing".to_owned(),
+            annotation: None,
         };
         let ext_call = FindingKind::UnresolvedMethod {
             call_kind: CallKind::Virtual,

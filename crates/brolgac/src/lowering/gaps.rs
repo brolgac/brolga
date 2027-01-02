@@ -51,6 +51,7 @@ pub(super) fn missing_type(metadata: &ProgramMetadata, name: &str) -> Option<Fin
         .is_none()
         .then(|| FindingKind::UnresolvedClass {
             class: class.to_owned(),
+            annotation: None,
         })
 }
 

@@ -328,7 +328,12 @@ pub enum FindingKind {
     },
     /// A class or interface referenced directly without a member (`new`, `checkcast`, or class
     /// literal) that is neither in the input nor built into the compiler.
-    UnresolvedClass { class: String },
+    UnresolvedClass {
+        class: String,
+        /// The annotation on the class whose element type needs `class`, when one does.
+        #[serde(skip)]
+        annotation: Option<String>,
+    },
     /// A method called on a class that has no implementation or runtime intrinsic.
     /// When `missing_class` is `Some`, that class (either `owner` or a missing ancestor in its
     /// hierarchy) is absent from the input and compiler built-ins.
@@ -855,7 +860,7 @@ impl FindingKind {
     /// as the owner/ancestor of an unresolved member).
     pub fn missing_class(&self) -> Option<&str> {
         match self {
-            Self::UnresolvedClass { class } => Some(class.as_str()),
+            Self::UnresolvedClass { class, .. } => Some(class.as_str()),
             Self::MissingSupertype(missing) => Some(missing.supertype.as_str()),
             Self::UnresolvedMethod { missing_class, .. }
             | Self::UnresolvedField { missing_class, .. } => missing_class.as_deref(),
@@ -966,7 +971,13 @@ impl fmt::Display for FindingKind {
                     "lambda {part} parameter count is {found}, expected {expected}"
                 )
             }
-            Self::UnresolvedClass { class } => write!(f, "unresolved class {class}"),
+            Self::UnresolvedClass { class, annotation } => {
+                write!(f, "unresolved class {class}")?;
+                if let Some(annotation) = annotation {
+                    write!(f, " (annotation {})", annotation.replace('/', "."))?;
+                }
+                Ok(())
+            }
             Self::UnresolvedMethod {
                 call_kind,
                 owner,
@@ -1636,6 +1647,7 @@ mod tests {
         let finding = Finding::unsupported(
             FindingKind::UnresolvedClass {
                 class: "com/example/Missing".to_owned(),
+                annotation: None,
             },
             FindingLocation {
                 class: "com/example/App".to_owned(),
@@ -1743,6 +1755,7 @@ mod tests {
             },
             FindingKind::UnresolvedClass {
                 class: s("ext/Gone"),
+                annotation: None,
             },
             FindingKind::UnresolvedMethod {
                 call_kind: CallKind::Interface,

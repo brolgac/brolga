@@ -1264,6 +1264,7 @@ fn absent_cast_findings(
             if let Some(class) = metadata.absent_class(&cast.target(ctx)) {
                 let kind = FindingKind::UnresolvedClass {
                     class: class.to_owned(),
+                    annotation: None,
                 };
                 findings.push(Finding::unsupported(kind, lambda.site_location()));
             }
@@ -1643,7 +1644,7 @@ fn load_program<'c>(
         facts.push(facts_of(&cf, known)?);
         program.push(cf);
     }
-    let annotations = crate::annotations::plan(&program, &facts, library)?;
+    let annotations = crate::annotations::plan(&program, &facts, library, &set_aside)?;
     if let Some(table) = annotations.table {
         let slot = facts
             .iter()
@@ -2176,6 +2177,8 @@ fn lift_method(
         entry_origins: FxHashMap::default(),
         pending_init: None,
         describes: !is_library_class(class_name),
+        checks_missing: !is_library_class(class_name)
+            || crate::annotations::factory_index(class_name).is_some(),
         dereferences: Vec::new(),
         defined_at: FxHashMap::default(),
         findings,
@@ -2356,6 +2359,8 @@ struct MethodLifter<'a> {
     findings: &'a mut Vec<Finding>,
     /// Whether the method's `NullPointerException`s take messages: it is program code.
     describes: bool,
+    /// Whether an instruction naming a missing class reports it, as on a program method.
+    checks_missing: bool,
     /// Each instruction that dereferences a reference, with what it does and the reference.
     dereferences: Vec<(usize, NullAction, Value)>,
     /// The instruction that first pushed each value, which describes it.
@@ -2586,7 +2591,7 @@ impl<'a> MethodLifter<'a> {
             let prev_tail_op = bb.deref(self.ctx).get_tail();
             let prev_last_bb = self.func_region.deref(self.ctx).get_tail();
             let instr = &self.instructions[pc];
-            let missing = if self.describes || !self.metadata.unloadable.is_empty() {
+            let missing = if self.checks_missing || !self.metadata.unloadable.is_empty() {
                 self.check_instruction(pc, instr)?
             } else {
                 None
@@ -4789,6 +4794,7 @@ impl<'a> MethodLifter<'a> {
                     Some(failure) => failure.clone().into(),
                     None if self.metadata.get(host).is_none() => FindingKind::UnresolvedClass {
                         class: host.to_owned(),
+                        annotation: None,
                     },
                     None => continue,
                 };
@@ -4900,6 +4906,7 @@ impl<'a> MethodLifter<'a> {
             None => Finding::unsupported(
                 FindingKind::UnresolvedClass {
                     class: class.to_owned(),
+                    annotation: None,
                 },
                 location,
             ),

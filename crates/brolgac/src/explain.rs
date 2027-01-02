@@ -497,7 +497,7 @@ pub(crate) use brolga_frontend::is_status_jdk_class;
 
 fn subject(kind: &FindingKind) -> Option<(&str, Option<&str>, Option<&str>)> {
     match kind {
-        FindingKind::UnresolvedClass { class } => Some((class, None, None)),
+        FindingKind::UnresolvedClass { class, .. } => Some((class, None, None)),
         FindingKind::MissingSupertype(missing) => Some((&missing.supertype, None, None)),
         FindingKind::UnresolvedMethod {
             owner,
@@ -734,7 +734,7 @@ pub fn format_finding(finding: &Finding, parents: &Parents) -> String {
         kind if forgotten.is_some() => {
             missing_class_message(kind, forgotten.as_deref().expect("just checked"))
         }
-        FindingKind::UnresolvedClass { class } => {
+        FindingKind::UnresolvedClass { class, .. } => {
             format!("{} is not available", class.replace('/', "."))
         }
         FindingKind::UnresolvedMethod {
@@ -920,7 +920,15 @@ fn step_name(step: &AllocationStep) -> String {
 /// What a finding says when `class`, which the program's class path lacks, is why.
 fn missing_class_message(kind: &FindingKind, class: &str) -> String {
     let used = match kind {
-        FindingKind::UnresolvedClass { .. } => return format!("class {class} was not found"),
+        FindingKind::UnresolvedClass { annotation, .. } => {
+            return match annotation {
+                Some(annotation) => format!(
+                    "class {class} was not found (annotation {})",
+                    annotation.replace('/', ".")
+                ),
+                None => format!("class {class} was not found"),
+            };
+        }
         FindingKind::MissingSupertype(missing) => {
             let relation = match missing.edge {
                 SupertypeEdge::Superclass => "superclass",
@@ -955,7 +963,7 @@ fn missing_class_message(kind: &FindingKind, class: &str) -> String {
 
 pub fn ranked_subject(kind: &FindingKind) -> String {
     match kind {
-        FindingKind::UnresolvedClass { class } => class.replace('/', "."),
+        FindingKind::UnresolvedClass { class, .. } => class.replace('/', "."),
         FindingKind::UnresolvedMethod {
             owner,
             name,
@@ -1385,7 +1393,8 @@ mod tests {
             assert_eq!(
                 cause(
                     &FindingKind::UnresolvedClass {
-                        class: class.to_owned()
+                        class: class.to_owned(),
+                        annotation: None,
                     },
                     &Parents::new()
                 ),
@@ -1467,7 +1476,8 @@ mod tests {
             assert_eq!(
                 cause(
                     &FindingKind::UnresolvedClass {
-                        class: class.to_owned()
+                        class: class.to_owned(),
+                        annotation: None,
                     },
                     &parents
                 ),
@@ -1510,6 +1520,7 @@ mod tests {
                 parents,
                 FindingKind::UnresolvedClass {
                     class: class.clone(),
+                    annotation: None,
                 },
             );
             include(
